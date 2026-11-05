@@ -266,18 +266,26 @@ work on TestFlight. Commit or stash it first, or ship from a fresh worktree of `
 
 **Open items:**
 
-- **iPhone Duo — verified on the Duo simulator; one hinge-less iOS 27 iPhone run
-  still to do before shipping (below).** Built
+- **iPhone Duo — verified on the simulator, including a hinge-less iOS 27.2 iPhone;
+  ready to ship as 1.5.** Built
   with Xcode 27.2 / the iOS 27.2 SDK and run on the iPhone Duo simulator (iOS 27.2
   runtime): launches and stays up on both displays, runs natively (no compatibility
   window), fills the outer display (466pt) and — via HingePlugin, trap 8 — the
   unfolded inner one (951pt), and reflows live through closed → open → partially
   open → closed without a reload. The same build launches and stays up on an iOS 26.5
   iPhone 17 Pro (where the plugin is a no-op: no UIHingeInteraction before 27.1). The
-  status-bar fix (below) is confirmed on both Duo displays and that iPhone. **Not yet
-  checked on the simulator:** a hinge-less iPhone on iOS 27.0 / 27.2 (those
-  simulators never finished their first-boot data migration in 15 min — rerun once
-  they have booted once; the plugin should report "none"), Split View
+  status-bar fix (below) is confirmed on both Duo displays and that iPhone. On a
+  hinge-less iPhone 18 Pro on the generic iOS 27.2 runtime (2026-11-06, build of
+  `97c9cfa`) — the one configuration where UIHingeInteraction installs with no hinge —
+  native answered `getState` with `{"state":"none"}`, `data-foldable` was never set
+  (0 of 29 probe readings), the column filled the 402pt portrait viewport, the status
+  bar was dark, and the app stayed up 9+ minutes with no crash report. (Simulator
+  notes: the first iOS 27.2 iPhone device could not install apps after its first
+  boot — a fresh device worked; and with two simulators booted the Mac's load average
+  hit ~600, so WebKit's processes took 20–30s to launch and the first page load took
+  ~8 minutes. Slow, not broken.) iOS 27.0 was not run: the hinge API needs 27.1, so
+  the plugin returns early there, the same path as the iOS 26.5 run. **Not yet
+  checked on the simulator:** iPhone landscape (gate only), Split View
   sizes on the unfolded display (they need a second app; the gate uses 334pt), the
   open-and-turned pose (669x951 — gate only), and a `buffy://` URL-scheme open on iOS
   27 (Whoop's OAuth return; the scene path is Capacitor's own `SceneDelegateProxy`).
