@@ -57,6 +57,14 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   inset, and applying them there squeezed it to ~322px in iPhone landscape. Chromium
   reports every inset as 0, so `verify-duo-layout.mjs` rewrites `env()` in the
   served CSS to test this — keep that check.
+- Two buttons side by side in an action bar: use `.actionbar-pair` (a content-aware
+  1.1 : 1.3 grid), never inline `flex:` ratios. A ratio from a zero basis starved the
+  long label — "Auto-Progression" ran past its pill on every iPhone ≤402pt at large
+  Dynamic Type, and on a 320pt iPhone even at the default. `e2e/layout-a11y.spec.ts`
+  sweeps 320–440pt × every reachable `--dt-base` step.
+- Order matters for overrides of equal specificity: the Reduce Transparency fallback
+  (`prefers-reduced-transparency`) must come AFTER `.glass`, `.actionbar` and `.sheet`
+  — it once sat above two of them and did nothing for either. The same E2E spec pins it.
 - The CSS build is pinned to the iOS 15 floor (`build.cssTarget` in vite.config.ts).
   Without it Vite's Lightning CSS minifier rewrites `(max-width: 700px)` into range
   syntax `(width<=700px)`, which Safari < 16.4 drops along with every rule inside.

@@ -13,7 +13,7 @@ against the repo, not estimated.
 | **Web** | https://buffy-six.vercel.app (also hosts the Whoop OAuth functions in `api/`) |
 | **Bundle / Team** | `com.mark.buffy` / `ZCS5Y23P62` · ASC app id `6785999682` |
 | **Live now** | **1.4 (build 20)**, `READY_FOR_SALE` as of 2026-10-18. The next App Store version must be **1.5** |
-| **Size** | `src/` is 15.3k lines / 101 files (13.7k of it in `routes` + `lib`) · 282 unit tests · 2 E2E specs, 10 cases |
+| **Size** | `src/` is 15.3k lines / 101 files (13.7k of it in `routes` + `lib`) · 282 unit tests · 3 E2E specs, 12 cases |
 
 What this app is: a **single-user, local-first** gym workout logger. The canonical
 database is on-device IndexedDB; CloudKit is an opt-in mirror, not a backend. There is no
@@ -75,7 +75,7 @@ server, no account, no analytics.
 │
 ├── native-pilot/                      standalone SwiftUI pilot — NOT shipped (section 7)
 ├── api/whoop/                         Vercel functions: config.ts, token.ts (OAuth)
-├── e2e/                               fresh.ts (shared preamble) + workout.spec + picker.spec
+├── e2e/                               fresh.ts (shared preamble) + workout.spec + picker.spec + layout-a11y.spec
 ├── scripts/                           see section 4
 ├── static/                            PWA manifest, icon, robots.txt
 ├── assets/                            Capacitor icon + splash sources

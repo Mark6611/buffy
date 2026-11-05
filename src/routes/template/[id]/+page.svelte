@@ -190,11 +190,12 @@
 		{/if}
 	</div>
 
-	<div class="actionbar">
-		<Button variant="dark" style="flex:1.1" onclick={start}>
+	<!-- the 1.1 : 1.3 split lives in .actionbar-pair (app.css), content-aware -->
+	<div class="actionbar actionbar-pair">
+		<Button variant="dark" onclick={start}>
 			<Icon name="play" size={15} color="#fff" />Start
 		</Button>
-		<Button style="flex:1.3" onclick={() => goto(`/template/${id}/progression`)}>
+		<Button onclick={() => goto(`/template/${id}/progression`)}>
 			<Icon name="spark" size={17} color="#fff" />Auto-Progression
 		</Button>
 	</div>

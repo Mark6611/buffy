@@ -592,22 +592,8 @@ a.chip:active {
   );
 }
 
-/* Accessibility contract for every glass surface: with iOS "Reduce Transparency"
-   on, backdrop-filter is suppressed — a translucent panel would then be a tinted
-   sheet with unblurred content legible straight through it. Go opaque instead. */
-@media (prefers-reduced-transparency: reduce) {
-  .glass,
-  .actionbar,
-  .sheet {
-    background-color: var(--surface);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-  .glass-tinted {
-    background-image: none;
-    background-color: var(--accent-tint);
-  }
-}
+/* (The Reduce Transparency fallback for every glass surface lives after .sheet —
+   it has to come after the rules it overrides.) */
 
 /* Action bar — a TRUE overlay (content scrolls underneath), so it takes the
    Liquid Glass material instead of the old opaque gradient-to-paper fade that
@@ -644,6 +630,37 @@ a.chip:active {
   padding-left: calc(16px + env(safe-area-inset-left, 0px));
   padding-right: calc(16px + env(safe-area-inset-right, 0px));
 }
+/* Two-button bar (the template screen: "Start" + "Auto-Progression"). It used to
+   split by inline flex:1.1 / flex:1.3 from a zero basis, which starved the longer
+   label: measured in Chromium across 320–440pt × every --dt-base step, it ran past
+   its pill at the larger text sizes on every iPhone ≤402pt and on the folded Duo, and
+   on a 320pt iPhone even at the default. The grid keeps the same 1.1 : 1.3 look
+   wherever that already fit, but never sizes a button below its own content — the
+   longer label borrows from the shorter one instead. Below 360pt (iPhone SE 1st gen)
+   even content-sized buttons do not fit at the larger sizes, so there the bar
+   tightens its gutters and the buttons their padding. `:root` lifts that block to the
+   data-foldable rule's specificity; it comes after it, so it wins. */
+.actionbar.actionbar-pair {
+  display: grid;
+  grid-template-columns: minmax(min-content, 1.1fr) minmax(min-content, 1.3fr);
+}
+@media (max-width: 359px) {
+  :root .actionbar.actionbar-pair {
+    display: flex;
+    gap: 6px;
+    padding-left: calc(12px + env(safe-area-inset-left, 0px));
+    padding-right: calc(12px + env(safe-area-inset-right, 0px));
+  }
+  .actionbar.actionbar-pair .btn:nth-child(1) {
+    flex: 1.1 1 auto;
+  }
+  .actionbar.actionbar-pair .btn:nth-child(2) {
+    flex: 1.3 1 auto;
+  }
+  .actionbar.actionbar-pair .btn {
+    padding-inline: clamp(8px, calc(18px - (var(--dt-base) - 17px) * 1.4), 18px);
+  }
+}
 
 /* At large Dynamic Type sizes the bar's side-by-side buttons can burst the
    column (measured: 432px of content in the 414px viewport at the 1.53x cap).
@@ -655,9 +672,11 @@ a.chip:active {
   /* Labels stay on ONE line at every size — wrapping was tried first and
      "Auto-Progression" broke at its hyphen even at the default, growing the
      bar past its clearance. Instead the bar's own type caps at ~1.3x (22px
-     base) while the rest of the app runs to 1.53x: with the padding squeeze
-     above, the widest pair ("Start" + "Auto-Progression") fits nowrap at the
-     cap. min(17,22) = 17 at the default — byte-identical rendering. */
+     base) while the rest of the app runs to 1.53x. The squeeze alone did NOT
+     make the widest pair ("Start" + "Auto-Progression") fit on narrow phones —
+     the ratio split starved the long label; .actionbar-pair above is what makes
+     it fit, and e2e/layout-a11y.spec.ts pins it. min(17,22) = 17 at the
+     default — byte-identical rendering. */
   font-size: calc(min(var(--dt-base), 22px) * 16 / 17);
 }
 
@@ -707,6 +726,27 @@ a.chip:active {
     padding-right: calc(20px + env(safe-area-inset-right, 0));
   }
 }
+
+/* Accessibility contract for every glass surface: with iOS "Reduce Transparency"
+   on, backdrop-filter is suppressed — a translucent panel would then be a tinted
+   sheet with unblurred content legible straight through it. Go opaque instead.
+   Must stay AFTER .glass, .actionbar and .sheet: same specificity, so source order
+   decides — it used to sit above .actionbar and .sheet and did nothing for either
+   (only .glass went opaque). e2e/layout-a11y.spec.ts pins all three. */
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .actionbar,
+  .sheet {
+    background-color: var(--surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .glass-tinted {
+    background-image: none;
+    background-color: var(--accent-tint);
+  }
+}
+
 .sheet-grip {
   width: 40px;
   height: 4px;
