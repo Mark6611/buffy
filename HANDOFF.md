@@ -1,7 +1,8 @@
 # Buffy / BuffUp — engineering handoff
 
 Everything a new engineer (or a fresh Claude session) needs to be productive without
-re-deriving it. Written 2026-09-07 at commit `da6f768`. Every figure below was checked
+re-deriving it. Written 2026-09-07 at commit `da6f768`; the size figures were
+re-counted on 2026-11-05 (branch `duo-sdk-27-2`). Every figure below was checked
 against the repo, not estimated.
 
 | | |
@@ -12,7 +13,7 @@ against the repo, not estimated.
 | **Web** | https://buffy-six.vercel.app (also hosts the Whoop OAuth functions in `api/`) |
 | **Bundle / Team** | `com.mark.buffy` / `ZCS5Y23P62` · ASC app id `6785999682` |
 | **Live now** | **1.4 (build 20)**, `READY_FOR_SALE` as of 2026-10-18. The next App Store version must be **1.5** |
-| **Size** | `src/` is 15.1k lines / 99 files (13.6k of it in `routes` + `lib`) · 277 unit tests · 2 E2E specs, 10 cases |
+| **Size** | `src/` is 15.3k lines / 101 files (13.7k of it in `routes` + `lib`) · 282 unit tests · 2 E2E specs, 10 cases |
 
 What this app is: a **single-user, local-first** gym workout logger. The canonical
 database is on-device IndexedDB; CloudKit is an opt-in mirror, not a backend. There is no
@@ -24,7 +25,7 @@ server, no account, no analytics.
 
 ```
 ~/Desktop/buffy
-├── src/                               99 files, 15.1k lines
+├── src/                               101 files, 15.3k lines
 │   ├── routes/                        20 files, 3.7k lines — every screen
 │   │   ├── +layout.svelte             app shell; on COLD LAUNCH from `/` only, redirects
 │   │   │                              to /workout when one is live (deep links survive)
@@ -37,7 +38,7 @@ server, no account, no analytics.
 │   │   ├── trends/                    charts · backup/ · muscles/ · progression/
 │   │   ├── quick/  settings/  privacy/  whoop/callback/
 │   │
-│   ├── lib/                           75 files, 9.9k lines
+│   ├── lib/                           77 files, 10.0k lines
 │   │   ├── db/                        >> THE BOUNDARY
 │   │   │   ├── repository.ts          the ONLY storage interface (26 methods)
 │   │   │   ├── dexie.ts               the IndexedDB implementation (schema v4)
@@ -50,6 +51,7 @@ server, no account, no analytics.
 │   │   ├── components/                13 components + charts/
 │   │   ├── native.ts                  >> THE OTHER BOUNDARY — Capacitor access
 │   │   │                              (one live exception, see section 2)
+│   │   ├── hinge.ts                   iPhone Duo hinge → html[data-foldable] (trap 8)
 │   │   ├── types.ts                   the data model (see section 3)
 │   │   ├── progression.ts             double-progression + topCompletedLoad anchor
 │   │   ├── exerciseSearch.ts          picker matching + filterCatalog (see section 5)
@@ -58,7 +60,7 @@ server, no account, no analytics.
 │   │   ├── calories.ts  intensity.ts  sessionIntensity.ts  readiness.ts
 │   │   ├── whoopMatch.ts  healthPrivacy.ts  plates.ts  format.ts  charts.ts
 │   │   └── data.ts  historyFormat.ts  math.ts  id.ts  icons.ts  index.ts
-│   ├── app.css                        the entire design system (tokens, Dynamic Type) — 1.4k lines
+│   ├── app.css                        the entire design system (tokens, Dynamic Type) — 1.5k lines
 │   └── service-worker.ts  app.html  app.d.ts
 │
 ├── ios/App/                           Capacitor shell (Xcode project)
@@ -131,8 +133,8 @@ Rules that are load-bearing:
 
 ```bash
 npm run dev          # browser, full app
-npm run check        # svelte-check — 465 files, must be 0 errors
-npm test             # vitest — 277 unit tests
+npm run check        # svelte-check — 467 files, must be 0 errors
+npm test             # vitest — 282 unit tests
 npm run test:e2e     # Playwright; CI=1 runs it against the PRODUCTION build
 npm run build:ios    # BUILD_TARGET=capacitor vite build -> build/
 npm run ios:open     # Xcode
@@ -183,8 +185,9 @@ CI (`.github/workflows/ci.yml`) runs check + unit + build, and E2E in a second j
 8. **iPhone Duo is two displays and a continuous resize — and it opens LANDSCAPE.**
    Measured on the iOS 27.2 Duo simulator (Xcode 27.2, 2026-11-05) with a 27.2-SDK
    build: closed = outer 466x678pt; open, or partially open past the swap angle =
-   inner **951x669pt with the hinge down the middle**; 669x951 is only the
-   open-and-turned pose. The October layout work assumed the reverse, so unfolded the
+   inner **951x669pt with the hinge down the middle**; 669x951 would be the
+   open-and-turned pose (inferred, not run). The October layout work assumed the
+   reverse, so unfolded the
    app floated its 440px iPad column across the hinge. Fixed with
    `ios/App/App/HingePlugin.swift` (UIHingeInteraction, iOS 27.1+) → `src/lib/hinge.ts`
    → `html[data-foldable]`, under which app.css applies the fill-band rules: the Duo
@@ -193,14 +196,18 @@ CI (`.github/workflows/ci.yml`) runs check + unit + build, and E2E in a second j
    (measured). The attribute is "has a hinge", never "is open": status and resize land
    a beat apart mid-fold, and an open/closed switch flashed the 440px column. Safe
    areas measured: 84pt right + 34pt bottom (the status column), and on the outer
-   display sometimes 82pt top + 0 right instead. `.screen` and `.sheet` inset left and
-   right **independently** and **only where the column fills** — a centred column
-   clears any inset, and insetting there squeezed iPhone landscape to ~322px. Nothing
-   caches the viewport, so folding just reflows (seen live on the simulator: no reload,
-   process alive). `scripts/verify-duo-layout.mjs` is the fast gate, using the
-   measured numbers; it simulates insets by rewriting `env()` in the served CSS,
-   because Chromium reports them all as 0. Running the real simulator: CLAUDE.md,
-   Layout section (Device Hub poses, the 27.2 runtime, `simctl io` gotchas).
+   display sometimes 82pt top + 0 right instead. `.screen`, `.sheet` and `.actionbar`
+   each inset left and right **independently** and **only where the column fills** —
+   a centred column clears any inset, and insetting there squeezed iPhone landscape
+   to ~322px. (`.actionbar` was missed at first: the pre-ship review found its buttons
+   68pt inside the status column on both Duo displays.) Nothing caches the viewport,
+   so folding just reflows (seen live on the simulator: no reload, process alive).
+   `scripts/verify-duo-layout.mjs` is the fast check and `scripts/ship.sh` runs it:
+   the measured numbers plus two unmeasured stress poses (turned, Split View); it
+   simulates insets by rewriting `env()` in the served CSS, because Chromium reports
+   them all as 0, and sets data-foldable itself, so the native timing is pinned only
+   by `src/lib/hinge.test.ts` and the on-device check. Running the real simulator:
+   CLAUDE.md, Layout section (Device Hub poses, the 27.2 runtime, `simctl io` gotchas).
 10. **The minifier silently broke iOS 15–16.3.** Vite's Lightning CSS pass rewrote
    `(max-width: …)` into range syntax `(width<=…)`, which Safari < 16.4 cannot parse —
    so the input focus-zoom guard was off there in every build through 1.4, and the
@@ -259,7 +266,8 @@ work on TestFlight. Commit or stash it first, or ship from a fresh worktree of `
 
 **Open items:**
 
-- **iPhone Duo — verified on the simulator; shipping is the remaining step.** Built
+- **iPhone Duo — verified on the Duo simulator; one hinge-less iOS 27 iPhone run
+  still to do before shipping (below).** Built
   with Xcode 27.2 / the iOS 27.2 SDK and run on the iPhone Duo simulator (iOS 27.2
   runtime): launches and stays up on both displays, runs natively (no compatibility
   window), fills the outer display (466pt) and — via HingePlugin, trap 8 — the
@@ -275,12 +283,15 @@ work on TestFlight. Commit or stash it first, or ship from a fresh worktree of `
   27 (Whoop's OAuth return; the scene path is Capacitor's own `SceneDelegateProxy`).
   **Screenshots:** `appstore-screenshots-duo-inner/` was generated at 2007x2853, the
   TURNED pose; the default unfolded pose is 2853x2007 landscape — regenerate if Apple's
-  Duo display types turn out to want landscape. ASC does not accept Duo screenshot
+  Duo display types turn out to want landscape, and set data-foldable when you do
+  (`gen-shots.mjs` has the note): a 951-wide render without it captures the floating
+  440px column. ASC does not accept Duo screenshot
   uploads yet ("later this year") — `asc-screenshots.mjs` has the note.
 - **Status bar glyphs: fixed on `duo-sdk-27-2`** (`Style.Dark` → `Style.Light` in
   `setupNativeChrome()`; Capacitor names the style after the background, so `Dark`
-  meant white glyphs on the #faf8f4 paper since June). Confirmed by screenshot of the
-  status column on both Duo displays. The edit is on line ~38 of `src/lib/native.ts`,
+  meant white glyphs on the #faf8f4 paper since June). Confirmed by screenshot: the
+  status column on both Duo displays, and the status bar of the iOS 26.5 iPhone 17
+  Pro. The edit is on line ~38 of `src/lib/native.ts`,
   clear of the uncommitted WIP hunks in that file on the main checkout.
 - **If App Store Connect ever returns 403 `FORBIDDEN.REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED`,**
   Apple has updated the Developer Program License Agreement (it happened Oct 2026 and

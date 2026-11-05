@@ -232,10 +232,13 @@ const DEVICES = [
 	// marooned the UI in empty margins. Render the phone layout full-bleed at 512x683 @ dsf 4
 	// (= 2048x2732) so the "scaled phone UI" fills the frame instead.
 	{ dir: 'appstore-screenshots-ipad13', viewport: { width: 512, height: 683 }, dsf: 4 },
-	// iPhone Duo — Apple's App Store Connect sizes, rendered at the device's real
-	// logical points so these are the screens the Duo actually shows (the app fills
-	// both displays — see .app in app.css). ASC says upload support for this device
-	// "will be available later this year"; generate now, upload once it lands.
+	// iPhone Duo — rendered at the device's real logical points: the outer display
+	// (466×678), and the inner display TURNED (669×951 — the 2007×2853 framebuffer).
+	// Unfolded the Duo actually opens landscape, 951×669; if Apple's Duo display
+	// types turn out to want that, a 951-wide render only fills with data-foldable set
+	// on <html> (reuse markFoldable from verify-duo-layout.mjs as an init script) —
+	// without it it captures the floating 440px column. ASC says upload support for
+	// this device "will be available later this year"; generate now, upload then.
 	{ dir: 'appstore-screenshots-duo-outer', viewport: { width: 466, height: 678 }, dsf: 3 }, // 1398x2034
 	{ dir: 'appstore-screenshots-duo-inner', viewport: { width: 669, height: 951 }, dsf: 3 } // 2007x2853
 ];

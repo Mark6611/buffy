@@ -15,6 +15,8 @@
 // simulator). So it is set on the first hinge report and never cleared: a device
 // does not lose its hinge, even when a scene transition briefly reports none.
 
+// Must match the strings HingePlugin.name(for:) sends — rename both together, or an
+// unrecognised string parses as 'none' and the Duo falls back to the floating column.
 export type HingeState = 'none' | 'unknown' | 'closed' | 'partial' | 'open';
 
 const STATES: ReadonlySet<string> = new Set<HingeState>(['none', 'unknown', 'closed', 'partial', 'open']);

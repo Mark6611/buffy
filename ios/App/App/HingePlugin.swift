@@ -55,7 +55,10 @@ public class HingePlugin: CAPPlugin, CAPBridgedPlugin {
 		guard next != state else { return }
 		state = next
 		// Retained so a change that lands before the web layer has subscribed (the
-		// first update arrives while the page is still loading) is not lost.
+		// first update arrives while the page is still loading) is not lost. Sent from
+		// main, as @capacitor/app does for appUrlOpen; an event that ever slips past a
+		// concurrent addListener is covered by watchHinge's follow-up getState, and the
+		// web layer's flag is sticky. Keep the strings in step with src/lib/hinge.ts.
 		notifyListeners("change", data: ["state": next], retainUntilConsumed: true)
 	}
 

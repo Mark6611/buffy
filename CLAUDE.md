@@ -28,13 +28,15 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
 
 ## Layout (phones, iPad, and the iPhone Duo)
 - `.app` has two width bands, split at 700px (`src/app.css`): at or below it the
-  column FILLS the viewport — every iPhone portrait; above it a centred 440px column
-  floats (desktop, iPad, iPhone landscape). Never reintroduce a fixed column width
+  column FILLS the viewport — every iPhone portrait, and the smallest iPhones in
+  landscape; above it a centred 440px column floats (desktop, iPad, most iPhones in
+  landscape). Never reintroduce a fixed column width
   below the band — on the Duo that recreates the "compatibility mode" look in CSS.
 - **The iPhone Duo fills in every pose, via `html[data-foldable]`.** Measured on the
   iOS 27.2 Duo simulator (2026-11-05): closed = outer display 466×678pt; open (and
   partially open past the swap angle) = inner display **951×669pt LANDSCAPE, hinge
-  down the middle** — not 669×951, which is the open-and-TURNED pose. 951pt is above
+  down the middle** — not 669×951, which would be the open-and-TURNED pose (inferred
+  from the inner framebuffer; that pose has not been run). 951pt is above
   the band, so by width alone the Duo floats the iPad column across its hinge. CSS
   cannot tell it from an iPad: WKWebView on 27.2 exposes neither viewport-segments
   media features nor `navigator.devicePosture` (both measured absent). So
@@ -45,9 +47,12 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   and keying the layout to open/closed flashed the 440px column mid-fold.
 - Safe areas: handle `env(safe-area-inset-left)` and `-right` SEPARATELY. Measured on
   the Duo: the status column takes **84pt right + 34pt bottom**, folded and unfolded,
-  and on the outer display it sometimes moves to the top (82pt top, 0 right) — e.g.
-  while a system alert is up. Backgrounds reach the screen edge; content moves inside
-  the insets (`.screen` and `.sheet` do this). Apply the side insets ONLY where the
+  and on the outer display it was also seen at the top (82pt top, 0 right) — while a
+  system alert was showing; the cause is a guess. Backgrounds reach the screen edge;
+  content moves inside the insets — `.screen` does it for its content, and `.sheet`
+  and `.actionbar` (positioned outside `.screen`'s content box, so its padding never
+  reaches them) each add their own. Any new edge-anchored overlay needs the same, or
+  its buttons sit under the Duo's status column. Apply the side insets ONLY where the
   column fills (≤700px, or `data-foldable`): a centred column already clears any
   inset, and applying them there squeezed it to ~322px in iPhone landscape. Chromium
   reports every inset as 0, so `verify-duo-layout.mjs` rewrites `env()` in the
@@ -61,8 +66,8 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   `innerWidth`, never branch on orientation; let CSS reflow. Charts are
   `viewBox` + `width=100%` for this reason.
 - Verify with `node scripts/verify-duo-layout.mjs` after `npm run build:ios`.
-- **Duo simulator (Xcode 27.2):** it needs the iOS 27.2 simulator runtime
-  (`xcodebuild -downloadPlatform iOS`, ~8 GB; the Duo device type's minimum is 27.1).
+- **Duo simulator (Xcode 27.2):** the Duo device type needs a simulator runtime of
+  iOS 27.1 or later — 27.2 was used (`xcodebuild -downloadPlatform iOS`, ~8 GB).
   There is no Simulator.app any more — Xcode 27.2 ships **Device Hub**, whose
   device window has Closed / Partially Open / Open pose buttons (the only way to
   fold; `simctl` has none). Gotchas met: `simctl io` display UUIDs change on every
@@ -134,10 +139,13 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   `npm run test:e2e` (Playwright; gesture tests use real mouse simulation — synthetic
   PointerEvent dispatch is unreliable).
 - Layout at the iPhone Duo's viewports + the fold transition:
-  `npm run build:ios && node scripts/verify-duo-layout.mjs` — the fast gate, using the
-  sizes and insets measured on the simulator. For a native change (HingePlugin, the
-  scene/window path) also run the real thing: the iPhone Duo simulator on iOS 27.2,
-  folded and unfolded from Device Hub (see Layout above).
+  `npm run build:ios && node scripts/verify-duo-layout.mjs` — the fast check (ship.sh
+  runs it before every archive), using the sizes and insets measured on the simulator
+  plus two unmeasured stress poses (turned, Split View). It sets data-foldable itself,
+  so it cannot see the native timing; the sticky contract is pinned by
+  src/lib/hinge.test.ts. For a native change (HingePlugin, the scene/window path) also
+  run the real thing: the iPhone Duo simulator on iOS 27.2, folded and unfolded from
+  Device Hub (see Layout above).
 - iOS compile check without signing:
   `xcodebuild ... CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO archive`.
 

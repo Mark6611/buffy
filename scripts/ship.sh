@@ -117,6 +117,11 @@ echo "══ Built-CSS floor (iOS 15: no media range syntax, paired backdrop-fil
 # the input focus-zoom guard there. Exit 1 → set -e stops before the archive.
 node scripts/verify-bundle-css.mjs
 
+echo "══ iPhone Duo layout (both displays, the fold, measured safe-area insets)"
+# Same built bundle. Catches a column that floats on the unfolded Duo, buttons or
+# content inside the status-column inset, and a lost data-foldable. Exit 1 → stop.
+node scripts/verify-duo-layout.mjs > /tmp/ship-duo-layout.log 2>&1 || { tail -30 /tmp/ship-duo-layout.log; exit 1; }
+
 echo "══ Signed archive"
 rm -rf "$(dirname "$ARCHIVE")" "$EXPORT"
 xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
