@@ -9,13 +9,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
         // The scene manifest names Main.storyboard (UISceneStoryboardFile), so UIKit has
         // ALREADY built the window by the time this runs — rooted at the storyboard's
-        // initial view controller, ViewController, the subclass that registers the four
-        // app-local plugins (RestActivity, WidgetData, Health, CloudSync). That is the
+        // initial view controller, ViewController, the subclass that registers the five
+        // app-local plugins (RestActivity, WidgetData, Health, CloudSync, Hinge). That is the
         // same instantiation path every build before the scene lifecycle used. Use it.
         //
         // Capacitor's template instead builds a second window here with a plain
         // CAPBridgeViewController(). That replaces the storyboard one, and the base
-        // class would silently drop all four plugins with no crash. Do not "restore" it.
+        // class would silently drop all five plugins with no crash. Do not "restore" it.
         //
         // The fallback only runs if the storyboard key is ever removed from Info.plist.
         if window == nil {

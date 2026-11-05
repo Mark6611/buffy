@@ -20,8 +20,10 @@
 		hideSplash,
 		requestNotificationPermission,
 		onAppUrlOpen,
+		watchHinge,
 		isNative
 	} from '$lib/native';
+	import { applyHingeState } from '$lib/hinge';
 	import { workout } from '$lib/stores/workout.svelte';
 	import { settings } from '$lib/stores/settings.svelte';
 	import { recovery } from '$lib/stores/recovery.svelte';
@@ -51,6 +53,8 @@
 		hideSplash(); // app has painted — fade the native splash out (no black gap)
 		ensurePersistentStorage();
 		setupNativeChrome();
+		// iPhone Duo: the column fills every display, unfolded too (app.css, data-foldable)
+		void watchHinge((state) => applyHingeState(document.documentElement, state));
 		requestNotificationPermission();
 		// Resume an in-progress workout after an app restart / WebView purge, and
 		// drop the user straight back into it.

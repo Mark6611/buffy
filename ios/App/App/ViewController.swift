@@ -9,5 +9,6 @@ class ViewController: CAPBridgeViewController {
 		bridge?.registerPluginInstance(WidgetDataPlugin())
 		bridge?.registerPluginInstance(HealthPlugin())
 		bridge?.registerPluginInstance(CloudSyncPlugin())
+		bridge?.registerPluginInstance(HingePlugin())
 	}
 }

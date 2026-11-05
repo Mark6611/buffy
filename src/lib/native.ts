@@ -1,6 +1,7 @@
 // Thin native bridge. On iOS (Capacitor) these use native plugins; on the web they
 // fall back gracefully (or no-op), so the same code runs in the PWA and the app.
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { parseHingeState, type HingeState } from './hinge';
 
 export const isNative = Capacitor.isNativePlatform();
 
@@ -35,7 +36,10 @@ export async function setupNativeChrome(): Promise<void> {
 	if (!isNative) return;
 	try {
 		const { StatusBar, Style } = await import('@capacitor/status-bar');
-		await StatusBar.setStyle({ style: Style.Dark }); // dark text on Buffy's light paper bg
+		// Capacitor names the style after the BACKGROUND it suits, not the text colour:
+		// Style.Light = dark glyphs for light backgrounds. Style.Dark rendered the clock,
+		// Wi-Fi and battery white on Buffy's #faf8f4 paper — invisible on every screen.
+		await StatusBar.setStyle({ style: Style.Light });
 	} catch {
 		/* plugin may be absent */
 	}
@@ -469,4 +473,33 @@ export async function nativeHttpGet(
 	const { CapacitorHttp } = await import('@capacitor/core');
 	const r = await CapacitorHttp.get({ url, headers });
 	return { status: r.status, data: r.data };
+}
+
+// ───────────────────────────────────────────────────────── iPhone Duo hinge
+// Native side: ios/App/App/HingePlugin.swift. Why the layout needs it: src/lib/hinge.ts.
+interface HingeBridge {
+	getState(): Promise<{ state: string }>;
+	addListener(event: 'change', cb: (e: { state: string }) => void): Promise<PluginListenerHandle>;
+}
+const Hinge = registerPlugin<HingeBridge>('Hinge');
+
+/** Follow the iPhone Duo's hinge. Web, and devices without a hinge, never call back
+ *  with anything but 'none' — and on the web not at all. */
+export async function watchHinge(onChange: (state: HingeState) => void): Promise<void> {
+	if (!isNative) return;
+	try {
+		// Subscribe first, then read the current state — and drop that read if a change
+		// event has already landed while it was in flight, or a stale state could
+		// overwrite a newer one mid-fold.
+		let events = 0;
+		await Hinge.addListener('change', (e) => {
+			events++;
+			onChange(parseHingeState(e.state));
+		});
+		const before = events;
+		const { state } = await Hinge.getState();
+		if (events === before) onChange(parseHingeState(state));
+	} catch {
+		/* native shell without the plugin: width-only layout, as before */
+	}
 }

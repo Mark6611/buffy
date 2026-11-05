@@ -28,18 +28,30 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
 
 ## Layout (phones, iPad, and the iPhone Duo)
 - `.app` has two width bands, split at 700px (`src/app.css`): at or below it the
-  column FILLS the viewport — every iPhone and the iPhone Duo in every pose (outer
-  466pt, inner 669pt, Split View ~334pt); above it a centred 440px column floats
-  (desktop, iPad). Never reintroduce a fixed column width below the band — on the
-  Duo that recreates the "compatibility mode" look in CSS.
-- Safe areas: handle `env(safe-area-inset-left)` and `-right` SEPARATELY — the
-  Duo's system controls sit down one edge of the inner display and which edge
-  depends on pose and Split View placement. Backgrounds reach the screen edge;
-  content moves inside the insets (`.screen` and `.sheet` do this). Apply the side
-  insets ONLY inside the 700px fill band: above it the centred column already clears
-  any inset, and applying them there squeezed the column to ~322px in iPhone
-  landscape. Chromium reports every inset as 0, so `verify-duo-layout.mjs` rewrites
-  `env()` in the served CSS to test this — keep that check.
+  column FILLS the viewport — every iPhone portrait; above it a centred 440px column
+  floats (desktop, iPad, iPhone landscape). Never reintroduce a fixed column width
+  below the band — on the Duo that recreates the "compatibility mode" look in CSS.
+- **The iPhone Duo fills in every pose, via `html[data-foldable]`.** Measured on the
+  iOS 27.2 Duo simulator (2026-11-05): closed = outer display 466×678pt; open (and
+  partially open past the swap angle) = inner display **951×669pt LANDSCAPE, hinge
+  down the middle** — not 669×951, which is the open-and-TURNED pose. 951pt is above
+  the band, so by width alone the Duo floats the iPad column across its hinge. CSS
+  cannot tell it from an iPad: WKWebView on 27.2 exposes neither viewport-segments
+  media features nor `navigator.devicePosture` (both measured absent). So
+  `ios/App/App/HingePlugin.swift` (UIHingeInteraction, iOS 27.1+) reports the hinge,
+  `src/lib/hinge.ts` sets `data-foldable` on `<html>`, and app.css applies the
+  fill-band rules under it. The attribute means "has a hinge", NOT "is open", and is
+  never cleared: hinge status and the window resize land a beat apart while folding,
+  and keying the layout to open/closed flashed the 440px column mid-fold.
+- Safe areas: handle `env(safe-area-inset-left)` and `-right` SEPARATELY. Measured on
+  the Duo: the status column takes **84pt right + 34pt bottom**, folded and unfolded,
+  and on the outer display it sometimes moves to the top (82pt top, 0 right) — e.g.
+  while a system alert is up. Backgrounds reach the screen edge; content moves inside
+  the insets (`.screen` and `.sheet` do this). Apply the side insets ONLY where the
+  column fills (≤700px, or `data-foldable`): a centred column already clears any
+  inset, and applying them there squeezed it to ~322px in iPhone landscape. Chromium
+  reports every inset as 0, so `verify-duo-layout.mjs` rewrites `env()` in the
+  served CSS to test this — keep that check.
 - The CSS build is pinned to the iOS 15 floor (`build.cssTarget` in vite.config.ts).
   Without it Vite's Lightning CSS minifier rewrites `(max-width: 700px)` into range
   syntax `(width<=700px)`, which Safari < 16.4 drops along with every rule inside.
@@ -49,10 +61,18 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   `innerWidth`, never branch on orientation; let CSS reflow. Charts are
   `viewBox` + `width=100%` for this reason.
 - Verify with `node scripts/verify-duo-layout.mjs` after `npm run build:ios`.
-- Per Apple's "Prepare your app for iPhone Duo" tech talk (NOT observed — Xcode 27.0 has
-  no Duo simulator): an app built with an iOS 26-or-older SDK gets a phone-sized
-  compatibility window on the Duo; the iOS 27.0 SDK lifts that (the app fills the inner
-  display minus the status-bar strip); the 27.1 SDK adds true edge-to-edge.
+- **Duo simulator (Xcode 27.2):** it needs the iOS 27.2 simulator runtime
+  (`xcodebuild -downloadPlatform iOS`, ~8 GB; the Duo device type's minimum is 27.1).
+  There is no Simulator.app any more — Xcode 27.2 ships **Device Hub**, whose
+  device window has Closed / Partially Open / Open pose buttons (the only way to
+  fold; `simctl` has none). Gotchas met: `simctl io` display UUIDs change on every
+  boot (re-run `simctl io <udid> enumerate`; inner = 2007×2853, outer = 1398×2034);
+  while the device screen is asleep `simctl launch` hangs ("waiting for app
+  availability") — press Home in Device Hub first; `simctl io … screenConfig power`
+  does NOT fold the device and left the outer display black until a reboot.
+- Built with the 27.2 SDK, the app runs natively on both Duo displays — no
+  compatibility window. (Apple's tech talk says an SDK-26 build gets a phone-sized
+  compatibility window on the Duo; not observed here.)
 
 ## iOS 27 SDK: the scene lifecycle is mandatory (shipped a launch crash in testing)
 - An app built with the iOS 27 SDK that has no `UIApplicationSceneManifest` is killed
@@ -68,12 +88,12 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   AppDelegate `open url` / `continue userActivity` / foreground-background callbacks.
 - **The window comes from `Main.storyboard`, not from code.** The scene manifest names
   the storyboard (`UISceneStoryboardFile`), so UIKit builds the window — rooted at the
-  storyboard's `ViewController`, where the four app-local plugins (RestActivity,
-  WidgetData, Health, CloudSync) are registered — BEFORE `scene(_:willConnectTo:)` runs
+  storyboard's `ViewController`, where the five app-local plugins (RestActivity,
+  WidgetData, Health, CloudSync, Hinge) are registered — BEFORE `scene(_:willConnectTo:)` runs
   (measured 2026-10-18: `window` was already set, root `ViewController`). The delegate
   uses that window; a code fallback builds `ViewController()` only if the storyboard
   key is ever removed. Do NOT adopt Capacitor's template body here: it builds a second
-  window with a plain `CAPBridgeViewController()`, which (a) silently drops all four
+  window with a plain `CAPBridgeViewController()`, which (a) silently drops all five
   plugins and (b) leaves a discarded storyboard `ViewController` per launch — the
   first version of this migration did (b).
 - Verify a native change on BOTH an iOS 27 and an iOS 26 simulator, polling the
@@ -114,8 +134,10 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   `npm run test:e2e` (Playwright; gesture tests use real mouse simulation — synthetic
   PointerEvent dispatch is unreliable).
 - Layout at the iPhone Duo's viewports + the fold transition:
-  `npm run build:ios && node scripts/verify-duo-layout.mjs` (no Duo simulator is
-  needed; the WebView is the whole UI).
+  `npm run build:ios && node scripts/verify-duo-layout.mjs` — the fast gate, using the
+  sizes and insets measured on the simulator. For a native change (HingePlugin, the
+  scene/window path) also run the real thing: the iPhone Duo simulator on iOS 27.2,
+  folded and unfolded from Device Hub (see Layout above).
 - iOS compile check without signing:
   `xcodebuild ... CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO archive`.
 

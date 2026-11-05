@@ -1,19 +1,26 @@
 // Verifies the layout at the iPhone Duo's logical viewports against the PRODUCTION
-// build, including the live resize that folding produces. There is no Duo simulator
-// in the installed Xcode, and in any case the WebView is the whole UI — these are
-// the exact point sizes iOS hands it once the app is built with the iOS 27.1 SDK.
+// build, including the live resize that folding produces. The WebView is the whole
+// UI, so these are the exact sizes and insets iOS hands it — MEASURED on the iOS 27.2
+// iPhone Duo simulator (Xcode 27.2, poses driven from Device Hub) with an
+// app built against the 27.2 SDK, by logging innerWidth/innerHeight and env() from
+// inside the WKWebView. This script is still the gate: the simulator is slow and
+// manual, this runs in seconds.
 //
 //   node scripts/verify-duo-layout.mjs      (after `npm run build:ios`)
 //   DUO_OUT=/some/dir  … to keep the screenshots somewhere other than a temp dir
 //
-// Numbers: inner display 669×951pt, outer display 466×678pt (both @3x — they are
-// the App Store Connect screenshot sizes 2007×2853 and 1398×2034 exactly), Split View
-// on the inner display ≈ 334pt. 320pt (iPhone SE) is the floor the app already has
-// to survive; 440pt and 1280pt are controls for the two sides of the width band.
+// Numbers (pt, all @3x): closed — outer display 466×678. Open, or partially open
+// past the swap angle — inner display 951×669 LANDSCAPE, hinge down the middle;
+// turned, 669×951. Safe areas measured: 84 right + 34 bottom in both of those, and
+// on the outer display the status area sometimes moves to the top (82 top, 0 right).
+// On any device with a hinge the native shell sets html[data-foldable] (HingePlugin
+// .swift → src/lib/hinge.ts); Chromium has no hinge, so this script sets it itself.
+// 320pt (iPhone SE) is the floor the app already has to survive; 440pt, 1280pt and
+// a hinge-less 951pt are controls for the floating side of the band.
 //
 // What a failure means: a horizontal scrollbar on the Duo, a column that leaves
-// gutters on one display or floats like a phone on the other, or a set table that
-// no longer fits beside another app in Split View.
+// gutters on one display or floats like a phone on the other, an iPad or desktop
+// that suddenly stops floating, or a set table that no longer fits in Split View.
 import { chromium } from '@playwright/test';
 import http from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
@@ -54,17 +61,33 @@ const FILL_MAX = 700;
 const COLUMN = 440;
 
 const VIEWPORTS = [
-	{ name: 'duo-outer', width: 466, height: 678, note: 'closed, portrait' },
-	{ name: 'duo-inner', width: 669, height: 951, note: 'open, portrait' },
-	{ name: 'duo-split', width: 334, height: 951, note: 'open, Split View half' },
-	// 951pt is above the fill band on purpose: open-and-turned, the Duo gets the same
-	// centred column an iPad landscape gets. Widening that column is an iPad/desktop
-	// decision, not a Duo one.
-	{ name: 'duo-inner-landscape', width: 951, height: 669, note: 'open, turned — floats like iPad' },
+	{ name: 'duo-outer', width: 466, height: 678, foldable: true, note: 'closed' },
+	// The default unfolded pose. 951pt is above the fill band, so this only fills
+	// because of data-foldable — the case the hinge plugin exists for.
+	{ name: 'duo-inner', width: 951, height: 669, foldable: true, note: 'open — landscape, hinge down the middle' },
+	{ name: 'duo-inner-turned', width: 669, height: 951, foldable: true, note: 'open, turned portrait' },
+	// Split View sizes are NOT measured yet (they need a second app on the simulator);
+	// 334pt is the half of the turned pose, kept as the narrow-column stress case.
+	{ name: 'duo-split', width: 334, height: 951, foldable: true, note: 'open + turned, Split View half' },
+	{ name: 'wide-no-hinge', width: 951, height: 669, note: 'control: the same width with no hinge (iPad-like) floats' },
 	{ name: 'se-floor', width: 320, height: 568, note: 'control: narrowest iPhone' },
 	{ name: 'pro-max', width: 440, height: 956, note: 'control: widest flat iPhone' },
 	{ name: 'desktop', width: 1280, height: 900, note: 'control: floating column' }
 ];
+
+/** What the native shell does on the Duo: data-foldable on <html>, in every pose.
+ *  Runs as an init script, which can fire before <html> exists — wait for it. */
+const markFoldable = () => {
+	const set = () => {
+		document.documentElement.dataset.foldable = '';
+	};
+	if (document.documentElement) return set();
+	new MutationObserver((_, obs) => {
+		if (!document.documentElement) return;
+		obs.disconnect();
+		set();
+	}).observe(document, { childList: true });
+};
 
 const ROUTES = ['/', '/picker?to=workout', '/trends', '/history', '/settings', '/workout'];
 
@@ -85,6 +108,7 @@ const measure = () => {
 	const tables = [...document.querySelectorAll('.settable')];
 	return {
 		vw: window.innerWidth,
+		foldable: 'foldable' in de.dataset,
 		docOverflow: de.scrollWidth - de.clientWidth,
 		appWidth: app ? app.getBoundingClientRect().width : null,
 		bodyOverflow: bodies.map((b) => b.scrollWidth - b.clientWidth),
@@ -100,9 +124,10 @@ function check(where, m) {
 	m.bodyOverflow.forEach((o, i) => { if (o > 0) fail(where, `.screen-body[${i}] overflows by ${o}px`); });
 	m.tableOverflow.forEach((o, i) => { if (o > 0.5) fail(where, `set table[${i}] wider than its card by ${o.toFixed(1)}px`); });
 	if (m.appWidth == null) return fail(where, 'no .app element');
-	const want = m.vw <= FILL_MAX ? m.vw : COLUMN;
+	const fills = m.foldable || m.vw <= FILL_MAX;
+	const want = fills ? m.vw : COLUMN;
 	if (Math.abs(m.appWidth - want) > 0.5) {
-		fail(where, `.app is ${m.appWidth}px wide, expected ${want}px (${m.vw <= FILL_MAX ? 'fill the viewport' : 'floating column'})`);
+		fail(where, `.app is ${m.appWidth}px wide, expected ${want}px (${fills ? 'fill the viewport' : 'floating column'})`);
 	}
 }
 
@@ -138,6 +163,7 @@ try {
 	for (const vp of VIEWPORTS) {
 		console.log(`\n── ${vp.name}  ${vp.width}×${vp.height}  (${vp.note})`);
 		const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: 2, colorScheme: 'light', serviceWorkers: 'block' });
+		if (vp.foldable) await ctx.addInitScript(markFoldable);
 		const page = await ctx.newPage();
 		page.on('pageerror', (e) => fail(`${vp.name} pageerror`, e.message));
 
@@ -151,13 +177,15 @@ try {
 			await page.screenshot({ path: file });
 		}
 
-		// The fold: iOS resizes the window continuously between poses. Stay on the
-		// workout screen (the densest one) and walk closed → open → Split View → closed.
+		// The fold: iOS resizes the window continuously between poses (data-foldable
+		// stays put — that is the point of it). Stay on the workout screen (the
+		// densest one) and walk the poses in the order the simulator produced them.
 		if (vp.name === 'duo-outer') {
 			const poses = [
-				{ w: 669, h: 951, label: 'open' },
+				{ w: 951, h: 669, label: 'open' },
+				{ w: 951, h: 669, label: 'partially open' },
+				{ w: 669, h: 951, label: 'open turned' },
 				{ w: 334, h: 951, label: 'split view' },
-				{ w: 951, h: 669, label: 'open landscape' },
 				{ w: 466, h: 678, label: 'closed again' }
 			];
 			console.log('   fold transition on /workout:');
@@ -181,15 +209,25 @@ try {
 	// Simulate real insets by rewriting env() in the built CSS as it is served,
 	// then read the computed padding the browser actually resolves.
 	console.log('\n── safe-area insets (env() rewritten in the served CSS)');
+	// wantSheet: in the ≤700px band the full-width sheet adds the inset to its 20px
+	// gutter; above it (Duo unfolded included) it is a centred 480px panel, 20/20.
 	const INSET_CASES = [
 		// floating column: margins already clear the notch, so NO side padding
-		{ name: 'iphone-landscape', w: 932, h: 430, inset: { top: 0, right: 59, bottom: 21, left: 59 }, wantSide: { left: 0, right: 0 } },
-		// fill band, asymmetric: pad exactly the inset side, never mirror it
-		{ name: 'duo-outer-asym', w: 466, h: 678, inset: { top: 48, right: 28, bottom: 21, left: 0 }, wantSide: { left: 0, right: 28 } },
-		{ name: 'duo-split-asym', w: 334, h: 951, inset: { top: 48, right: 0, bottom: 21, left: 24 }, wantSide: { left: 24, right: 0 } }
+		{ name: 'iphone-landscape', w: 932, h: 430, inset: { top: 0, right: 59, bottom: 21, left: 59 }, wantSide: { left: 0, right: 0 }, wantSheet: { left: 20, right: 20 } },
+		// measured, closed: the status column down the right edge
+		{ name: 'duo-outer', w: 466, h: 678, foldable: true, inset: { top: 0, right: 84, bottom: 34, left: 0 }, wantSide: { left: 0, right: 84 }, wantSheet: { left: 20, right: 104 } },
+		// measured, closed, while a system alert was up: the status area at the top
+		{ name: 'duo-outer-top', w: 466, h: 678, foldable: true, inset: { top: 82, right: 0, bottom: 34, left: 0 }, wantSide: { left: 0, right: 0 }, wantSheet: { left: 20, right: 20 } },
+		// measured, open: fills via data-foldable, so the right inset must apply
+		{ name: 'duo-inner', w: 951, h: 669, foldable: true, inset: { top: 0, right: 84, bottom: 34, left: 0 }, wantSide: { left: 0, right: 84 }, wantSheet: { left: 20, right: 20 } },
+		// control: the same width and inset with no hinge floats, and the column clears it
+		{ name: 'wide-no-hinge', w: 951, h: 669, inset: { top: 0, right: 84, bottom: 34, left: 0 }, wantSide: { left: 0, right: 0 }, wantSheet: { left: 20, right: 20 } },
+		// simulated, not measured: an inset on the LEFT must not be mirrored to the right
+		{ name: 'duo-split-asym', w: 334, h: 951, foldable: true, inset: { top: 48, right: 0, bottom: 21, left: 24 }, wantSide: { left: 24, right: 0 }, wantSheet: { left: 44, right: 20 } }
 	];
 	for (const c of INSET_CASES) {
 		const ctx = await browser.newContext({ viewport: { width: c.w, height: c.h }, deviceScaleFactor: 2, colorScheme: 'light', serviceWorkers: 'block' });
+		if (c.foldable) await ctx.addInitScript(markFoldable);
 		await ctx.route('**/*.css', async (route) => {
 			const res = await route.fetch();
 			const css = (await res.text()).replace(
@@ -222,8 +260,7 @@ try {
 		else {
 			if (got.screen.left !== c.wantSide.left || got.screen.right !== c.wantSide.right)
 				fail(where, `.screen side padding ${got.screen.left}/${got.screen.right}px, expected ${c.wantSide.left}/${c.wantSide.right}px`);
-			// the sheet keeps its own 20px gutter and adds the same inset on top
-			const wantSheet = { left: 20 + c.wantSide.left, right: 20 + c.wantSide.right };
+			const wantSheet = c.wantSheet;
 			if (got.sheet.left !== wantSheet.left || got.sheet.right !== wantSheet.right)
 				fail(where, `.sheet side padding ${got.sheet.left}/${got.sheet.right}px, expected ${wantSheet.left}/${wantSheet.right}px`);
 		}

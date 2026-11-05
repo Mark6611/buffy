@@ -62,9 +62,10 @@ server, no account, no analytics.
 │   └── service-worker.ts  app.html  app.d.ts
 │
 ├── ios/App/                           Capacitor shell (Xcode project)
-│   ├── App/                           4 Capacitor plugins — CloudSync, Health,
-│   │                                  RestActivity, WidgetData — plus AppDelegate
-│   │                                  and ViewController (which registers them)
+│   ├── App/                           5 Capacitor plugins — CloudSync, Health,
+│   │                                  RestActivity, WidgetData, Hinge (iPhone Duo)
+│   │                                  — plus AppDelegate, SceneDelegate and
+│   │                                  ViewController (which registers them)
 │   ├── RestWidget/                    home-screen widget + Live Activity
 │   ├── Shared/                        app-to-widget shared code (App Group)
 │   ├── CapApp-SPM/                    Capacitor's Swift package shim
@@ -179,16 +180,27 @@ CI (`.github/workflows/ci.yml`) runs check + unit + build, and E2E in a second j
 7. **Pinch-zoom is disabled app-wide** by Capacitor (`zoomingEnabled` defaults to NO), so
    never claim it works. Re-enabling it is a real WCAG 1.4.4 question and a
    `capacitor.config.ts` change.
-8. **iPhone Duo is two displays and a continuous resize.** Outer 466x678pt, inner
-   669x951pt, Split View on the inner ~334pt. iOS only hands the WebView those sizes
-   when the app is built with the **iOS 27.1 SDK (Xcode 27.1+)** — older SDKs get a
-   phone-sized compatibility window. The web layer is ready: `.app` fills the viewport
-   up to 700px and floats a 440px column above it; `.screen` and `.sheet` inset left and
-   right **independently** (the Duo's safe areas are asymmetric) and **only in that
-   fill band** — above it the centred column clears any inset, and insetting there
-   squeezed iPhone landscape to ~322px. Nothing caches the viewport, so folding just
-   reflows. `scripts/verify-duo-layout.mjs` is the gate; it simulates insets by
-   rewriting `env()` in the served CSS, because Chromium reports them all as 0.
+8. **iPhone Duo is two displays and a continuous resize — and it opens LANDSCAPE.**
+   Measured on the iOS 27.2 Duo simulator (Xcode 27.2, 2026-11-05) with a 27.2-SDK
+   build: closed = outer 466x678pt; open, or partially open past the swap angle =
+   inner **951x669pt with the hinge down the middle**; 669x951 is only the
+   open-and-turned pose. The October layout work assumed the reverse, so unfolded the
+   app floated its 440px iPad column across the hinge. Fixed with
+   `ios/App/App/HingePlugin.swift` (UIHingeInteraction, iOS 27.1+) → `src/lib/hinge.ts`
+   → `html[data-foldable]`, under which app.css applies the fill-band rules: the Duo
+   fills in every pose, iPad/desktop/iPhone landscape still float. CSS alone cannot do
+   it — WKWebView on 27.2 has no viewport-segments or `navigator.devicePosture`
+   (measured). The attribute is "has a hinge", never "is open": status and resize land
+   a beat apart mid-fold, and an open/closed switch flashed the 440px column. Safe
+   areas measured: 84pt right + 34pt bottom (the status column), and on the outer
+   display sometimes 82pt top + 0 right instead. `.screen` and `.sheet` inset left and
+   right **independently** and **only where the column fills** — a centred column
+   clears any inset, and insetting there squeezed iPhone landscape to ~322px. Nothing
+   caches the viewport, so folding just reflows (seen live on the simulator: no reload,
+   process alive). `scripts/verify-duo-layout.mjs` is the fast gate, using the
+   measured numbers; it simulates insets by rewriting `env()` in the served CSS,
+   because Chromium reports them all as 0. Running the real simulator: CLAUDE.md,
+   Layout section (Device Hub poses, the 27.2 runtime, `simctl io` gotchas).
 10. **The minifier silently broke iOS 15–16.3.** Vite's Lightning CSS pass rewrote
    `(max-width: …)` into range syntax `(width<=…)`, which Safari < 16.4 cannot parse —
    so the input focus-zoom guard was off there in every build through 1.4, and the
@@ -204,10 +216,10 @@ CI (`.github/workflows/ci.yml`) runs check + unit + build, and E2E in a second j
    re-run on an iOS 27 simulator (no SDK-26 build exists on disk any more). Every
    Xcode 27 build, by contrast, was dead on arrival. Adopted via Capacitor 8.5. The
    window comes from `Main.storyboard` (UIKit builds it before the scene delegate runs,
-   rooted at `ViewController`, where the four app-local plugins are registered — the
+   rooted at `ViewController`, where the five app-local plugins are registered — the
    same path every shipped build used); `SceneDelegate` only builds one in code as a
    fallback. **Never adopt Capacitor's template body** there: it builds a second window
-   with a plain `CAPBridgeViewController()`, dropping all four plugins and orphaning the
+   with a plain `CAPBridgeViewController()`, dropping all five plugins and orphaning the
    storyboard's instance. Verified by measuring which path runs (a temporary probe:
    window already set, root `ViewController`) and by polling the final build's process
    well past the ~6s trap window on iOS 27.0 and 26.5, with the home screen rendered.
@@ -234,8 +246,11 @@ leave an **empty stuck draft submission** — delete it before retrying.
 2026-10-18). 1.4 fixed the picker search 1.3 shipped broken, plus two other paren-drop
 sites, and prefills a mid-workout exercise's weight from your last session.
 
-**Built but not shipped:** the iPhone Duo work — the web layer (`fb1d047`) and the iOS 27
-scene-lifecycle fix (trap 9). The next build containing them must be **1.5**: 1.4 is
+**Built but not shipped:** the iPhone Duo work — the web layer (`fb1d047`), the iOS 27
+scene-lifecycle fix (trap 9), and (branch `duo-sdk-27-2`, 2026-11-05) the 27.2-SDK
+pass: verified on the real Duo simulator folded and unfolded, the HingePlugin fill
+for the unfolded pose (trap 8), and the status-bar glyph fix. Built with Xcode 27.2.
+The next build containing them must be **1.5**: 1.4 is
 approved, so Apple rejects any further 1.4 upload (trap 3). **Ship it from a clean
 checkout, not `~/Desktop/buffy`:** that checkout carries uncommitted work-in-progress
 from September (session-edit conflict handling, backup-replace safety, ~18 files), and
@@ -244,27 +259,29 @@ work on TestFlight. Commit or stash it first, or ship from a fresh worktree of `
 
 **Open items:**
 
-- **iPhone Duo — code is done; shipping needs two things only you can do.** The web
-  layer is adapted and verified at the Duo's exact viewports (trap 8); the native shell
-  now builds and launches on iOS 27 (trap 9, Capacitor 8.5.3, Xcode 27.0 installed
-  2026-10); Duo screenshots exist in `appstore-screenshots-duo-outer/` (1398x2034) and
-  `-duo-inner/` (2007x2853). Per Apple's tech talk — not observed, Xcode 27.0 has no
-  Duo simulator — the iOS 27.0 SDK already fills the Duo's inner display minus the
-  status-bar strip; true edge-to-edge needs the **27.1 SDK — Xcode 27.1 is at Release
-  Candidate** (Apple ID download) and Apple accepts Duo submissions built with it. Open-and-turned to landscape (951pt) the column floats at
-  440 like iPad — deliberate. ASC does not accept Duo screenshot uploads yet ("later
-  this year") — `asc-screenshots.mjs` has the note. **Still unverified:** a `buffy://`
-  URL-scheme open on iOS 27 (Whoop's OAuth return) — the scene path is Capacitor's own
-  `SceneDelegateProxy`, but iOS's "Open in Buffy?" confirm needs a tap on the simulator
-  that no session has had access to yet.
-- **Status bar glyphs are invisible on every screen** (pre-existing since June, found
-  by the scene-lifecycle review, not fixed on that branch because `src/lib/native.ts`
-  is part of the uncommitted WIP on main). `setupNativeChrome()` calls
-  `StatusBar.setStyle({ style: Style.Dark })` with a comment saying "dark text" — the
-  Capacitor enum is the other way round: `Style.Dark` = light text for dark
-  backgrounds, so the clock, Wi-Fi and battery render white on the #faf8f4 paper.
-  One-line fix: `Style.Light` (or `Style.Default`), and fix the comment. Verify with a
-  screenshot of the status strip.
+- **iPhone Duo — verified on the simulator; shipping is the remaining step.** Built
+  with Xcode 27.2 / the iOS 27.2 SDK and run on the iPhone Duo simulator (iOS 27.2
+  runtime): launches and stays up on both displays, runs natively (no compatibility
+  window), fills the outer display (466pt) and — via HingePlugin, trap 8 — the
+  unfolded inner one (951pt), and reflows live through closed → open → partially
+  open → closed without a reload. The same build launches and stays up on an iOS 26.5
+  iPhone 17 Pro (where the plugin is a no-op: no UIHingeInteraction before 27.1). The
+  status-bar fix (below) is confirmed on both Duo displays and that iPhone. **Not yet
+  checked on the simulator:** a hinge-less iPhone on iOS 27.0 / 27.2 (those
+  simulators never finished their first-boot data migration in 15 min — rerun once
+  they have booted once; the plugin should report "none"), Split View
+  sizes on the unfolded display (they need a second app; the gate uses 334pt), the
+  open-and-turned pose (669x951 — gate only), and a `buffy://` URL-scheme open on iOS
+  27 (Whoop's OAuth return; the scene path is Capacitor's own `SceneDelegateProxy`).
+  **Screenshots:** `appstore-screenshots-duo-inner/` was generated at 2007x2853, the
+  TURNED pose; the default unfolded pose is 2853x2007 landscape — regenerate if Apple's
+  Duo display types turn out to want landscape. ASC does not accept Duo screenshot
+  uploads yet ("later this year") — `asc-screenshots.mjs` has the note.
+- **Status bar glyphs: fixed on `duo-sdk-27-2`** (`Style.Dark` → `Style.Light` in
+  `setupNativeChrome()`; Capacitor names the style after the background, so `Dark`
+  meant white glyphs on the #faf8f4 paper since June). Confirmed by screenshot of the
+  status column on both Duo displays. The edit is on line ~38 of `src/lib/native.ts`,
+  clear of the uncommitted WIP hunks in that file on the main checkout.
 - **If App Store Connect ever returns 403 `FORBIDDEN.REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED`,**
   Apple has updated the Developer Program License Agreement (it happened Oct 2026 and
   blocked all shipping for ~2 weeks). It is accepted at developer.apple.com/account →

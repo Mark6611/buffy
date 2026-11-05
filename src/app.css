@@ -112,8 +112,8 @@ body {
 
 /* Prevent iOS Safari from zooming when a field is focused: force >=16px form
    controls on phones. !important beats the 15px set-table inputs. The band
-   matches --app-fill-max below so the iPhone Duo's 669pt inner display is
-   covered too. */
+   matches the fill band below, and the iPhone Duo unfolded (951pt, above the
+   band) gets it through data-foldable, the same switch that makes it fill. */
 @media (max-width: 700px) {
   input,
   textarea,
@@ -123,17 +123,26 @@ body {
     font-size: max(16px, calc(var(--dt-base) * 16 / 17)) !important;
   }
 }
+:root[data-foldable] input,
+:root[data-foldable] textarea,
+:root[data-foldable] select {
+  font-size: max(16px, calc(var(--dt-base) * 16 / 17)) !important;
+}
 
-/* The real app viewport. Two bands, split at 700px:
+/* The real app viewport. Two bands, split at 700px, plus the Duo unfolded:
 
-   ≤ 700px — FILL the viewport. Every iPhone, and the iPhone Duo in all of its
-             poses: outer display 466pt, inner display 669pt, Split View ~334pt.
+   ≤ 700px — FILL the viewport. Every iPhone portrait, and the iPhone Duo folded
+             (outer display 466×678pt) or unfolded and turned portrait (669×951pt).
              A fixed 440px column here left 13pt gutters on the Duo's outer display
-             and floated a phone-sized app in the middle of the inner one — the
-             same "compatibility mode" look iOS gives unadapted apps, except
-             self-inflicted in CSS after the iOS 27.1 SDK had removed it.
-   > 700px  — a centred 440px column that floats as a device (desktop web, iPad).
-             Unchanged from before.
+             — the "compatibility mode" look iOS gives unadapted apps, except
+             self-inflicted in CSS.
+   > 700px  — a centred 440px column that floats as a device (desktop web, iPad,
+             iPhone landscape). Unchanged from before.
+   foldable — the Duo opened is 951×669pt LANDSCAPE with the hinge down the middle
+             (measured on the iOS 27.2 Duo simulator), which by width alone lands in
+             the floating band and parks a phone-sized column across the hinge.
+             html[data-foldable] (native HingePlugin → src/lib/hinge.ts) turns the
+             fill-band rules on for every pose of a hinged device — see below.
 
    The band is a plain max-width, not a size-class check: the Duo resizes the
    window continuously as it folds, and layout must follow every frame. */
@@ -183,6 +192,22 @@ body {
   .app {
     box-shadow: 0 0 0 1px var(--line), 0 30px 60px -20px rgba(0, 0, 0, 0.18);
   }
+}
+/* The iPhone Duo fills in every pose exactly like the ≤700px band: same side-inset
+   rule (the status column takes an 84pt right inset, folded and unfolded), no
+   floating-device frame. Only the native shell sets data-foldable, and only on a
+   device that reports a hinge — iPad, desktop and iPhone landscape keep the floating
+   column. It is deliberately NOT tied to open/closed: hinge status and the window
+   resize land a beat apart while folding, which flashed the 440px column mid-fold.
+   Must stay AFTER the blocks above: the selectors outrank them, but keep the order
+   readable. */
+:root[data-foldable] .app {
+  max-width: none;
+  box-shadow: none;
+}
+:root[data-foldable] .screen {
+  padding-left: env(safe-area-inset-left, 0);
+  padding-right: env(safe-area-inset-right, 0);
 }
 
 /* a single screen fills the app column and scrolls its body */
@@ -654,8 +679,10 @@ a.chip:active {
 }
 /* The sheet is fixed to the viewport, so .screen's side insets never reach it — it
    adds its own, in the same band and for the same reason (above 700px it is a
-   centred 480px panel with 110px+ either side, clear of any inset). Must stay AFTER
-   the .sheet rule: same specificity, so source order decides. */
+   centred 480px panel with 110px+ either side, clear of any inset — including the
+   Duo unfolded, where 235pt either side clears its 84pt status column, so
+   data-foldable needs no sheet rule). Must stay AFTER the .sheet rule: same
+   specificity, so source order decides. */
 @media (max-width: 700px) {
   .sheet {
     padding-left: calc(20px + env(safe-area-inset-left, 0));
