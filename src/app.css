@@ -150,6 +150,10 @@ body {
   position: relative;
   max-width: 440px;
   margin: 0 auto;
+  /* 100vh first: dvh arrived in iOS 15.4, and on 15.0–15.3 an unknown unit drops the
+     whole declaration. With only absolutely positioned children that left .app zero
+     high — a blank app on the first three releases of the deployment target. */
+  height: 100vh;
   height: 100dvh;
   overflow: hidden;
   background: var(--paper);
@@ -168,6 +172,15 @@ body {
 
      A native app has no double-tap-zoom gesture to suppress — see native-pilot/. */
   touch-action: manipulation;
+}
+/* Everything a route renders sits on the stage, and the screen-change animation
+   moves the STAGE ($lib/navMotion), never .app: .app is the viewport box, so
+   translating it pushed 24px of horizontal overflow into the document on every
+   navigation and slid the floating column's frame along with its contents. Here
+   .app's own overflow:hidden clips the travel and the frame stays put. */
+.app-stage {
+  position: absolute;
+  inset: 0;
 }
 @media (max-width: 700px) {
   .app {
@@ -1149,6 +1162,8 @@ input.inp.rest-inp {
   letter-spacing: -0.3px;
 }
 .rest-seed-inp {
+  /* the field sits ON the accent: the app-wide accent caret would vanish into it */
+  caret-color: #fff;
   width: 56px;
   height: 26px;
   text-align: center;
@@ -1529,9 +1544,30 @@ a.chip::after {
   padding: 18px 16px calc(24px + env(safe-area-inset-bottom, 0px)) 28px;
 }
 
+/* The history button of the exercise the pane is showing. Only where a pane exists:
+   on a phone the button opens a sheet and has nothing to be "current" about. */
+.hist-btn {
+  color: var(--ink-3);
+}
+@media (min-width: 840px) {
+  :root[data-foldable] .hist-btn.is-shown {
+    color: var(--accent-ink);
+  }
+}
+
+/* The history sheet and the pane show the same thing. A sheet opened folded would
+   otherwise stay up after unfolding — centred on the fold, over a backdrop dimming
+   the pane behind it. CSS, so it follows every frame of the fold. */
+@media (min-width: 840px) {
+  :root[data-foldable] .hist-sheet {
+    display: none;
+  }
+}
+
 /* A sheet whose content can outgrow a small phone (the exercise history on an
    iPhone SE): it scrolls inside itself instead of running off the top. */
 .sheet.sheet-scroll {
+  max-height: calc(100vh - 56px - env(safe-area-inset-top, 0px));
   max-height: calc(100dvh - 56px - env(safe-area-inset-top, 0px));
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;

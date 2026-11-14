@@ -103,7 +103,31 @@ export function forkTemplateFromSession(
 	name: string
 ): Template {
 	const now = new Date().toISOString();
-	const mapped = session.exercises.map((le) => loggedExerciseToTemplateExercise(le, exById));
+	// Rest targets come from the SOURCE plan, not from what was taken today. The shared
+	// mapping prefers restTakenSec, and finish() stamps the still-running rest onto the
+	// last set logged — so finishing four seconds after the final tick made "rest 4s"
+	// the plan, and the fork's next run went red four seconds after that set. A fork is
+	// the same routine with different numbers: its rests are the routine's. Paired by
+	// occurrence order (the same exercise can appear twice), then by set index; a set
+	// or an exercise the source never planned keeps what the mapping gave it.
+	const planned = new Map<string, TemplateExercise[]>();
+	for (const te of source.exercises) {
+		const q = planned.get(te.exerciseId);
+		if (q) q.push(te);
+		else planned.set(te.exerciseId, [te]);
+	}
+	const mapped = session.exercises.map((le) => {
+		const m = loggedExerciseToTemplateExercise(le, exById);
+		const plan = planned.get(le.exerciseId)?.shift();
+		if (!plan) return m;
+		return {
+			...m,
+			plannedSets: m.plannedSets.map((ps, i) => {
+				const rest = plan.plannedSets[i]?.targetRestSec;
+				return rest == null ? ps : { ...ps, targetRestSec: rest };
+			})
+		};
+	});
 
 	const members = new Map<string, number>();
 	for (const e of mapped) if (e.groupId) members.set(e.groupId, (members.get(e.groupId) ?? 0) + 1);

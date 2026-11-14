@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { workout } from '$lib/stores/workout.svelte';
 	import { mmss, kg, parseMmss } from '$lib/format';
@@ -40,11 +40,20 @@
 	let historyScope = $state<HistoryScope | null>(null);
 	// The pane follows the exercise being logged. Tapping another exercise's history
 	// button pins that one — until the active exercise moves on, which unpins it.
-	let historyPick = $state<{ ex: number; atActive: number } | null>(null);
+	// Both ends are held by OBJECT, never by index: rows move and disappear mid-workout
+	// (the store reorders and splices the same objects), and in a superset the active
+	// index comes back round every set — an index pin pointed at the wrong exercise
+	// after a move and came back to life on every round. .raw: these are the store's
+	// own row objects and must compare as themselves.
+	let historyPick = $state.raw<{ le: LoggedExercise; activeLe: LoggedExercise | undefined } | null>(null);
 	let historySheet = $state(false);
+	$effect(() => {
+		const active = workout.session?.exercises[workout.activeEx];
+		if (historyPick && historyPick.activeLe !== active) historyPick = null;
+	});
 	const historyIndex = $derived.by(() => {
-		if (historyPick && historyPick.atActive === workout.activeEx) return historyPick.ex;
-		return workout.activeEx;
+		const i = historyPick ? (workout.session?.exercises.indexOf(historyPick.le) ?? -1) : -1;
+		return i >= 0 ? i : workout.activeEx;
 	});
 	const historyExercise = $derived(workout.meta[historyIndex]);
 	const historyNext = $derived.by(() => {
@@ -58,10 +67,24 @@
 		if (!('foldable' in document.documentElement.dataset)) return false;
 		return window.matchMedia('(min-width: 840px)').matches;
 	}
+	// Whatever opened the sheet gets focus back when it closes: mid-workout, in a long
+	// list, VoiceOver and a keyboard otherwise restart from the top of the screen.
+	let historyOpener: HTMLElement | null = null;
 	function showHistory(exIndex: number) {
-		historyPick = { ex: exIndex, atActive: workout.activeEx };
+		const list = workout.session?.exercises;
+		const le = list?.[exIndex];
+		if (!le) return;
+		historyPick = { le, activeLe: list?.[workout.activeEx] };
 		// in the split layout the pane is already on screen and has just switched
-		if (!splitLayout()) historySheet = true;
+		if (splitLayout()) return;
+		historyOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		historySheet = true;
+	}
+	function closeHistory() {
+		historySheet = false;
+		const opener = historyOpener;
+		historyOpener = null;
+		void tick().then(() => opener?.focus());
 	}
 
 	onMount(() => {
@@ -324,6 +347,8 @@
 		fork = { name: suggestForkName(source.name, names), taken: names };
 	}
 	async function saveFork() {
+		// Enter in the name field calls this directly, past the disabled button
+		if (syncBusy) return;
 		const source = syncPrompt?.template;
 		const name = fork?.name.trim() ?? '';
 		if (!syncPrompt) return;
@@ -331,15 +356,31 @@
 		if (!fork) return;
 		if (!name) return;
 		if (templateNameTaken(name, fork.taken)) return;
+		// read everything off syncPrompt BEFORE the first await: nothing below may
+		// depend on it still being there
+		const savedId = syncPrompt.savedId;
+		// snapshots for the same reason as chooseTemplateSync: no proxies into IndexedDB
+		const sourceSnap = $state.snapshot(source);
+		const sessionSnap = $state.snapshot(syncPrompt.session);
 		syncBusy = true;
 		syncError = '';
 		try {
 			const repo = getRepository();
 			const exById = new Map((await repo.listExercises()).map((e) => [e.id, e]));
-			// snapshots for the same reason as chooseTemplateSync: no proxies into IndexedDB
-			await repo.upsertTemplate(
-				forkTemplateFromSession($state.snapshot(source), $state.snapshot(syncPrompt.session), exById, name)
-			);
+			const forked = forkTemplateFromSession(sourceSnap, sessionSnap, exById, name);
+			await repo.upsertTemplate(forked);
+			// The workout now belongs to the template it became. Left pointing at the
+			// source, today's numbers — another gym's — would sit in the SOURCE's
+			// "this template" history and trend, and the new template would start with
+			// none. Re-read first: the health capture may have patched the stored record
+			// since `saved` was read, and that must not be written back stale. Best
+			// effort — the template itself is saved either way.
+			try {
+				const fresh = await repo.getSession(savedId);
+				if (fresh) await repo.upsertSession({ ...fresh, sourceTemplateId: forked.id, title: name });
+			} catch {
+				/* the new template exists; only this workout's attribution was not moved */
+			}
 		} catch (e) {
 			syncError = e instanceof Error ? e.message : 'Could not save the new template.';
 			return; // sheet stays up (and dismissable) for retry
@@ -347,6 +388,19 @@
 			syncBusy = false;
 		}
 		finalizeSync();
+	}
+	// Focus follows the sheet's two steps: into the name field (selected, ready to be
+	// typed over) going in, back onto the sheet coming out. Without it focus fell to
+	// <body> behind a modal dialog each time the step's own button was destroyed.
+	let syncSheetEl = $state<HTMLElement>();
+	function focusSelectNode(n: HTMLInputElement) {
+		n.focus();
+		n.select();
+	}
+	function leaveFork() {
+		fork = null;
+		syncError = '';
+		void tick().then(() => syncSheetEl?.focus());
 	}
 	async function saveAsNewTemplate(save: boolean) {
 		if (save && syncPrompt) {
@@ -597,16 +651,18 @@
 									</div>
 									<!-- Past sessions of this exercise. On the unfolded Duo it points the
 									     right-hand pane here; everywhere else it opens the same view as a
-									     sheet, so the history is never tied to one pose. aria-pressed marks
-									     the exercise the pane is showing. -->
+									     sheet, so the history is never tied to one pose. No pressed or
+									     selected state: on a phone no pane exists for it to describe, so
+									     the mark that says "the pane is showing this one" is CSS, and only
+									     where there is a pane (.hist-btn.is-shown in app.css). -->
 									<button
-										class="icon-btn ghost"
+										class="icon-btn ghost hist-btn"
+										class:is-shown={historyIndex === exIndex}
 										aria-label="History for {ex?.name}"
-										aria-pressed={historyIndex === exIndex}
 										onpointerdown={(e) => e.stopPropagation()}
 										onclick={() => showHistory(exIndex)}
 									>
-										<Icon name="trend" size={18} color={historyIndex === exIndex ? 'var(--accent-ink)' : 'var(--ink-3)'} />
+										<Icon name="trend" size={18} color="currentColor" />
 									</button>
 									<!-- The move/swap/delete drawer is otherwise gesture-only, i.e. absent for
 									     VoiceOver, Switch Control and keyboard users. stopPropagation keeps this
@@ -808,8 +864,8 @@
 {/if}
 
 {#if historySheet && workout.session}
-	<button class="sheet-backdrop" aria-label="Close history" onclick={() => (historySheet = false)}></button>
-	<div class="sheet sheet-scroll" role="dialog" aria-modal="true" aria-labelledby="exhist-sheet-title" tabindex="-1" use:autofocusNode>
+	<button class="sheet-backdrop hist-sheet" aria-label="Close history" onclick={closeHistory}></button>
+	<div class="sheet sheet-scroll hist-sheet" role="dialog" aria-modal="true" aria-labelledby="exhist-sheet-title" tabindex="-1" use:autofocusNode>
 		<div class="sheet-grip" aria-hidden="true"></div>
 		<ExerciseHistory
 			exercise={historyExercise}
@@ -819,14 +875,14 @@
 			nextTarget={historyNext}
 			bind:scope={historyScope}
 			titleId="exhist-sheet-title"
-			onclose={() => (historySheet = false)}
+			onclose={closeHistory}
 		/>
 	</div>
 {/if}
 
 {#if syncPrompt}
 	<button class="sheet-backdrop" aria-label="Dismiss" onclick={finalizeSync} disabled={syncBusy}></button>
-	<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1" use:autofocusNode>
+	<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1" bind:this={syncSheetEl} use:autofocusNode>
 		<div class="sheet-grip" aria-hidden="true"></div>
 		<span class="stat-ic" style="width:46px;height:46px;background:var(--accent-tint);margin-bottom:14px"><Icon name="swap" size={22} color="var(--accent-ink)" /></span>
 
@@ -845,14 +901,16 @@
 				aria-invalid={forkNameTaken}
 				autocapitalize="words"
 				enterkeyhint="done"
+				aria-describedby="fork-name-hint"
 				bind:value={fork.name}
+				use:focusSelectNode
 				onkeydown={(e) => { if (e.key === 'Enter') void saveFork(); }}
 			/>
-			<div class="txt-sm" style="min-height:1.4em;margin:0 4px 12px;color:{forkNameTaken ? 'var(--warn)' : 'var(--ink-3)'}" aria-live="polite">
+			<div id="fork-name-hint" class="txt-sm" style="min-height:1.4em;margin:0 4px 12px;color:{forkNameTaken ? 'var(--warn)' : 'var(--ink-3)'}" aria-live="polite">
 				{#if forkNameTaken}You already have a template with this name.{:else}{forkCost}{/if}
 			</div>
 			<div style="display:flex;gap:10px">
-				<Button variant="bordered" style="flex:1" onclick={() => { fork = null; syncError = ''; }} disabled={syncBusy}>Back</Button>
+				<Button variant="bordered" style="flex:1" onclick={leaveFork} disabled={syncBusy}>Back</Button>
 				<Button style="flex:1.3" onclick={saveFork} disabled={syncBusy || !fork.name.trim() || forkNameTaken}>
 					{syncBusy ? 'Working…' : 'Save new template'}
 				</Button>

@@ -54,7 +54,7 @@
 	<div class="exhist">
 		<div class="exhist-head">
 			<div class="h-card" id={titleId} style="font-size:calc(var(--dt-base)*19/17)">{exercise.name}</div>
-			{#if onclose}<Button variant="bordered" size="small" onclick={onclose}>Done</Button>{/if}
+			{#if onclose}<Button variant="bordered" size="regular" onclick={onclose}>Done</Button>{/if}
 		</div>
 		{#if entries.length}
 			<div class="txt-sm" style="margin-bottom:12px">

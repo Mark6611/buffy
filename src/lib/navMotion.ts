@@ -19,7 +19,10 @@ export function navDirection(type: string, delta: number | undefined): NavDirect
  * slide goes and a quicker fade stays (a cross-fade is Apple's stated substitute for
  * motion, not "nothing").
  *
- * It is a Web Animation on the app container, run after the new page is mounted.
+ * It is a Web Animation on the stage — the wrapper inside .app that holds whatever the
+ * route renders — run after the new page is mounted. The stage, not .app itself: .app
+ * is the viewport box, and moving it leaked 24px of horizontal overflow into the
+ * document and dragged the floating column's frame along.
  * Two other designs were built first and dropped:
  * - The View Transitions API: while a transition runs, its overlay takes every
  *   pointer event, so a tap or swipe made in the first quarter second on a new screen

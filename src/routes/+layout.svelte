@@ -38,14 +38,14 @@
 	// The incoming screen eases in from the direction of travel (see $lib/navMotion
 	// for the motion and for why it is neither CSS on .screen nor a view transition).
 	// afterNavigate runs once the new page is in the DOM and before it paints.
-	let appEl = $state<HTMLDivElement>();
+	let stageEl = $state<HTMLDivElement>();
 	afterNavigate((navigation) => {
 		if (navigation.type === 'enter') return; // first paint: the splash fade owns it
 		if (!shouldAnimateNav(navigation.from?.route.id, navigation.to?.route.id)) return;
-		if (typeof appEl?.animate !== 'function') return;
+		if (typeof stageEl?.animate !== 'function') return;
 		const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 		const motion = navMotion(navDirection(navigation.type, navigation.delta), reduce);
-		appEl.animate(motion.keyframes, motion.options);
+		stageEl.animate(motion.keyframes, motion.options);
 	});
 
 	// Sync on launch and whenever the app returns to the foreground — but not more
@@ -118,6 +118,8 @@
 	<link rel="icon" href={favicon} />
 </svelte:head>
 
-<div class="app" bind:this={appEl}>
-	{@render children()}
+<div class="app">
+	<div class="app-stage" bind:this={stageEl}>
+		{@render children()}
+	</div>
 </div>

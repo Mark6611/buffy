@@ -83,11 +83,14 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   history is a sheet everywhere else. `verify-duo-layout.mjs` pins the geometry
   (mutation-tested: both a moved pane and an un-halved screen fail it).
 - **Screen changes animate** (`$lib/navMotion`, started from `+layout.svelte`): a
-  240ms Web Animation on `.app`. Not the View Transitions API — its overlay takes
+  240ms Web Animation on `.app-stage`, the wrapper inside `.app` that holds the route
+  (never `.app` itself — it is the viewport box, and moving it leaked horizontal
+  overflow into the document). Not the View Transitions API — its overlay takes
   every pointer event while it runs — and not CSS on `.screen`, which replays when a
   route swaps one `.screen` for another. Consequence for tests and scripts: anything
   that MEASURES a box or uses raw `page.mouse` right after a navigation must wait for
-  motion to end first — `settled(page)` in `e2e/fresh.ts`. Without it a set-row swipe
+  motion to end first — `settled(page)` in `e2e/fresh.ts`, called once the new screen
+  has rendered (a URL assertion passes before it has). Without it a set-row swipe
   test failed 12 runs in 25.
 - **Duo simulator (Xcode 27.2):** the Duo device type needs a simulator runtime of
   iOS 27.1 or later — 27.2 was used (`xcodebuild -downloadPlatform iOS`, ~8 GB).

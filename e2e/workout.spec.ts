@@ -73,10 +73,15 @@ test('a template workout can be saved as a new, renamed template without touchin
 	await page.getByLabel('New template name').fill('Shoulder Core — Gym B');
 	await page.getByRole('button', { name: 'Save new template' }).click();
 	await expect(page).toHaveURL(/\/history\//);
+	// the workout follows the template it became: it is that template's first session,
+	// not one more of the original's
+	await expect(page.getByRole('heading', { name: 'Shoulder Core — Gym B' })).toBeVisible();
 
 	// both templates exist; the new one carries today's load, the original does not
 	await page.goto('/');
 	await expect(page.getByRole('button', { name: /Shoulder Core — Gym B/ }).first()).toBeVisible();
+	await expect(page.locator('.tpl-card', { hasText: 'Shoulder Core — Gym B' })).toContainText('Last trained');
+	await expect(page.locator('.tpl-card', { hasText: /^(?!.*Gym B).*Shoulder Core/ }).first()).toContainText('Not trained yet');
 	await page.getByRole('button', { name: /Shoulder Core — Gym B/ }).first().click();
 	await expect(page.getByText(/17kg/).first()).toBeVisible();
 
@@ -175,11 +180,11 @@ test('a set row can be added and swipe-deleted mid-workout', async ({ page }) =>
 
 	const firstBlock = page.locator('.ex-block').first();
 	const rows = firstBlock.locator('tbody tr');
-	const before = await rows.count();
-
 	// the swipes below are raw mouse gestures — see settled() for what a click made
 	// while the screen is still easing in does to them
+	await expect(firstBlock).toBeVisible();
 	await settled(page);
+	const before = await rows.count();
 
 	// add a set
 	await firstBlock.getByRole('button', { name: 'Add set' }).click();

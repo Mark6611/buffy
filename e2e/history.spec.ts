@@ -111,3 +111,32 @@ test('on the unfolded iPhone Duo the history is the right-hand pane, and a sheet
 	await expect(page.getByRole('dialog')).toBeVisible();
 	await expect(page.getByRole('dialog').locator('.h-card').first()).toHaveText(names[1]);
 });
+
+test('the pinned history follows its exercise when the list is reordered', async ({ page }) => {
+	await page.addInitScript(() => {
+		const mark = () => {
+			document.documentElement.dataset.foldable = '';
+		};
+		if (document.documentElement) mark();
+		else new MutationObserver((_, o) => { if (document.documentElement) { o.disconnect(); mark(); } }).observe(document, { childList: true });
+	});
+	await page.setViewportSize({ width: 951, height: 669 });
+	await freshHome(page);
+	// "Legs" has no superset, so Move down is an exact swap with the next row
+	await page.getByRole('button', { name: /Legs/ }).first().click();
+	await page.getByRole('button', { name: 'Start', exact: true }).click();
+	await expect(page).toHaveURL(/\/workout/);
+	await settled(page);
+
+	const pane = page.locator('.split-aside');
+	const names = await page.locator('.ex-name').allTextContents();
+	await page.getByRole('button', { name: `History for ${names[1]}` }).click();
+	await expect(pane.locator('.h-card').first()).toHaveText(names[1]);
+
+	// move the pinned exercise from the second row to the third: an index pin would
+	// now show whatever slid into the second row
+	await page.getByRole('button', { name: `Actions for ${names[1]}` }).click();
+	await page.locator('.ex-block').nth(1).getByRole('button', { name: 'Move down' }).click();
+	await expect(page.locator('.ex-name').nth(2)).toHaveText(names[1]);
+	await expect(pane.locator('.h-card').first()).toHaveText(names[1]);
+});

@@ -100,6 +100,8 @@ const markFoldable = () => {
 };
 
 const ROUTES = ['/', '/picker?to=workout', '/trends', '/history', '/settings', '/workout'];
+// screens that carry a detail pane for the unfolded Duo
+const SPLIT_ROUTES = ['/workout'];
 
 const failures = [];
 const fail = (where, what) => {
@@ -146,7 +148,7 @@ const measure = () => {
 
 /** `foldable` is what the CASE says the device is — never read back from the page,
  *  or a lost data-foldable would quietly turn "must fill" into "may float" and pass. */
-function check(where, m, foldable) {
+function check(where, m, foldable, expectSplitMarkup = false) {
 	if (m.foldable !== foldable)
 		fail(where, foldable ? 'data-foldable is missing (never set, or something cleared it)' : 'data-foldable is set on a hinge-less case');
 	if (m.docOverflow > 0) fail(where, `page scrolls horizontally by ${m.docOverflow}px`);
@@ -166,6 +168,10 @@ function check(where, m, foldable) {
 	// hinged device wide enough for both. Anywhere else the aside must be gone and
 	// the screen must have the whole column back (a stuck `right: 50%` would leave
 	// half an iPhone blank).
+	// …and a screen that is supposed to split must still be built to: without this the
+	// checks below were simply skipped when the pair went missing, and a workout screen
+	// back in one 951pt column passed.
+	if (expectSplitMarkup && !m.split) fail(where, 'no .screen.screen-split + .split-aside pair on a screen that must have one');
 	if (m.split) {
 		const wantSplit = foldable && m.vw >= SPLIT_MIN;
 		const mid = m.vw / 2;
@@ -223,7 +229,7 @@ try {
 			else await page.goto(base + route, { waitUntil: 'networkidle' });
 			await page.waitForTimeout(500);
 			const m = await page.evaluate(measure);
-			check(`${vp.name} ${route}`, m, !!vp.foldable);
+			check(`${vp.name} ${route}`, m, !!vp.foldable, SPLIT_ROUTES.includes(route));
 			const file = join(OUT, `${vp.name}${route.replace(/[^a-z]+/gi, '-').replace(/-$/, '') || '-home'}.png`);
 			await page.screenshot({ path: file });
 		}
@@ -245,7 +251,7 @@ try {
 				await page.setViewportSize({ width: p.w, height: p.h });
 				await page.waitForTimeout(350);
 				const m = await page.evaluate(measure);
-				check(`fold→${p.label} ${p.w}×${p.h}`, m, true);
+				check(`fold→${p.label} ${p.w}×${p.h}`, m, true, true); // the fold walk stays on /workout
 				await page.screenshot({ path: join(OUT, `fold-${p.label.replace(/\s+/g, '-')}.png`) });
 				console.log(`   ${p.label.padEnd(16)} .app=${m.appWidth}px docOverflow=${m.docOverflow} tableOverflow=${m.tableOverflow.map((n) => n.toFixed(0)).join(',') || '-'}`);
 			}

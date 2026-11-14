@@ -271,6 +271,41 @@ describe('forkTemplateFromSession', () => {
 		expect(fork.exercises[0].plannedSets[0].targetRestSec).toBe(45); // curl's default rest
 	});
 
+	it('keeps the source plan\'s rest targets instead of whatever rest was taken today', () => {
+		const planned: Template = {
+			...template,
+			exercises: [
+				{
+					exerciseId: 'press',
+					groupId: null,
+					plannedSets: [
+						{ targetReps: 10, targetWeight: 12, targetRestSec: 90 },
+						{ targetReps: 10, targetWeight: 12, targetRestSec: 90 }
+					]
+				}
+			],
+			groups: []
+		};
+		const s = session({
+			exercises: [
+				{
+					exerciseId: 'press',
+					groupId: null,
+					sets: [
+						{ index: 0, completed: true, reps: 10, weight: 20, restTakenSec: 240 },
+						// the last set logged: Finish was tapped four seconds later
+						{ index: 1, completed: true, reps: 9, weight: 20, restTakenSec: 4 },
+						// a set the source never planned keeps what was taken
+						{ index: 2, completed: true, reps: 8, weight: 20, restTakenSec: 75 }
+					]
+				}
+			]
+		});
+		const fork = forkTemplateFromSession(planned, s, exById, 'Gym B');
+		expect(fork.exercises[0].plannedSets.map((p) => p.targetRestSec)).toEqual([90, 90, 75]);
+		expect(fork.exercises[0].plannedSets.map((p) => p.targetWeight)).toEqual([20, 20, 20]);
+	});
+
 	const grouped: Template = {
 		...template,
 		coverImage: 'cover.png',

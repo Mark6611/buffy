@@ -21,7 +21,10 @@ export async function freshHome(page: Page) {
 }
 
 /**
- * Wait until nothing on the page is still moving. Call it before MEASURING an element
+ * Wait until nothing on the page is still moving — and call it only once the screen you
+ * mean has rendered (wait for one of its elements first): a URL assertion passes before
+ * the new page is in the DOM, when there is nothing yet to wait for. Use it before
+ * MEASURING an element
  * for a raw `page.mouse` gesture, and before a click that such a gesture follows.
  *
  * Every navigation eases the new screen in for 240ms ($lib/navMotion). Locator actions
@@ -32,13 +35,24 @@ export async function freshHome(page: Page) {
  * (seen 12 runs in 25 before this existed).
  */
 export async function settled(page: Page) {
-	await page.evaluate(() =>
-		Promise.all(
+	await page.evaluate(async () => {
+		// a looping animation (the skeleton shimmer) never finishes; a paused one never will
+		const moving = () =>
 			document
 				.getAnimations()
-				// a looping animation (the skeleton shimmer) never finishes
-				.filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
-				.map((a) => a.finished.catch(() => undefined))
-		)
-	);
+				.filter((a) => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity);
+		// Not one snapshot: an animation can start while the first batch is awaited (the
+		// navigation's own, if this ran before it was issued). Go round until a whole
+		// frame passes with nothing running.
+		for (let quiet = 0; quiet < 2; ) {
+			const now = moving();
+			if (now.length) {
+				quiet = 0;
+				await Promise.all(now.map((a) => a.finished.catch(() => undefined)));
+			} else {
+				quiet++;
+				await new Promise((r) => requestAnimationFrame(() => r(null)));
+			}
+		}
+	});
 }
