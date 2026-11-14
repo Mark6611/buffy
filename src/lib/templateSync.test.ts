@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { applyFullSync, applyWeightsOnlySync, buildTemplateFromSession } from '$lib/templateSync';
+import {
+	applyFullSync,
+	applyWeightsOnlySync,
+	buildTemplateFromSession,
+	forkTemplateFromSession,
+	suggestForkName,
+	templateNameTaken
+} from '$lib/templateSync';
 import type { Exercise, Template, WorkoutSession } from '$lib/types';
 
 const press: Exercise = {
@@ -239,5 +246,82 @@ describe('buildTemplateFromSession', () => {
 		const a = buildTemplateFromSession(s, exById, 'A');
 		const b = buildTemplateFromSession(s, exById, 'B');
 		expect(a.id).not.toBe(b.id);
+	});
+});
+
+// "Save as a new template" from a template-sourced workout — the second-gym case.
+describe('forkTemplateFromSession', () => {
+	it('builds a separate template from what was logged and leaves the source untouched', () => {
+		const before = JSON.stringify(template);
+		const fork = forkTemplateFromSession(template, session(), exById, 'Shoulder Core — Gym B');
+		expect(JSON.stringify(template)).toBe(before);
+		expect(fork.id).not.toBe(template.id);
+		expect(fork.name).toBe('Shoulder Core — Gym B');
+		expect(fork.exercises[0].plannedSets.map((p) => p.targetWeight)).toEqual([14, 14]);
+		expect(fork.exercises[0].plannedSets.map((p) => p.targetReps)).toEqual([12, 11]);
+		expect(fork.deletedAt).toBeUndefined();
+	});
+
+	it('follows the workout, not the source: a swapped-in exercise replaces the original', () => {
+		const s = session({
+			exercises: [{ exerciseId: 'curl', groupId: null, sets: [{ index: 0, completed: true, reps: 12, weight: 9 }] }]
+		});
+		const fork = forkTemplateFromSession(template, s, exById, 'Gym B');
+		expect(fork.exercises.map((e) => e.exerciseId)).toEqual(['curl']);
+		expect(fork.exercises[0].plannedSets[0].targetRestSec).toBe(45); // curl's default rest
+	});
+
+	const grouped: Template = {
+		...template,
+		coverImage: 'cover.png',
+		notes: 'warm up first',
+		exercises: [
+			{ exerciseId: 'press', groupId: 'g1', plannedSets: [{ targetReps: 10, targetWeight: 12 }] },
+			{ exerciseId: 'curl', groupId: 'g1', plannedSets: [{ targetReps: 12, targetWeight: 8 }] }
+		],
+		groups: [{ id: 'g1', restSec: 75 }]
+	};
+
+	it('keeps a superset whose members were both logged, under a FRESH group id', () => {
+		const s = session({
+			exercises: [
+				{ exerciseId: 'press', groupId: 'g1', sets: [{ index: 0, completed: true, reps: 10, weight: 14 }] },
+				{ exerciseId: 'curl', groupId: 'g1', sets: [{ index: 0, completed: true, reps: 12, weight: 9 }] }
+			]
+		});
+		const fork = forkTemplateFromSession(grouped, s, exById, 'Gym B');
+		expect(fork.groups).toHaveLength(1);
+		expect(fork.groups[0].restSec).toBe(75);
+		expect(fork.groups[0].id).not.toBe('g1');
+		expect(fork.exercises.map((e) => e.groupId)).toEqual([fork.groups[0].id, fork.groups[0].id]);
+	});
+
+	it('dissolves a superset when only one member was logged', () => {
+		const s = session({
+			exercises: [{ exerciseId: 'press', groupId: 'g1', sets: [{ index: 0, completed: true, reps: 10, weight: 14 }] }]
+		});
+		const fork = forkTemplateFromSession(grouped, s, exById, 'Gym B');
+		expect(fork.groups).toEqual([]);
+		expect(fork.exercises[0].groupId).toBeNull();
+	});
+
+	it('carries the cover image and notes over, and never a tombstone', () => {
+		const fork = forkTemplateFromSession({ ...grouped, deletedAt: '2026-01-02T00:00:00Z' }, session(), exById, 'Gym B');
+		expect(fork.coverImage).toBe('cover.png');
+		expect(fork.notes).toBe('warm up first');
+		expect(fork.deletedAt).toBeUndefined();
+	});
+});
+
+describe('fork naming', () => {
+	it('suggests "<name> copy", then numbers past names already taken', () => {
+		expect(suggestForkName('Push Day', ['Push Day'])).toBe('Push Day copy');
+		expect(suggestForkName('Push Day', ['Push Day', 'Push Day copy'])).toBe('Push Day copy 2');
+		expect(suggestForkName('Push Day', ['Push Day', 'push day COPY', 'Push Day copy 2'])).toBe('Push Day copy 3');
+	});
+
+	it('treats names as taken regardless of case and surrounding spaces', () => {
+		expect(templateNameTaken('  push day ', ['Push Day'])).toBe(true);
+		expect(templateNameTaken('Push Day — Gym B', ['Push Day'])).toBe(false);
 	});
 });

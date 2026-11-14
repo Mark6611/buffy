@@ -1,7 +1,7 @@
 // Syncing a finished workout back into its source template (or saving a fresh
 // one from a quick-log session). Pure and testable — the route wires these into
 // repo.upsertTemplate; nothing here touches storage directly.
-import type { Exercise, LoggedExercise, PlannedSet, Template, TemplateExercise, WorkoutSession } from '$lib/types';
+import type { Exercise, LoggedExercise, PlannedSet, SupersetGroup, Template, TemplateExercise, WorkoutSession } from '$lib/types';
 import { newId } from '$lib/id';
 
 /** Map a finished session's logged (completed-only) sets into template shape.
@@ -82,4 +82,64 @@ export function buildTemplateFromSession(session: WorkoutSession, exById: Map<st
 		createdAt: now,
 		updatedAt: now
 	};
+}
+
+/**
+ * "Save as a new template" — fork a template-sourced workout into a SEPARATE
+ * template and leave the source exactly as it was. The use case is a second gym:
+ * same routine, but the machines are calibrated differently (or are different
+ * machines), so the numbers and sometimes the exercises belong to that gym.
+ *
+ * The fork is the workout as logged — the same content "Replace template with this
+ * workout" would write, minus the destruction. Superset groups survive when at least
+ * two of their members were logged (one member alone is not a superset — the editor
+ * prunes the same way), and they get FRESH ids so the two templates never share a
+ * group identity. Cover image and notes carry over: it is a variant of that routine.
+ */
+export function forkTemplateFromSession(
+	source: Template,
+	session: WorkoutSession,
+	exById: Map<string, Exercise>,
+	name: string
+): Template {
+	const now = new Date().toISOString();
+	const mapped = session.exercises.map((le) => loggedExerciseToTemplateExercise(le, exById));
+
+	const members = new Map<string, number>();
+	for (const e of mapped) if (e.groupId) members.set(e.groupId, (members.get(e.groupId) ?? 0) + 1);
+	const freshId = new Map<string, string>();
+	const groups: SupersetGroup[] = [];
+	for (const [oldId, count] of members) {
+		if (count < 2) continue;
+		const id = newId();
+		freshId.set(oldId, id);
+		const original = source.groups.find((g) => g.id === oldId);
+		// a group the source no longer lists: fall back to the rest its first member took
+		const fallbackRest = mapped.find((e) => e.groupId === oldId)?.plannedSets[0]?.targetRestSec ?? 60;
+		groups.push({ id, restSec: original ? original.restSec : fallbackRest });
+	}
+	const exercises = mapped.map((e) => ({ ...e, groupId: e.groupId ? (freshId.get(e.groupId) ?? null) : null }));
+
+	const fork: Template = { id: newId(), name, exercises, groups, createdAt: now, updatedAt: now };
+	if (source.coverImage) fork.coverImage = source.coverImage;
+	if (source.notes) fork.notes = source.notes;
+	return fork;
+}
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Is `name` already used by a live template? Two templates that read the same on the
+ *  home screen defeat the point of forking one. */
+export function templateNameTaken(name: string, existing: string[]): boolean {
+	return existing.some((n) => sameName(n, name));
+}
+
+/** First free name in the series "<base> copy", "<base> copy 2", "<base> copy 3", … */
+export function suggestForkName(base: string, existing: string[]): string {
+	const first = `${base} copy`;
+	if (!templateNameTaken(first, existing)) return first;
+	for (let n = 2; ; n++) {
+		const candidate = `${first} ${n}`;
+		if (!templateNameTaken(candidate, existing)) return candidate;
+	}
 }

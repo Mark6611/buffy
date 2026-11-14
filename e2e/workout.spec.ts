@@ -40,6 +40,53 @@ test('finishing a template workout can push edited weights back to the template'
 	await expect(page.getByText(/16kg/)).toBeVisible();
 });
 
+test('a template workout can be saved as a new, renamed template without touching the original', async ({ page }) => {
+	// the original's first-set weight, read before anything changes
+	await page.getByRole('button', { name: /Shoulder Core/ }).first().click();
+	await page.getByRole('button', { name: 'Start', exact: true }).click();
+	await expect(page).toHaveURL(/\/workout/);
+	const firstRow = page.locator('.ex-block').first().locator('tbody tr').first();
+	const weight = firstRow.locator('input[type="number"]').last();
+	const original = await weight.inputValue();
+	expect(original).not.toBe('17');
+
+	// a different gym's calibration: change the load, log the set
+	await weight.fill('17');
+	await page.getByRole('checkbox').first().click();
+	await page.getByRole('button', { name: 'Finish' }).click();
+
+	// third option → naming step, prefilled with a non-clashing name
+	await page.getByRole('button', { name: 'Save as a new template…' }).click();
+	const name = page.getByLabel('New template name');
+	await expect(name).toHaveValue('Shoulder Core copy');
+
+	// the original's own name is refused, with a reason
+	await name.fill('shoulder core');
+	await expect(page.getByText('You already have a template with this name.')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Save new template' })).toBeDisabled();
+
+	// Back returns to the three choices; nothing was saved
+	await page.getByRole('button', { name: 'Back' }).click();
+	await expect(page.getByRole('button', { name: 'Update weights only' })).toBeVisible();
+
+	await page.getByRole('button', { name: 'Save as a new template…' }).click();
+	await page.getByLabel('New template name').fill('Shoulder Core — Gym B');
+	await page.getByRole('button', { name: 'Save new template' }).click();
+	await expect(page).toHaveURL(/\/history\//);
+
+	// both templates exist; the new one carries today's load, the original does not
+	await page.goto('/');
+	await expect(page.getByRole('button', { name: /Shoulder Core — Gym B/ }).first()).toBeVisible();
+	await page.getByRole('button', { name: /Shoulder Core — Gym B/ }).first().click();
+	await expect(page.getByText(/17kg/).first()).toBeVisible();
+
+	await page.goto('/');
+	await page.getByRole('button', { name: /^(?!.*Gym B).*Shoulder Core/ }).first().click();
+	await expect(page.getByRole('heading', { name: 'Shoulder Core', exact: true })).toBeVisible();
+	await expect(page.getByText(/17kg/)).toHaveCount(0);
+	await expect(page.getByText(new RegExp(`${original}kg`)).first()).toBeVisible();
+});
+
 test('a quick-log workout can be saved as a new template', async ({ page }) => {
 	await page.getByRole('button', { name: /Quick log a workout/ }).click();
 	await expect(page).toHaveURL(/\/workout/);

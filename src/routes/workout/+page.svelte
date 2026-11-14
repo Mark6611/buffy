@@ -13,7 +13,14 @@
 	import { settings } from '$lib/stores/settings.svelte';
 	import { writeHealthWorkout } from '$lib/native';
 	import { runCloudSync } from '$lib/cloudSync';
-	import { applyFullSync, applyWeightsOnlySync, buildTemplateFromSession } from '$lib/templateSync';
+	import {
+		applyFullSync,
+		applyWeightsOnlySync,
+		buildTemplateFromSession,
+		forkTemplateFromSession,
+		suggestForkName,
+		templateNameTaken
+	} from '$lib/templateSync';
 	import type { LoggedExercise, LoggedSet, Template, WorkoutSession } from '$lib/types';
 	import type { SpreadField } from '$lib/stores/workout.svelte';
 	import Icon from '$lib/components/Icon.svelte';
@@ -48,6 +55,11 @@
 		diff: TemplateDiff | null;
 	} | null>(null);
 	let newTemplateName = $state('');
+	// "Save as a new template" is a second step of the same sheet: non-null while the
+	// user is naming the fork. `taken` is the live template names at the moment the
+	// step opened — two templates that read the same on the home screen would defeat
+	// the point of keeping one per gym, so a clashing name cannot be saved.
+	let fork = $state<{ name: string; taken: string[] } | null>(null);
 	let syncBusy = $state(false);
 	let syncError = $state('');
 	let finishError = $state('');
@@ -106,6 +118,23 @@
 		return d.droppedExercises
 			? `Removes ${ex} (${sets}) you skipped today.`
 			: `Removes ${sets} you skipped today.`;
+	});
+
+	const forkNameTaken = $derived(fork ? templateNameTaken(fork.name, fork.taken) : false);
+	// The fork is the workout as logged, so anything skipped today is simply not in
+	// it. Nothing is lost — the source template keeps it — but say so before saving.
+	const forkCost = $derived.by(() => {
+		const d = syncPrompt?.diff;
+		if (!d) return '';
+		if (d.droppedExercises) {
+			const ex = d.droppedExercises === 1 ? '1 exercise' : `${d.droppedExercises} exercises`;
+			return `Leaves out ${ex} you skipped today.`;
+		}
+		if (d.droppedSets) {
+			const sets = d.droppedSets === 1 ? '1 set' : `${d.droppedSets} sets`;
+			return `Leaves out ${sets} you skipped today.`;
+		}
+		return '';
 	});
 
 	async function finish() {
@@ -209,6 +238,7 @@
 		if (!syncPrompt) return; // a queued double-fire (button + backdrop) must sync/navigate once
 		const id = syncPrompt.savedId;
 		syncPrompt = null;
+		fork = null;
 		triggerCloudSync();
 		goto(`/history/${id}`);
 	}
@@ -233,6 +263,44 @@
 			} finally {
 				syncBusy = false;
 			}
+		}
+		finalizeSync();
+	}
+	async function openFork() {
+		const source = syncPrompt?.template;
+		if (!source) return;
+		syncError = '';
+		let names: string[] = [];
+		try {
+			names = (await getRepository().listTemplates()).map((t) => t.name);
+		} catch {
+			// can't read the list: still let the user name it; the save will report a real failure
+		}
+		if (!syncPrompt) return; // dismissed while the list was loading
+		fork = { name: suggestForkName(source.name, names), taken: names };
+	}
+	async function saveFork() {
+		const source = syncPrompt?.template;
+		const name = fork?.name.trim() ?? '';
+		if (!syncPrompt) return;
+		if (!source) return;
+		if (!fork) return;
+		if (!name) return;
+		if (templateNameTaken(name, fork.taken)) return;
+		syncBusy = true;
+		syncError = '';
+		try {
+			const repo = getRepository();
+			const exById = new Map((await repo.listExercises()).map((e) => [e.id, e]));
+			// snapshots for the same reason as chooseTemplateSync: no proxies into IndexedDB
+			await repo.upsertTemplate(
+				forkTemplateFromSession($state.snapshot(source), $state.snapshot(syncPrompt.session), exById, name)
+			);
+		} catch (e) {
+			syncError = e instanceof Error ? e.message : 'Could not save the new template.';
+			return; // sheet stays up (and dismissable) for retry
+		} finally {
+			syncBusy = false;
 		}
 		finalizeSync();
 	}
@@ -671,7 +739,34 @@
 		<div class="sheet-grip" aria-hidden="true"></div>
 		<span class="stat-ic" style="width:46px;height:46px;background:var(--accent-tint);margin-bottom:14px"><Icon name="swap" size={22} color="var(--accent-ink)" /></span>
 
-		{#if syncPrompt.template}
+		{#if syncPrompt.template && fork}
+			<!-- Step 2 of "Save as a new template": name it. The source template is not
+			     touched — which is the whole point: one template per gym, because machines
+			     are calibrated differently and the same routine needs different numbers. -->
+			<div class="h-card" id="sheet-title" style="font-size:calc(var(--dt-base)*19/17);margin-bottom:6px">Save as a new template</div>
+			<div class="txt" style="margin-bottom:14px">“{syncPrompt.template.name}” stays exactly as it is. The new template is this workout as you logged it.</div>
+			<input
+				class="inp"
+				style="width:100%;height:44px;margin-bottom:8px;text-align:left;padding-inline:12px"
+				type="text"
+				placeholder="Template name"
+				aria-label="New template name"
+				aria-invalid={forkNameTaken}
+				autocapitalize="words"
+				enterkeyhint="done"
+				bind:value={fork.name}
+				onkeydown={(e) => { if (e.key === 'Enter') void saveFork(); }}
+			/>
+			<div class="txt-sm" style="min-height:1.4em;margin:0 4px 12px;color:{forkNameTaken ? 'var(--warn)' : 'var(--ink-3)'}" aria-live="polite">
+				{#if forkNameTaken}You already have a template with this name.{:else}{forkCost}{/if}
+			</div>
+			<div style="display:flex;gap:10px">
+				<Button variant="bordered" style="flex:1" onclick={() => { fork = null; syncError = ''; }} disabled={syncBusy}>Back</Button>
+				<Button style="flex:1.3" onclick={saveFork} disabled={syncBusy || !fork.name.trim() || forkNameTaken}>
+					{syncBusy ? 'Working…' : 'Save new template'}
+				</Button>
+			</div>
+		{:else if syncPrompt.template}
 			<div class="h-card" id="sheet-title" style="font-size:calc(var(--dt-base)*19/17);margin-bottom:6px">Update “{syncPrompt.template.name}”?</div>
 			<div class="txt" style="margin-bottom:16px">You made changes this workout — apply them back to the template for next time?</div>
 			<!-- Weights-only is the FILLED (default) action: it only touches numbers on
@@ -688,8 +783,13 @@
 				{#if fullSyncCost}
 					<div class="txt-sm" style="margin:-4px 4px 2px;color:var(--ink-3);text-align:center">{fullSyncCost}</div>
 				{/if}
-				<!-- the dismissive third option is the kit's Default (plain) style, not a
-				     third outlined pill fighting the two above for weight -->
+				<!-- Non-destructive sibling of Replace: same content, but as a separate
+				     template you name in the next step. The ellipsis says there is one. -->
+				<Button variant="bordered" onclick={openFork} disabled={syncBusy}>
+					Save as a new template…
+				</Button>
+				<!-- the dismissive last option is the kit's Default (plain) style, not
+				     another outlined pill fighting the ones above for weight -->
 				<Button variant="plain" onclick={() => chooseTemplateSync('none')} disabled={syncBusy}>
 					{syncBusy ? 'Working…' : 'Leave template as-is'}
 				</Button>
