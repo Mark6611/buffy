@@ -307,6 +307,38 @@ in-app upgrade, e.g. when Whoop syncs, improves Buffy's card but Health keeps it
 and if the Whoop app ALSO writes workouts/calories to Health, the Move ring would count
 both — keep Whoop→Apple Health workout sync off, or Buffy's Health toggle off, not both on.
 
+## Build 22 additions — exercise history, save as new template, iPhone Duo panes
+
+### On any iPhone
+- **Exercise history:** in a workout, each exercise has a history button. It opens a sheet
+  with the last 5 sessions set by set (newest bold), a trend chart and a "Next target" line.
+  It shows **this template's** sessions by default; the "This template / All workouts"
+  switch appears only when the two differ.
+- **Save as a new template:** finishing a workout that differs from its template offers a
+  third option with a rename step. The new template keeps the original's rest times, and
+  the finished workout now belongs to the new template (its History card takes the new
+  name).
+- **Feel:** screens slide in on navigation; no grey flash on taps; text in buttons and
+  rows no longer selects on a long press; a light haptic on switches and segmented controls.
+- *Please check on the phone:* haptics fire; with **Increase Contrast** on, text and borders
+  get stronger; on the history sheet the "Set" column stays put while the table scrolls
+  sideways.
+
+### On the iPhone Duo, unfolded — none of this has run on a Duo or a Duo simulator yet
+Checked only in a desktop browser at the Duo's measured size (951×669, hinge down the
+middle). Nothing you can tap should sit on the fold.
+- **Workout:** logging on the left; the right half shows the exercise history for the
+  exercise whose history button you tapped, and follows it if you reorder. While resting,
+  a large countdown and the next set sit on top of it.
+- **Home / History:** list on the left, a preview of the tapped item on the right with
+  **Start** / **Open**. Folded, a tap still opens the full screen.
+- **Trends:** two columns that meet at the fold.
+- **Tabletop (half-folded, standing on a surface):** the countdown and the history table
+  move to the raised half, logging stays on the flat half. **This pose has never run
+  anywhere** — its screen size is an assumption. If it looks wrong, a screenshot is enough
+  to fix it.
+- Folding and unfolding mid-workout must not lose the set you are typing.
+
 ## Open questions for you
 - iCloud toggle in build 6: does it now show "unavailable" instead of crashing? (It should.)
 - Anything off in the Live Activity styling (color, layout, what it shows, button placement)?
