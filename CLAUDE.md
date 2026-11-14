@@ -74,6 +74,21 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   `innerWidth`, never branch on orientation; let CSS reflow. Charts are
   `viewBox` + `width=100%` for this reason.
 - Verify with `node scripts/verify-duo-layout.mjs` after `npm run build:ios`.
+- **The unfolded Duo splits the workout screen** ("DUO SPLIT" in app.css): a
+  `.screen.screen-split` takes the left half and its sibling `.split-aside` the right,
+  meeting at 50% of the VIEWPORT — the fold. Keyed on `data-foldable` + `min-width:
+  840px`, never on open/closed. The aside pays the 84pt right inset; the screen swaps
+  its own for a 12px gutter at the fold. Anything shown in the aside must also be
+  reachable without it (Apple: do not tie a feature to one pose) — the exercise
+  history is a sheet everywhere else. `verify-duo-layout.mjs` pins the geometry
+  (mutation-tested: both a moved pane and an un-halved screen fail it).
+- **Screen changes animate** (`$lib/navMotion`, started from `+layout.svelte`): a
+  240ms Web Animation on `.app`. Not the View Transitions API — its overlay takes
+  every pointer event while it runs — and not CSS on `.screen`, which replays when a
+  route swaps one `.screen` for another. Consequence for tests and scripts: anything
+  that MEASURES a box or uses raw `page.mouse` right after a navigation must wait for
+  motion to end first — `settled(page)` in `e2e/fresh.ts`. Without it a set-row swipe
+  test failed 12 runs in 25.
 - **Duo simulator (Xcode 27.2):** the Duo device type needs a simulator runtime of
   iOS 27.1 or later — 27.2 was used (`xcodebuild -downloadPlatform iOS`, ~8 GB).
   There is no Simulator.app any more — Xcode 27.2 ships **Device Hub**, whose

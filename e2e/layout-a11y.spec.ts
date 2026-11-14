@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { freshHome } from './fresh';
+import { freshHome, settled } from './fresh';
 
 // Two layout contracts that unit tests and svelte-check cannot see, both found by
 // the iPhone Duo pre-ship review (2026-11-05) and both silently broken before it:
@@ -25,6 +25,7 @@ async function openTemplate(page: Page): Promise<void> {
 	await page.locator('button.tpl-open').first().click();
 	await page.waitForURL(/\/template\/[^/]+$/);
 	await expect(page.locator('.actionbar .btn')).toHaveCount(2);
+	await settled(page); // everything below measures boxes: not while the screen eases in
 }
 
 /** px by which any bar button's label runs past its pill, or a button past the

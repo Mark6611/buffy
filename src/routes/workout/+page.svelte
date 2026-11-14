@@ -28,6 +28,50 @@
 	import Thumb from '$lib/components/Thumb.svelte';
 	import RestBanner from '$lib/components/RestBanner.svelte';
 	import SwipeActions from '$lib/components/SwipeActions.svelte';
+	import ExerciseHistory from '$lib/components/ExerciseHistory.svelte';
+	import { nextTargetLabel, type HistoryScope } from '$lib/exerciseHistory';
+
+	// ── Exercise history: the right half of the unfolded iPhone Duo, a sheet anywhere
+	// else (see "DUO SPLIT" in app.css). Finished sessions are read once on mount; the
+	// workout in progress is not among them until Finish, and this page leaves then.
+	// .raw: a long history is read-only here and not worth deep-proxying.
+	let pastSessions = $state.raw<WorkoutSession[]>([]);
+	// "This template" / "All workouts", shared by the pane and the sheet; null = automatic
+	let historyScope = $state<HistoryScope | null>(null);
+	// The pane follows the exercise being logged. Tapping another exercise's history
+	// button pins that one — until the active exercise moves on, which unpins it.
+	let historyPick = $state<{ ex: number; atActive: number } | null>(null);
+	let historySheet = $state(false);
+	const historyIndex = $derived.by(() => {
+		if (historyPick && historyPick.atActive === workout.activeEx) return historyPick.ex;
+		return workout.activeEx;
+	});
+	const historyExercise = $derived(workout.meta[historyIndex]);
+	const historyNext = $derived.by(() => {
+		if (!settings.current.autoProgression) return '';
+		const id = workout.session?.exercises[historyIndex]?.exerciseId;
+		return id ? nextTargetLabel(workout.suggestions[id]) : '';
+	});
+	// Asked at tap time, never cached: the Duo resizes the window as it folds. Must
+	// say the same thing as the DUO SPLIT media query in app.css.
+	function splitLayout(): boolean {
+		if (!('foldable' in document.documentElement.dataset)) return false;
+		return window.matchMedia('(min-width: 840px)').matches;
+	}
+	function showHistory(exIndex: number) {
+		historyPick = { ex: exIndex, atActive: workout.activeEx };
+		// in the split layout the pane is already on screen and has just switched
+		if (!splitLayout()) historySheet = true;
+	}
+
+	onMount(() => {
+		getRepository()
+			.listSessions()
+			.then((all) => (pastSessions = all))
+			.catch(() => {
+				/* history is reference content: the pane says "nothing logged yet" */
+			});
+	});
 
 	onMount(() => {
 		// A child's onMount runs BEFORE its layout's, and restore() lives in the
@@ -500,7 +544,7 @@
 {/snippet}
 
 {#if workout.session}
-	<div class="screen">
+	<div class="screen screen-split">
 		<div class="topbar" style="padding-bottom:6px">
 			<button class="icon-btn" onclick={minimize} aria-label="Minimize workout — it keeps running" title="Minimize — the workout keeps running">
 				<Icon name="chevD" size={20} />
@@ -551,6 +595,19 @@
 											<span class="setup-note"><Icon name="cog" size={12} sw={2} />{le.setupNote}</span>
 										{/if}
 									</div>
+									<!-- Past sessions of this exercise. On the unfolded Duo it points the
+									     right-hand pane here; everywhere else it opens the same view as a
+									     sheet, so the history is never tied to one pose. aria-pressed marks
+									     the exercise the pane is showing. -->
+									<button
+										class="icon-btn ghost"
+										aria-label="History for {ex?.name}"
+										aria-pressed={historyIndex === exIndex}
+										onpointerdown={(e) => e.stopPropagation()}
+										onclick={() => showHistory(exIndex)}
+									>
+										<Icon name="trend" size={18} color={historyIndex === exIndex ? 'var(--accent-ink)' : 'var(--ink-3)'} />
+									</button>
 									<!-- The move/swap/delete drawer is otherwise gesture-only, i.e. absent for
 									     VoiceOver, Switch Control and keyboard users. stopPropagation keeps this
 									     tap out of the drag machinery underneath. -->
@@ -730,6 +787,40 @@
 				</div>
 			</div>
 		</div>
+	</div>
+	<!-- The right half of the unfolded iPhone Duo; display:none everywhere else. -->
+	<aside class="split-aside" aria-label="Exercise history">
+		<div class="split-aside-body">
+			<ExerciseHistory
+				exercise={historyExercise}
+				sessions={pastSessions}
+				templateId={workout.session.sourceTemplateId}
+				templateName={workout.session.title ?? 'this template'}
+				nextTarget={historyNext}
+				bind:scope={historyScope}
+				titleId="exhist-pane-title"
+			/>
+			{#if !historyExercise}
+				<div class="txt">Add an exercise and its last sessions show up here.</div>
+			{/if}
+		</div>
+	</aside>
+{/if}
+
+{#if historySheet && workout.session}
+	<button class="sheet-backdrop" aria-label="Close history" onclick={() => (historySheet = false)}></button>
+	<div class="sheet sheet-scroll" role="dialog" aria-modal="true" aria-labelledby="exhist-sheet-title" tabindex="-1" use:autofocusNode>
+		<div class="sheet-grip" aria-hidden="true"></div>
+		<ExerciseHistory
+			exercise={historyExercise}
+			sessions={pastSessions}
+			templateId={workout.session.sourceTemplateId}
+			templateName={workout.session.title ?? 'this template'}
+			nextTarget={historyNext}
+			bind:scope={historyScope}
+			titleId="exhist-sheet-title"
+			onclose={() => (historySheet = false)}
+		/>
 	</div>
 {/if}
 

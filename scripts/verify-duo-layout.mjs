@@ -65,6 +65,9 @@ const base = `http://localhost:${PORT}`;
 // The width band from app.css: at or below this the column fills the viewport.
 const FILL_MAX = 700;
 const COLUMN = 440;
+// "DUO SPLIT" in app.css: on a hinged device at or above this width a .screen-split
+// screen takes the left half and .split-aside the right, meeting at the fold.
+const SPLIT_MIN = 840;
 
 const VIEWPORTS = [
 	{ name: 'duo-outer', width: 466, height: 678, foldable: true, note: 'closed' },
@@ -114,7 +117,18 @@ const measure = () => {
 	const bodies = [...document.querySelectorAll('.screen-body')];
 	const tables = [...document.querySelectorAll('.settable')];
 	const fields = [...document.querySelectorAll('input, textarea, select')];
+	const splitScreen = document.querySelector('.screen.screen-split');
+	const aside = document.querySelector('.split-aside');
 	return {
+		// only screens that opt into the split (the workout screen) carry these
+		split: splitScreen && aside
+			? {
+					screenRight: splitScreen.getBoundingClientRect().right,
+					asideLeft: aside.getBoundingClientRect().left,
+					asideRight: aside.getBoundingClientRect().right,
+					asideShown: getComputedStyle(aside).display !== 'none'
+				}
+			: null,
 		vw: window.innerWidth,
 		foldable: 'foldable' in de.dataset,
 		docOverflow: de.scrollWidth - de.clientWidth,
@@ -148,6 +162,24 @@ function check(where, m, foldable) {
 	if (fills !== (m.appShadow === 'none')) fail(where, `.app box-shadow is ${m.appShadow} while ${fills ? 'filling' : 'floating'}`);
 	if (fills && m.minFieldFont != null && m.minFieldFont < 16)
 		fail(where, `a form control is ${m.minFieldFont}px — iOS zooms on focus below 16px`);
+	// The two panes meet at the fold — the middle of the VIEWPORT — and only on a
+	// hinged device wide enough for both. Anywhere else the aside must be gone and
+	// the screen must have the whole column back (a stuck `right: 50%` would leave
+	// half an iPhone blank).
+	if (m.split) {
+		const wantSplit = foldable && m.vw >= SPLIT_MIN;
+		const mid = m.vw / 2;
+		if (wantSplit) {
+			if (!m.split.asideShown) fail(where, 'the history pane is hidden on the unfolded Duo');
+			if (Math.abs(m.split.screenRight - mid) > 0.5) fail(where, `the screen ends at ${m.split.screenRight}px, expected the fold at ${mid}px`);
+			if (Math.abs(m.split.asideLeft - mid) > 0.5) fail(where, `the history pane starts at ${m.split.asideLeft}px, expected the fold at ${mid}px`);
+			if (Math.abs(m.split.asideRight - m.vw) > 0.5) fail(where, `the history pane ends at ${m.split.asideRight}px, expected the screen edge at ${m.vw}px`);
+		} else {
+			if (m.split.asideShown) fail(where, 'the history pane is showing where there is no room or no hinge for it');
+			const appRight = (m.vw + m.appWidth) / 2;
+			if (Math.abs(m.split.screenRight - appRight) > 0.5) fail(where, `the screen ends at ${m.split.screenRight}px, expected the column edge at ${appRight}px`);
+		}
+	}
 }
 
 /** Put the heaviest set table on screen: a per-side exercise (kg ×2 column) with RPE on. */
@@ -280,7 +312,10 @@ try {
 			return {
 				screen: s ? { left: px(s.paddingLeft), right: px(s.paddingRight), width: screen.getBoundingClientRect().width } : null,
 				sheet: sides('sheet'),
-				bar: sides('actionbar')
+				bar: sides('actionbar'),
+				// the split panes: the same detached-probe trick, since / has neither
+				splitScreen: sides('screen screen-split'),
+				aside: sides('split-aside')
 			};
 		});
 		const where = `insets ${c.name} ${c.w}×${c.h}`;
@@ -293,6 +328,15 @@ try {
 				fail(where, `.sheet side padding ${got.sheet.left}/${got.sheet.right}px, expected ${wantSheet.left}/${wantSheet.right}px`);
 			if (got.bar.left !== c.wantBar.left || got.bar.right !== c.wantBar.right)
 				fail(where, `.actionbar side padding ${got.bar.left}/${got.bar.right}px, expected ${c.wantBar.left}/${c.wantBar.right}px`);
+			// Split (hinge + ≥840px): the status column sits over the RIGHT pane, so the
+			// aside pays the right inset and the screen swaps its own for a 12px gutter at
+			// the fold. Not split: a .screen-split screen is an ordinary screen.
+			const split = !!c.foldable && c.w >= SPLIT_MIN;
+			const wantSplitScreenRight = split ? 12 : c.wantSide.right;
+			if (got.splitScreen.right !== wantSplitScreenRight)
+				fail(where, `.screen-split right padding ${got.splitScreen.right}px, expected ${wantSplitScreenRight}px`);
+			if (split && got.aside.right !== c.inset.right)
+				fail(where, `.split-aside right padding ${got.aside.right}px, expected the ${c.inset.right}px status column`);
 		}
 		console.log(`   ${c.name.padEnd(17)} .screen L/R=${got.screen?.left}/${got.screen?.right} width=${got.screen?.width}  .sheet L/R=${got.sheet.left}/${got.sheet.right}  .actionbar L/R=${got.bar.left}/${got.bar.right}`);
 		await page.screenshot({ path: join(OUT, `insets-${c.name}.png`) });

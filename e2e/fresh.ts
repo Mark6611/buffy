@@ -19,3 +19,26 @@ export async function freshHome(page: Page) {
 		timeout: 20000
 	});
 }
+
+/**
+ * Wait until nothing on the page is still moving. Call it before MEASURING an element
+ * for a raw `page.mouse` gesture, and before a click that such a gesture follows.
+ *
+ * Every navigation eases the new screen in for 240ms ($lib/navMotion). Locator actions
+ * cope on their own, but coordinates read from boundingBox() mid-move are stale by the
+ * time the mouse gets there — and worse, a locator click that lands mid-move can miss
+ * its first hit-test, and Playwright's retry scrolls the page with a forced alignment.
+ * A set-row swipe then pressed at y=22, on the top bar, with the row scrolled under it
+ * (seen 12 runs in 25 before this existed).
+ */
+export async function settled(page: Page) {
+	await page.evaluate(() =>
+		Promise.all(
+			document
+				.getAnimations()
+				// a looping animation (the skeleton shimmer) never finishes
+				.filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+				.map((a) => a.finished.catch(() => undefined))
+		)
+	);
+}

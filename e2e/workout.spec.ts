@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { freshHome } from './fresh';
+import { freshHome, settled } from './fresh';
 
 test.beforeEach(({ page }) => freshHome(page));
 
@@ -109,6 +109,7 @@ test('a quick-log workout can be saved as a new template', async ({ page }) => {
 });
 
 async function swipeOpen(page: import('@playwright/test').Page, rowLocator: import('@playwright/test').Locator) {
+	await settled(page); // raw mouse coordinates: measure only once the screen is at rest
 	const box = await rowLocator.boundingBox();
 	if (!box) throw new Error('swipe row not found');
 	// mid-row, not the right edge: the overflow trigger lives there and stops
@@ -176,6 +177,10 @@ test('a set row can be added and swipe-deleted mid-workout', async ({ page }) =>
 	const rows = firstBlock.locator('tbody tr');
 	const before = await rows.count();
 
+	// the swipes below are raw mouse gestures — see settled() for what a click made
+	// while the screen is still easing in does to them
+	await settled(page);
+
 	// add a set
 	await firstBlock.getByRole('button', { name: 'Add set' }).click();
 	await expect(rows).toHaveCount(before + 1);
@@ -183,6 +188,7 @@ test('a set row can be added and swipe-deleted mid-workout', async ({ page }) =>
 	// full-swipe the new last row left → it deletes (real mouse drag, matching
 	// the pointer-gesture pattern the exercise-row swipe tests established)
 	const row = rows.last();
+	await row.scrollIntoViewIfNeeded();
 	const box = (await row.boundingBox())!;
 	// start away from the inputs: the row number cell on the left
 	const startX = box.x + 40;

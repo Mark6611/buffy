@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import '../app.css';
 	// Self-hosted fonts — bundled into the app so they load instantly and work
@@ -21,9 +21,11 @@
 		requestNotificationPermission,
 		onAppUrlOpen,
 		watchHinge,
+		haptic,
 		isNative
 	} from '$lib/native';
 	import { applyHingeState } from '$lib/hinge';
+	import { navDirection, navMotion, shouldAnimateNav, wantsLightHaptic } from '$lib/navMotion';
 	import { workout } from '$lib/stores/workout.svelte';
 	import { settings } from '$lib/stores/settings.svelte';
 	import { recovery } from '$lib/stores/recovery.svelte';
@@ -32,6 +34,19 @@
 
 	// Svelte 5 runes: `children` is the page being rendered inside the layout.
 	let { children } = $props();
+
+	// The incoming screen eases in from the direction of travel (see $lib/navMotion
+	// for the motion and for why it is neither CSS on .screen nor a view transition).
+	// afterNavigate runs once the new page is in the DOM and before it paints.
+	let appEl = $state<HTMLDivElement>();
+	afterNavigate((navigation) => {
+		if (navigation.type === 'enter') return; // first paint: the splash fade owns it
+		if (!shouldAnimateNav(navigation.from?.route.id, navigation.to?.route.id)) return;
+		if (typeof appEl?.animate !== 'function') return;
+		const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		const motion = navMotion(navDirection(navigation.type, navigation.delta), reduce);
+		appEl.animate(motion.keyframes, motion.options);
+	});
 
 	// Sync on launch and whenever the app returns to the foreground — but not more
 	// than once a minute, so rapid app-switching doesn't hammer CloudKit.
@@ -86,7 +101,16 @@
 			}
 		};
 		document.addEventListener('visibilitychange', onVisible);
-		return () => document.removeEventListener('visibilitychange', onVisible);
+		// A light tick for switches, segmented controls and the rest steppers — one
+		// delegated listener instead of a haptic call at every call site.
+		const onTap = (e: MouseEvent) => {
+			if (wantsLightHaptic(e.target)) void haptic('light');
+		};
+		document.addEventListener('click', onTap);
+		return () => {
+			document.removeEventListener('visibilitychange', onVisible);
+			document.removeEventListener('click', onTap);
+		};
 	});
 </script>
 
@@ -94,6 +118,6 @@
 	<link rel="icon" href={favicon} />
 </svelte:head>
 
-<div class="app">
+<div class="app" bind:this={appEl}>
 	{@render children()}
 </div>

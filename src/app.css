@@ -1478,6 +1478,246 @@ a.chip::after {
   bottom: -14px;
 }
 
+/* ============================================================ DUO SPLIT
+   The iPhone Duo unfolded (951×669pt, hinge down the middle) shows a screen and a
+   reference pane side by side — Apple's guidance for the inner display: use the
+   width for two columns, and keep an EVEN number of them so the fold falls between
+   them rather than through one.
+
+   .screen.screen-split is the left half; .split-aside (its sibling inside .app) is
+   the right half. The boundary is 50% of the VIEWPORT, i.e. the fold itself — not
+   the middle of the inset content area: the status column takes 84pt off the right
+   half only, so the aside is the narrower pane (about 390pt of 475), and it is the
+   one that pays the right inset. The screen gives its own up.
+
+   Keyed on data-foldable + width, never on open/closed: hinge status and the window
+   resize land a beat apart while folding (see the note on data-foldable above), and
+   a plain width query follows every frame. 840px is the floor at which both halves
+   still hold the set table's 334pt minimum after the right half loses its 84pt — so
+   the unfolded landscape pose splits, while the turned pose (669pt), Split View and
+   the outer display stay a single column, where the same history opens as a sheet.
+   A hinge-less wide screen (iPad, desktop) keeps the floating column and the sheet.
+
+   Each pane keeps 12pt clear of the fold on top of its own gutter: buttons do not
+   belong in the curve when the device is part-folded. Scrolling content may cross
+   it; nothing here does. */
+.split-aside {
+  display: none;
+}
+@media (min-width: 840px) {
+  :root[data-foldable] .screen.screen-split {
+    right: 50%;
+    padding-right: 12px;
+  }
+  :root[data-foldable] .split-aside {
+    display: flex;
+    flex-direction: column;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    right: 0;
+    background: var(--surface-2);
+    padding-top: env(safe-area-inset-top, 0);
+    padding-right: env(safe-area-inset-right, 0);
+  }
+}
+.split-aside-body {
+  flex: 1;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 18px 16px calc(24px + env(safe-area-inset-bottom, 0px)) 28px;
+}
+
+/* A sheet whose content can outgrow a small phone (the exercise history on an
+   iPhone SE): it scrolls inside itself instead of running off the top. */
+.sheet.sheet-scroll {
+  max-height: calc(100dvh - 56px - env(safe-area-inset-top, 0px));
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+/* ============================================================ EXERCISE HISTORY
+   Sets × sessions, read-only. Five sessions of "102.5×10" do not fit a 320pt
+   phone, so the table scrolls sideways inside its card rather than shrinking the
+   numbers; like the live set table it takes the tighter Dynamic Type cap. */
+.exhist-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.exhist-card {
+  padding: 12px;
+}
+/* When it does not fit, the column that must stay in view is the NEWEST — the one
+   today is measured against — so the scroller starts at its right-hand end: an rtl
+   scroll container's origin is the right edge, and the table inside is put back to
+   ltr. The set-number column is pinned so a scrolled row still says which set. */
+.exhist-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  direction: rtl;
+}
+.exhist-table {
+  direction: ltr;
+}
+.exhist-table .l {
+  position: sticky;
+  left: 0;
+  background: var(--surface);
+}
+/* its own gutter: once the table is scrolled the pinned column sits over the next
+   one's left padding, and "Set" ran straight into the first date */
+.exhist-table th.l,
+.exhist-table tbody th {
+  padding-right: 10px;
+}
+.exhist-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.exhist-table th {
+  font-family: var(--font-ui);
+  font-size: calc(var(--dt-table) * 11 / 17);
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  color: var(--ink-3);
+  text-align: right;
+  white-space: nowrap;
+  padding: 2px 0 8px 10px;
+}
+.exhist-table th.l {
+  text-align: left;
+  padding-left: 0;
+  width: 30px;
+}
+.exhist-table td,
+.exhist-table tbody th {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: calc(var(--dt-table) * 12 / 17);
+  font-weight: 500;
+  color: var(--ink-2);
+  text-align: right;
+  white-space: nowrap;
+  padding: 9px 0 9px 10px;
+  border-top: 1px solid var(--line-soft);
+}
+.exhist-table tbody th {
+  color: var(--ink-3);
+  text-align: left;
+  padding-left: 0;
+}
+/* the most recent session is the one today is measured against */
+.exhist-table td.latest {
+  color: var(--ink);
+  font-weight: 600;
+}
+.exhist-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.exhist-big {
+  font-size: calc(var(--dt-base) * 18 / 17);
+  font-weight: 600;
+  letter-spacing: -0.3px;
+  margin: 2px 0;
+}
+
+/* ============================================================ NATIVE FEEL
+   The tells that a screen is a web page, removed. Everything here is either
+   supported at the iOS 15 floor or is ignored there without side effects. */
+
+/* The grey flash WebKit paints over anything tappable. Every control already has
+   its own :active state. */
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+/* Controls are not text: no selection handles on a long press, no "Copy / Look Up"
+   callout on a button. Scoped to controls and chrome — logged numbers, notes and
+   history stay selectable — and fields are restored explicitly, because WebKit has
+   treated an inherited user-select:none as "cannot type here" before. */
+button,
+a,
+label,
+summary,
+[role="button"],
+[role="switch"],
+[role="checkbox"],
+.topbar,
+.actionbar,
+.seg {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+input,
+textarea,
+select,
+[contenteditable] {
+  -webkit-user-select: text;
+  user-select: text;
+  caret-color: var(--accent-solid);
+}
+/* Light only, until the dark palette exists: says so to the engine, so form
+   controls and scroll indicators never take a dark variant on their own. The
+   native half (keyboard, pickers, alerts) is UIUserInterfaceStyle in Info.plist. */
+:root {
+  color-scheme: light;
+  accent-color: var(--accent-solid);
+}
+/* The page itself never scrolls (.app is the viewport; .screen-body scrolls), so a
+   drag that starts on a bar or a sheet must not rubber-band the whole document
+   underneath. .screen-body keeps its own bounce. Safari 16+. */
+html,
+body {
+  overscroll-behavior: none;
+}
+.sheet {
+  overscroll-behavior: contain;
+}
+/* Titles wrap into lines of similar length; running text avoids leaving one word
+   alone on the last line (iOS 17.5+ and 26+ respectively; plain wrapping before). */
+.h-app,
+.h-card,
+.topbar-title,
+.ex-name {
+  text-wrap: balance;
+}
+.txt,
+.txt-sm {
+  text-wrap: pretty;
+}
+
+/* iOS "Increase Contrast". The hairlines that are decorative at the default become
+   real boundaries, the secondary and tertiary text step up a tone each, and the
+   glass surfaces give up most of their translucency — the same three moves the
+   system makes in its own apps. */
+@media (prefers-contrast: more) {
+  :root {
+    --line: oklch(0.7 0.006 70);
+    --line-soft: oklch(0.8 0.006 70);
+    --control-line: oklch(0.45 0.006 70);
+    --ink-2: oklch(0.34 0.012 60);
+    --ink-3: oklch(0.42 0.012 60);
+  }
+  .actionbar,
+  .sheet,
+  .glass {
+    --glass-opacity: 0.96;
+  }
+}
+
+/* Screen-to-screen navigation eases the incoming screen in from the direction of
+   travel. That is a Web Animation started from src/routes/+layout.svelte (see
+   $lib/navMotion), not CSS — and not the View Transitions API either; the reasons
+   are written there. Nothing to style here. */
+
 /* ============================================================ FOCUS
    There was no visible focus indicator anywhere, which also strands iOS Switch
    Control and Bluetooth-keyboard users. Kept as its own rule: an unsupported
