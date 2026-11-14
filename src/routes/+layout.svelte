@@ -24,7 +24,7 @@
 		haptic,
 		isNative
 	} from '$lib/native';
-	import { applyHingeState } from '$lib/hinge';
+	import { createHingeTracker } from '$lib/hinge';
 	import { navDirection, navMotion, shouldAnimateNav, wantsLightHaptic } from '$lib/navMotion';
 	import { workout } from '$lib/stores/workout.svelte';
 	import { settings } from '$lib/stores/settings.svelte';
@@ -68,8 +68,9 @@
 		hideSplash(); // app has painted — fade the native splash out (no black gap)
 		ensurePersistentStorage();
 		setupNativeChrome();
-		// iPhone Duo: the column fills every display, unfolded too (app.css, data-foldable)
-		void watchHinge((state) => applyHingeState(document.documentElement, state));
+		// iPhone Duo: the column fills every display, unfolded too (data-foldable), and the
+		// settled pose is published for the tabletop layout (data-hinge) — see $lib/hinge
+		void watchHinge(createHingeTracker(document.documentElement));
 		requestNotificationPermission();
 		// Resume an in-progress workout after an app restart / WebView purge, and
 		// drop the user straight back into it.

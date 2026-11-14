@@ -29,6 +29,8 @@
 	import RestBanner from '$lib/components/RestBanner.svelte';
 	import SwipeActions from '$lib/components/SwipeActions.svelte';
 	import ExerciseHistory from '$lib/components/ExerciseHistory.svelte';
+	import WorkoutNow from '$lib/components/WorkoutNow.svelte';
+	import { isShown } from '$lib/split';
 	import { nextTargetLabel, type HistoryScope } from '$lib/exerciseHistory';
 
 	// ── Exercise history: the right half of the unfolded iPhone Duo, a sheet anywhere
@@ -61,22 +63,20 @@
 		const id = workout.session?.exercises[historyIndex]?.exerciseId;
 		return id ? nextTargetLabel(workout.suggestions[id]) : '';
 	});
-	// Asked at tap time, never cached: the Duo resizes the window as it folds. Must
-	// say the same thing as the DUO SPLIT media query in app.css.
-	function splitLayout(): boolean {
-		if (!('foldable' in document.documentElement.dataset)) return false;
-		return window.matchMedia('(min-width: 840px)').matches;
-	}
 	// Whatever opened the sheet gets focus back when it closes: mid-workout, in a long
 	// list, VoiceOver and a keyboard otherwise restart from the top of the screen.
 	let historyOpener: HTMLElement | null = null;
+	// The pane itself, asked at tap time whether it is on screen: side by side on the
+	// unfolded Duo, or the raised half in the tabletop pose. Reading the element's own
+	// display is the one answer that cannot disagree with the CSS that decides it.
+	let paneEl = $state<HTMLElement>();
 	function showHistory(exIndex: number) {
 		const list = workout.session?.exercises;
 		const le = list?.[exIndex];
 		if (!le) return;
 		historyPick = { le, activeLe: list?.[workout.activeEx] };
 		// in the split layout the pane is already on screen and has just switched
-		if (splitLayout()) return;
+		if (isShown(paneEl)) return;
 		historyOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		historySheet = true;
 	}
@@ -598,7 +598,7 @@
 {/snippet}
 
 {#if workout.session}
-	<div class="screen screen-split">
+	<div class="screen screen-split tabletop-ok">
 		<div class="topbar" style="padding-bottom:6px">
 			<button class="icon-btn" onclick={minimize} aria-label="Minimize workout — it keeps running" title="Minimize — the workout keeps running">
 				<Icon name="chevD" size={20} />
@@ -844,9 +844,12 @@
 			</div>
 		</div>
 	</div>
-	<!-- The right half of the unfolded iPhone Duo; display:none everywhere else. -->
-	<aside class="split-aside" aria-label="Exercise history">
+	<!-- The right half of the unfolded iPhone Duo, or the raised half in the tabletop
+	     pose (.tabletop-ok); display:none everywhere else. The rest countdown leads
+	     it while resting. -->
+	<aside class="split-aside tabletop-ok" aria-label="Next set and exercise history" bind:this={paneEl}>
 		<div class="split-aside-body">
+			<WorkoutNow />
 			<ExerciseHistory
 				exercise={historyExercise}
 				sessions={pastSessions}

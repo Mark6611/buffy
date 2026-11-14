@@ -58,7 +58,10 @@
 	<TopBar title="Trends" />
 	<div class="screen-body">
 		{#if loaded && !enough}
-			<!-- early state -->
+			<!-- early state — the same two columns as the full page, so a new install on the
+			     unfolded Duo is not one wide column across the fold -->
+			<div class="split-cols">
+			<div class="split-col">
 			<div class="pad" style="display:flex;justify-content:flex-end;margin-bottom:8px"><WindowSeg bind:value={win} /></div>
 			<div class="pad" style="margin-bottom:18px">
 				<div style="display:flex;gap:10px">
@@ -66,6 +69,8 @@
 					<StatCard icon="chart" big={volK(k.volThisWeek)} label="Volume this wk" />
 				</div>
 			</div>
+			</div>
+			<div class="split-col">
 			<div class="pad">
 				<div class="card" style="overflow:hidden">
 					<div style="display:flex;flex-direction:column;align-items:center;text-align:center;padding:34px 26px">
@@ -80,7 +85,13 @@
 					</div>
 				</div>
 			</div>
+			</div>
+			</div>
 		{:else if loaded}
+			<!-- Two columns on the unfolded iPhone Duo, one after the other everywhere else
+			     (.split-cols in app.css). The split point keeps the phone's reading order. -->
+			<div class="split-cols">
+			<div class="split-col">
 			<div class="pad" style="display:flex;justify-content:flex-end;margin-bottom:12px"><WindowSeg bind:value={win} /></div>
 
 			<!-- KPIs -->
@@ -137,6 +148,8 @@
 				</div>
 			</div>
 
+			</div>
+			<div class="split-col">
 			<!-- B · progression preview -->
 			{#if preview}
 				<div class="pad" style="margin-bottom:22px">
@@ -206,11 +219,13 @@
 					<Icon name="chevR" size={18} color="var(--ink-3)" />
 				</button>
 			</div>
+			</div>
+			</div>
 		{/if}
 
 		<!-- Body weight — always available (independent of session count); local-only -->
 		{#if loaded}
-			<div class="pad" style="margin-bottom:16px">
+			<div class="pad split-first" style="margin-bottom:16px">
 				<BodyWeightCard />
 			</div>
 		{/if}

@@ -79,6 +79,12 @@ const VIEWPORTS = [
 	// Split View sizes are NOT measured yet (they need a second app on the simulator);
 	// 334pt is the half of the turned pose, kept as the narrow-column stress case.
 	{ name: 'duo-split', width: 334, height: 951, foldable: true, note: 'open + turned, Split View half (unmeasured)' },
+	// NOT measured: half-folded and standing on a surface. Assumed to hand the web view
+	// the turned inner display with the hinge reporting 'partial' (see $lib/hinge).
+	{ name: 'duo-tabletop', width: 669, height: 951, foldable: true, hinge: 'partial', note: 'tabletop — half-folded, hinge across (unmeasured)' },
+	// MEASURED size for a half-fold past the swap angle held like a book: the hinge is
+	// vertical, so this is the ordinary side-by-side split — tabletop must stay out of it.
+	{ name: 'duo-inner-partial', width: 951, height: 669, foldable: true, hinge: 'partial', note: 'partially open, landscape — still side by side' },
 	{ name: 'wide-no-hinge', width: 951, height: 669, note: 'control: the same width with no hinge (iPad-like) floats' },
 	{ name: 'se-floor', width: 320, height: 568, note: 'control: narrowest iPhone' },
 	{ name: 'pro-max', width: 440, height: 956, note: 'control: widest flat iPhone' },
@@ -87,9 +93,11 @@ const VIEWPORTS = [
 
 /** What the native shell does on the Duo: data-foldable on <html>, in every pose.
  *  Runs as an init script, which can fire before <html> exists — wait for it. */
-const markFoldable = () => {
+const markFoldable = (hinge) => {
 	const set = () => {
 		document.documentElement.dataset.foldable = '';
+		// the settled pose, which the native shell publishes for the tabletop layout
+		if (hinge) document.documentElement.dataset.hinge = hinge;
 	};
 	if (document.documentElement) return set();
 	new MutationObserver((_, obs) => {
@@ -101,7 +109,9 @@ const markFoldable = () => {
 
 const ROUTES = ['/', '/picker?to=workout', '/trends', '/history', '/settings', '/workout'];
 // screens that carry a detail pane for the unfolded Duo
-const SPLIT_ROUTES = ['/workout'];
+const SPLIT_ROUTES = ['/', '/history', '/workout'];
+// the one screen that also rearranges for the tabletop pose (.tabletop-ok)
+const TABLETOP_ROUTES = ['/workout'];
 
 const failures = [];
 const fail = (where, what) => {
@@ -126,12 +136,17 @@ const measure = () => {
 		split: splitScreen && aside
 			? {
 					screenRight: splitScreen.getBoundingClientRect().right,
+					screenTop: splitScreen.getBoundingClientRect().top,
 					asideLeft: aside.getBoundingClientRect().left,
+					asideTop: aside.getBoundingClientRect().top,
 					asideRight: aside.getBoundingClientRect().right,
+					asideBottom: aside.getBoundingClientRect().bottom,
 					asideShown: getComputedStyle(aside).display !== 'none'
 				}
 			: null,
 		vw: window.innerWidth,
+		vh: window.innerHeight,
+		hinge: de.dataset.hinge ?? null,
 		foldable: 'foldable' in de.dataset,
 		docOverflow: de.scrollWidth - de.clientWidth,
 		appWidth: app ? app.getBoundingClientRect().width : null,
@@ -148,7 +163,7 @@ const measure = () => {
 
 /** `foldable` is what the CASE says the device is — never read back from the page,
  *  or a lost data-foldable would quietly turn "must fill" into "may float" and pass. */
-function check(where, m, foldable, expectSplitMarkup = false) {
+function check(where, m, foldable, expectSplitMarkup = false, pose = { hinge: null, tabletopRoute: false }) {
 	if (m.foldable !== foldable)
 		fail(where, foldable ? 'data-foldable is missing (never set, or something cleared it)' : 'data-foldable is set on a hinge-less case');
 	if (m.docOverflow > 0) fail(where, `page scrolls horizontally by ${m.docOverflow}px`);
@@ -172,10 +187,23 @@ function check(where, m, foldable, expectSplitMarkup = false) {
 	// checks below were simply skipped when the pair went missing, and a workout screen
 	// back in one 951pt column passed.
 	if (expectSplitMarkup && !m.split) fail(where, 'no .screen.screen-split + .split-aside pair on a screen that must have one');
+	if (m.hinge !== pose.hinge) fail(where, `data-hinge is ${m.hinge}, the case says ${pose.hinge}`);
 	if (m.split) {
 		const wantSplit = foldable && m.vw >= SPLIT_MIN;
+		// Tabletop: a settled half-fold on a tall portrait viewport, on a screen that
+		// opted in. The raised half is the aside, the flat half the screen, and they
+		// meet at the fold — the middle of the viewport's HEIGHT.
+		const wantTabletop = foldable && pose.hinge === 'partial' && pose.tabletopRoute && m.vh > m.vw && m.vh >= 840;
 		const mid = m.vw / 2;
-		if (wantSplit) {
+		if (wantTabletop) {
+			const midY = m.vh / 2;
+			if (!m.split.asideShown) fail(where, 'the pane is hidden in the tabletop pose');
+			if (Math.abs(m.split.asideBottom - midY) > 0.5) fail(where, `the raised half ends at ${m.split.asideBottom}px, expected the fold at ${midY}px`);
+			if (Math.abs(m.split.asideTop) > 0.5 || Math.abs(m.split.asideLeft) > 0.5 || Math.abs(m.split.asideRight - m.vw) > 0.5)
+				fail(where, `the raised half is ${m.split.asideLeft},${m.split.asideTop}–${m.split.asideRight}px, expected the whole top half from 0,0 to ${m.vw}px`);
+			if (Math.abs(m.split.screenTop - midY) > 0.5) fail(where, `the flat half starts at ${m.split.screenTop}px, expected the fold at ${midY}px`);
+			if (Math.abs(m.split.screenRight - m.vw) > 0.5) fail(where, `the flat half ends at ${m.split.screenRight}px, expected the full ${m.vw}px width`);
+		} else if (wantSplit) {
 			if (!m.split.asideShown) fail(where, 'the history pane is hidden on the unfolded Duo');
 			if (Math.abs(m.split.screenRight - mid) > 0.5) fail(where, `the screen ends at ${m.split.screenRight}px, expected the fold at ${mid}px`);
 			if (Math.abs(m.split.asideLeft - mid) > 0.5) fail(where, `the history pane starts at ${m.split.asideLeft}px, expected the fold at ${mid}px`);
@@ -220,7 +248,7 @@ try {
 	for (const vp of VIEWPORTS) {
 		console.log(`\n── ${vp.name}  ${vp.width}×${vp.height}  (${vp.note})`);
 		const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: 2, colorScheme: 'light', serviceWorkers: 'block' });
-		if (vp.foldable) await ctx.addInitScript(markFoldable);
+		if (vp.foldable) await ctx.addInitScript(markFoldable, vp.hinge ?? null);
 		const page = await ctx.newPage();
 		page.on('pageerror', (e) => fail(`${vp.name} pageerror`, e.message));
 
@@ -229,7 +257,7 @@ try {
 			else await page.goto(base + route, { waitUntil: 'networkidle' });
 			await page.waitForTimeout(500);
 			const m = await page.evaluate(measure);
-			check(`${vp.name} ${route}`, m, !!vp.foldable, SPLIT_ROUTES.includes(route));
+			check(`${vp.name} ${route}`, m, !!vp.foldable, SPLIT_ROUTES.includes(route), { hinge: vp.hinge ?? null, tabletopRoute: TABLETOP_ROUTES.includes(route) });
 			const file = join(OUT, `${vp.name}${route.replace(/[^a-z]+/gi, '-').replace(/-$/, '') || '-home'}.png`);
 			await page.screenshot({ path: file });
 		}
@@ -251,7 +279,7 @@ try {
 				await page.setViewportSize({ width: p.w, height: p.h });
 				await page.waitForTimeout(350);
 				const m = await page.evaluate(measure);
-				check(`fold→${p.label} ${p.w}×${p.h}`, m, true, true); // the fold walk stays on /workout
+				check(`fold→${p.label} ${p.w}×${p.h}`, m, true, true, { hinge: null, tabletopRoute: true }); // the fold walk stays on /workout
 				await page.screenshot({ path: join(OUT, `fold-${p.label.replace(/\s+/g, '-')}.png`) });
 				console.log(`   ${p.label.padEnd(16)} .app=${m.appWidth}px docOverflow=${m.docOverflow} tableOverflow=${m.tableOverflow.map((n) => n.toFixed(0)).join(',') || '-'}`);
 			}
@@ -283,12 +311,16 @@ try {
 		{ name: 'duo-inner', w: 951, h: 669, foldable: true, inset: { top: 0, right: 84, bottom: 34, left: 0 }, wantSide: { left: 0, right: 84 }, wantSheet: { left: 20, right: 20 }, wantBar: { left: 16, right: 100 } },
 		// control: the same width and inset with no hinge floats, and the column clears it
 		{ name: 'wide-no-hinge', w: 951, h: 669, inset: { top: 0, right: 84, bottom: 34, left: 0 }, wantSide: { left: 0, right: 0 }, wantSheet: { left: 20, right: 20 }, wantBar: { left: 16, right: 16 } },
+		// tabletop (unmeasured pose, the Duo's measured insets): one column in the ≤700px
+		// band, so the ordinary rules apply — and the raised half must clear the status
+		// column on its own, since it sits outside .screen
+		{ name: 'duo-tabletop', w: 669, h: 951, foldable: true, hinge: 'partial', inset: { top: 0, right: 84, bottom: 34, left: 0 }, wantSide: { left: 0, right: 84 }, wantSheet: { left: 20, right: 104 }, wantBar: { left: 16, right: 100 }, wantTabletopAside: { left: 0, right: 84 } },
 		// simulated, not measured: an inset on the LEFT must not be mirrored to the right
 		{ name: 'duo-split-asym', w: 334, h: 951, foldable: true, inset: { top: 48, right: 0, bottom: 21, left: 24 }, wantSide: { left: 24, right: 0 }, wantSheet: { left: 44, right: 20 }, wantBar: { left: 40, right: 16 } }
 	];
 	for (const c of INSET_CASES) {
 		const ctx = await browser.newContext({ viewport: { width: c.w, height: c.h }, deviceScaleFactor: 2, colorScheme: 'light', serviceWorkers: 'block' });
-		if (c.foldable) await ctx.addInitScript(markFoldable);
+		if (c.foldable) await ctx.addInitScript(markFoldable, c.hinge ?? null);
 		await ctx.route('**/*.css', async (route) => {
 			const res = await route.fetch();
 			const css = (await res.text()).replace(
@@ -298,7 +330,10 @@ try {
 			await route.fulfill({ response: res, body: css });
 		});
 		const page = await ctx.newPage();
-		await page.goto(base + '/', { waitUntil: 'networkidle' });
+		// /settings, not /: Home is a .screen-split now and hands its right inset to the
+		// detail pane on the unfolded Duo — this block pins the ORDINARY screen's insets
+		// (the split's own are probed below)
+		await page.goto(base + '/settings', { waitUntil: 'networkidle' });
 		await page.waitForTimeout(400);
 		const got = await page.evaluate(() => {
 			const px = (v) => parseFloat(v) || 0;
@@ -321,11 +356,12 @@ try {
 				bar: sides('actionbar'),
 				// the split panes: the same detached-probe trick, since / has neither
 				splitScreen: sides('screen screen-split'),
-				aside: sides('split-aside')
+				aside: sides('split-aside'),
+				tabletopAside: sides('split-aside tabletop-ok')
 			};
 		});
 		const where = `insets ${c.name} ${c.w}×${c.h}`;
-		if (!got.screen) fail(where, 'no .screen on /');
+		if (!got.screen) fail(where, 'no .screen on /settings');
 		else {
 			if (got.screen.left !== c.wantSide.left || got.screen.right !== c.wantSide.right)
 				fail(where, `.screen side padding ${got.screen.left}/${got.screen.right}px, expected ${c.wantSide.left}/${c.wantSide.right}px`);
@@ -341,6 +377,8 @@ try {
 			const wantSplitScreenRight = split ? 12 : c.wantSide.right;
 			if (got.splitScreen.right !== wantSplitScreenRight)
 				fail(where, `.screen-split right padding ${got.splitScreen.right}px, expected ${wantSplitScreenRight}px`);
+			if (c.wantTabletopAside && (got.tabletopAside.left !== c.wantTabletopAside.left || got.tabletopAside.right !== c.wantTabletopAside.right))
+				fail(where, `the tabletop pane's side padding is ${got.tabletopAside.left}/${got.tabletopAside.right}px, expected ${c.wantTabletopAside.left}/${c.wantTabletopAside.right}px`);
 			if (split && got.aside.right !== c.inset.right)
 				fail(where, `.split-aside right padding ${got.aside.right}px, expected the ${c.inset.right}px status column`);
 		}

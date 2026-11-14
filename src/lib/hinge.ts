@@ -36,3 +36,51 @@ export function isFoldable(state: HingeState): boolean {
 export function applyHingeState(root: { dataset: DOMStringMap }, state: HingeState): void {
 	if (isFoldable(state)) root.dataset.foldable = '';
 }
+
+// ── data-hinge: the pose, for the one layout that depends on it ────────────────
+//
+// data-foldable (above) answers "does this device fold" and drives the fill and the
+// side-by-side split by WIDTH alone. The tabletop layout — half-folded and standing
+// on a surface, top half for reading, bottom half for touching — cannot be told from
+// "open and turned" by width: both are a tall inner display. It needs the hinge
+// status itself, published as <html data-hinge="closed|partial|open">.
+//
+// Every open and every close passes THROUGH 'partial', so it is only published once
+// the hinge has rested there: otherwise opening the phone flashes the tabletop
+// layout on the way past (the same class of flash that made data-foldable sticky).
+// 'closed' and 'open' publish at once. 'none' and 'unknown' change nothing: a scene
+// transition briefly reports no hinge on a device that certainly has one.
+export const PARTIAL_SETTLE_MS = 700;
+
+type Timers = {
+	set: (fn: () => void, ms: number) => unknown;
+	clear: (handle: unknown) => void;
+};
+
+const realTimers: Timers = {
+	set: (fn, ms) => setTimeout(fn, ms),
+	clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>)
+};
+
+/** A hinge listener for one <html>: keeps data-foldable and data-hinge in step with
+ *  the reports. Takes the element and the timers so tests need no DOM and no waiting. */
+export function createHingeTracker(root: { dataset: DOMStringMap }, timers: Timers = realTimers) {
+	let pending: unknown = null;
+	return (state: HingeState): void => {
+		applyHingeState(root, state);
+		if (state === 'none') return;
+		if (state === 'unknown') return;
+		if (pending != null) {
+			timers.clear(pending);
+			pending = null;
+		}
+		if (state !== 'partial') {
+			root.dataset.hinge = state;
+			return;
+		}
+		pending = timers.set(() => {
+			pending = null;
+			root.dataset.hinge = 'partial';
+		}, PARTIAL_SETTLE_MS);
+	};
+}

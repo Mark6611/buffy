@@ -4,7 +4,8 @@
 	import { onMount } from 'svelte';
 	import { getRepository } from '$lib/db';
 	import { templateDerived } from '$lib/compute';
-	import { durationLabel, kg, mmss, equipLabel } from '$lib/format';
+	import { durationLabel, mmss, equipLabel } from '$lib/format';
+	import { plannedLine } from '$lib/templateLine';
 	import { workout } from '$lib/stores/workout.svelte';
 	import { duplicateTemplate } from '$lib/stores/editor.svelte';
 	import type { Template, Exercise, TemplateExercise } from '$lib/types';
@@ -50,18 +51,7 @@
 		return out;
 	});
 
-	function line(te: TemplateExercise): string {
-		const ex = byId.get(te.exerciseId);
-		if (!ex) return '';
-		const n = te.plannedSets.length;
-		const p = te.plannedSets[0] ?? {};
-		if (ex.trackingType === 'time_hold') return `${n} × ${mmss(p.targetDurationSec ?? 0)} hold`;
-		if (ex.trackingType === 'cardio') return 'cardio · log-only';
-		// a template can legitimately carry no target weight (the editor no longer invents
-		// one) — print the reps alone rather than a bare "· kg"
-		const w = kg(p.targetWeight);
-		return `${n} × ${p.targetReps}${w ? ` · ${w}kg${ex.loadType === 'per_side' ? ' ×2' : ''}` : ''}`;
-	}
+	const line = (te: TemplateExercise): string => plannedLine(te, byId.get(te.exerciseId));
 
 	/**
 	 * The rest a superset will ACTUALLY time. SupersetGroup.restSec is not read by the

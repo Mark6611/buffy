@@ -1,48 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
-import { freshHome, settled } from './fresh';
+import { asDuo, freshHome, seedHistory, settled } from './fresh';
 
 // The exercise history on the workout screen: the last sessions of one exercise, set
 // by set. It is a sheet on every phone and the right-hand pane on the unfolded
 // iPhone Duo — the same content either way, so it is never tied to one pose.
-
-/** Two finished Shoulder Core sessions and one from another template ("another gym")
- *  with visibly heavier numbers, written straight into IndexedDB. */
-async function seedHistory(page: Page): Promise<void> {
-	await page.evaluate(async () => {
-		const db = await new Promise<IDBDatabase>((res, rej) => {
-			const r = indexedDB.open('buffy');
-			r.onsuccess = () => res(r.result);
-			r.onerror = () => rej(r.error);
-		});
-		const templates = await new Promise<any[]>((res, rej) => {
-			const q = db.transaction('templates').objectStore('templates').getAll();
-			q.onsuccess = () => res(q.result);
-			q.onerror = () => rej(q.error);
-		});
-		const tpl = templates.find((t) => t.name === 'Shoulder Core');
-		const mk = (id: string, tplId: string, day: string, weight: number) => ({
-			id,
-			sourceTemplateId: tplId,
-			title: 'Seeded',
-			startedAt: `2026-10-${day}T10:00:00.000Z`,
-			endedAt: `2026-10-${day}T11:00:00.000Z`,
-			exercises: tpl.exercises.map((te: any) => ({
-				exerciseId: te.exerciseId,
-				sets: te.plannedSets.map((_: unknown, i: number) => ({ index: i, completed: true, weight, reps: 10 }))
-			}))
-		});
-		await new Promise<void>((res, rej) => {
-			const tx = db.transaction('sessions', 'readwrite');
-			const st = tx.objectStore('sessions');
-			st.put(mk('seed-a1', tpl.id, '05', 11));
-			st.put(mk('seed-a2', tpl.id, '12', 13));
-			st.put(mk('seed-b1', 'another-gym', '09', 77));
-			tx.oncomplete = () => res();
-			tx.onerror = () => rej(tx.error);
-		});
-		db.close();
-	});
-}
 
 async function startShoulderCore(page: Page): Promise<void> {
 	await freshHome(page);
@@ -73,14 +34,7 @@ test('exercise history opens as a sheet, scoped to this template, with all worko
 });
 
 test('on the unfolded iPhone Duo the history is the right-hand pane, and a sheet again once folded', async ({ page }) => {
-	// what the native shell does on a hinged device (src/lib/hinge.ts)
-	await page.addInitScript(() => {
-		const mark = () => {
-			document.documentElement.dataset.foldable = '';
-		};
-		if (document.documentElement) mark();
-		else new MutationObserver((_, o) => { if (document.documentElement) { o.disconnect(); mark(); } }).observe(document, { childList: true });
-	});
+	await asDuo(page);
 	await page.setViewportSize({ width: 951, height: 669 }); // open: landscape, hinge down the middle
 	await startShoulderCore(page);
 
@@ -113,13 +67,7 @@ test('on the unfolded iPhone Duo the history is the right-hand pane, and a sheet
 });
 
 test('the pinned history follows its exercise when the list is reordered', async ({ page }) => {
-	await page.addInitScript(() => {
-		const mark = () => {
-			document.documentElement.dataset.foldable = '';
-		};
-		if (document.documentElement) mark();
-		else new MutationObserver((_, o) => { if (document.documentElement) { o.disconnect(); mark(); } }).observe(document, { childList: true });
-	});
+	await asDuo(page);
 	await page.setViewportSize({ width: 951, height: 669 });
 	await freshHome(page);
 	// "Legs" has no superset, so Move down is an exact swap with the next row

@@ -82,6 +82,22 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   reachable without it (Apple: do not tie a feature to one pose) — the exercise
   history is a sheet everywhere else. `verify-duo-layout.mjs` pins the geometry
   (mutation-tested: both a moved pane and an un-halved screen fail it).
+- **Three more screens use the split, and one pose rearranges** (all in "DUO SPLIT" in
+  app.css). Home and History are list + detail: in the split a tap PICKS the item into
+  the pane (`TemplatePreview` / `SessionPreview`, previews with an "Open" button — the
+  full screens keep edit/delete/Auto-Progression), elsewhere it navigates as before.
+  The words and `aria-current` follow a live flag (`watchSplit` in `$lib/split`), focus
+  moves to the pane's heading on pick, and the pick survives Open → Back (SvelteKit
+  `snapshot`). Trends is one scroller in two columns (`.split-cols` / `.split-col`):
+  column 1 ends 12pt short of 50vw, and the phone's reading order is the source
+  order. The workout's pane leads with `WorkoutNow` (rest countdown + next set).
+  **Tabletop** (`.tabletop-ok`, workout only): `data-hinge="partial"` + tall portrait
+  puts the pane on the raised half and the screen on the flat half. `data-hinge` is
+  published by `createHingeTracker` (`$lib/hinge`), 'partial' only after 700ms there,
+  because every open and close passes through it. **The tabletop pose has never been
+  run on a simulator or device** — its viewport (669×951) is an inference; verify it
+  the first time Device Hub is available. A pane asks "am I on screen" with
+  `isShown(el)`, a list asks `isSplitLayout()`; never re-derive either from width.
 - **Screen changes animate** (`$lib/navMotion`, started from `+layout.svelte`): a
   240ms Web Animation on `.app-stage`, the wrapper inside `.app` that holds the route
   (never `.app` itself — it is the viewport box, and moving it leaked horizontal

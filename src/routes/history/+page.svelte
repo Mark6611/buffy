@@ -1,23 +1,57 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
+	import type { Snapshot } from './$types';
 	import { ensureSeeded, getRepository } from '$lib/db';
 	import { sessionVolume, sessionSetCount, sessionDurationSec } from '$lib/compute';
 	import { hhmm, durationLabel, volK, hoursMinutes } from '$lib/format';
 	import { dayWithYear } from '$lib/historyFormat';
-	import type { WorkoutSession } from '$lib/types';
+	import type { Exercise, WorkoutSession } from '$lib/types';
 	import Icon from '$lib/components/Icon.svelte';
 	import Thumb from '$lib/components/Thumb.svelte';
 	import Kpi from '$lib/components/Kpi.svelte';
+	import SessionPreview from '$lib/components/SessionPreview.svelte';
+	import { isSplitLayout, watchSplit } from '$lib/split';
 
 	let sessions = $state<WorkoutSession[]>([]);
 	let loaded = $state(false);
 
 	onMount(async () => {
 		await ensureSeeded();
-		sessions = await getRepository().listSessions();
+		const repo = getRepository();
+		// together: the preview pane names exercises, and a pane drawn before the names
+		// arrive showed every block as "Removed exercise" for a beat on each visit
+		const [all, exercises] = await Promise.all([repo.listSessions(), repo.listExercises()]);
+		byId = new Map(exercises.map((e) => [e.id, e]));
+		sessions = all;
 		loaded = true;
 	});
+
+	// ── Unfolded iPhone Duo: sessions on the left, the picked one on the right
+	// ("DUO SPLIT" in app.css). There a tap picks; everywhere else it opens the
+	// workout's own screen. Until something is picked the pane shows the latest.
+	let byId = $state<Map<string, Exercise>>(new Map());
+	let pickedId = $state<string | null>(null);
+	const shown = $derived(sessions.find((s) => s.id === pickedId) ?? sessions[0] ?? null);
+	// In the split a row SELECTS; `split` is live so the current-item mark is only
+	// ever there when a pane is (see watchSplit)
+	let split = $state(false);
+	onMount(() => watchSplit((v) => (split = v)));
+	const currentId = $derived(split ? (shown?.id ?? null) : null);
+	let paneEl = $state<HTMLElement>();
+	function openSession(id: string) {
+		if (!isSplitLayout()) {
+			goto(`/history/${id}`);
+			return;
+		}
+		pickedId = id;
+		void tick().then(() => paneEl?.querySelector<HTMLElement>('.pane-title')?.focus());
+	}
+	// Open workout → Back returns to the session that was picked
+	export const snapshot: Snapshot<string | null> = {
+		capture: () => pickedId,
+		restore: (v) => (pickedId = v)
+	};
 
 	const weekAgo = Date.now() - 7 * 86_400_000;
 	const thisWeek = $derived(sessions.filter((s) => Date.parse(s.startedAt) >= weekAgo).length);
@@ -28,7 +62,7 @@
 	const totalTime = $derived(hoursMinutes(totalSec));
 </script>
 
-<div class="screen">
+<div class="screen screen-split">
 	<div class="screen-body">
 		<div style="display:flex;align-items:flex-end;justify-content:space-between;padding:8px 20px 14px">
 			<div>
@@ -60,8 +94,10 @@
 				{@const adhoc = s.sourceTemplateId == null}
 				<button
 					class="card card-pad"
+					class:is-picked={shown?.id === s.id}
+					aria-current={currentId === s.id ? 'true' : undefined}
 					style="display:flex;align-items:center;gap:13px;width:100%;text-align:left"
-					onclick={() => goto(`/history/${s.id}`)}
+					onclick={() => openSession(s.id)}
 				>
 					<Thumb equip={adhoc ? 'dumbbell' : 'machine'} />
 					<div style="flex:1;min-width:0">
@@ -84,3 +120,14 @@
 		</div>
 	</div>
 </div>
+
+<!-- The right half of the unfolded iPhone Duo; display:none everywhere else. -->
+<aside class="split-aside" aria-label="Selected workout" bind:this={paneEl}>
+	<div class="split-aside-body">
+		{#if shown}
+			<SessionPreview session={shown} {byId} onopen={() => goto(`/history/${shown.id}`)} />
+		{:else if loaded}
+			<div class="txt">No workouts logged yet — finish one and it'll show up here.</div>
+		{/if}
+	</div>
+</aside>

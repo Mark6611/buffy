@@ -56,3 +56,62 @@ export async function settled(page: Page) {
 		}
 	});
 }
+
+/** Two finished Shoulder Core sessions and one from another template ("another gym")
+ *  with visibly heavier numbers, written straight into IndexedDB. Three sessions is
+ *  also the least Trends needs before it shows its charts. Reload or navigate
+ *  afterwards: screens read their sessions on mount. */
+export async function seedHistory(page: Page): Promise<void> {
+	await page.evaluate(async () => {
+		const db = await new Promise<IDBDatabase>((res, rej) => {
+			const r = indexedDB.open('buffy');
+			r.onsuccess = () => res(r.result);
+			r.onerror = () => rej(r.error);
+		});
+		const templates = await new Promise<any[]>((res, rej) => {
+			const q = db.transaction('templates').objectStore('templates').getAll();
+			q.onsuccess = () => res(q.result);
+			q.onerror = () => rej(q.error);
+		});
+		const tpl = templates.find((t) => t.name === 'Shoulder Core');
+		const mk = (id: string, tplId: string, title: string, day: string, weight: number) => ({
+			id,
+			sourceTemplateId: tplId,
+			title,
+			startedAt: `2026-10-${day}T10:00:00.000Z`,
+			endedAt: `2026-10-${day}T11:00:00.000Z`,
+			exercises: tpl.exercises.map((te: any) => ({
+				exerciseId: te.exerciseId,
+				sets: te.plannedSets.map((_: unknown, i: number) => ({ index: i, completed: true, weight, reps: 10 }))
+			}))
+		});
+		await new Promise<void>((res, rej) => {
+			const tx = db.transaction('sessions', 'readwrite');
+			const st = tx.objectStore('sessions');
+			st.put(mk('seed-a1', tpl.id, 'Seeded A1', '05', 11));
+			st.put(mk('seed-a2', tpl.id, 'Seeded A2', '12', 13));
+			st.put(mk('seed-b1', 'another-gym', 'Seeded B1', '09', 77));
+			tx.oncomplete = () => res();
+			tx.onerror = () => rej(tx.error);
+		});
+		db.close();
+	});
+}
+
+/** What the native shell does on the iPhone Duo (src/lib/hinge.ts): mark <html> as
+ *  hinged, and optionally publish a settled pose. Call before the first navigation. */
+export async function asDuo(page: Page, hinge?: 'closed' | 'partial' | 'open'): Promise<void> {
+	await page.addInitScript((pose) => {
+		const mark = () => {
+			document.documentElement.dataset.foldable = '';
+			if (pose) document.documentElement.dataset.hinge = pose;
+		};
+		if (document.documentElement) mark();
+		else
+			new MutationObserver((_, o) => {
+				if (!document.documentElement) return;
+				o.disconnect();
+				mark();
+			}).observe(document, { childList: true });
+	}, hinge);
+}

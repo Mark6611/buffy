@@ -1564,6 +1564,165 @@ a.chip::after {
   }
 }
 
+/* The item the detail pane is showing, in a list that sits beside one (Home's
+   templates, History's sessions). Only in the split: with no pane there is nothing
+   for the mark to point at. */
+@media (min-width: 840px) {
+  :root[data-foldable] .is-picked {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+}
+
+/* Two columns of the SAME scroller (Trends): a stacked page that reflows side by
+   side when there is room, per Apple's guidance for the inner display. Off the
+   split the two .split-col blocks simply follow one another, in source order — so a
+   phone reads exactly what it read before. In the split the first column ends 12pt
+   short of the fold (50vw, the fold itself, not the middle of the inset content
+   box) and the second takes what is left after the status column. .split-first
+   holds a full-width straggler to the first column, so nothing tappable straddles
+   the fold. */
+@media (min-width: 840px) {
+  :root[data-foldable] .split-cols {
+    display: grid;
+    grid-template-columns: calc(50vw - 12px - env(safe-area-inset-left, 0px)) minmax(0, 1fr);
+    column-gap: 24px;
+    align-items: start;
+  }
+  :root[data-foldable] .split-first {
+    max-width: calc(50vw - 12px - env(safe-area-inset-left, 0px));
+  }
+}
+
+/* ── Tabletop ────────────────────────────────────────────────────────────────
+   Half-folded and standing on a surface, the inner display is tall and the hinge
+   runs across it: the raised half is for reading at a distance, the flat half for
+   touching (Apple's guidance for this pose). A screen that opts in with
+   .tabletop-ok gives the raised half to its aside and keeps its own controls on
+   the flat half. Only the workout screen does: it is the one screen used with the
+   phone put down.
+
+   Keyed on data-hinge="partial" — the SETTLED pose, see $lib/hinge — and a tall
+   portrait viewport. NOT MEASURED: no simulator session has run this pose, so the
+   viewport iOS hands the web view here (assumed: the inner display turned,
+   669×951pt) is an inference. Off a hinged device none of this can match. */
+.tabletop-only {
+  display: none;
+}
+@media (orientation: portrait) and (min-height: 840px) {
+  :root[data-foldable][data-hinge="partial"] .screen.screen-split.tabletop-ok {
+    top: 50%;
+    padding-top: 12px;
+  }
+  :root[data-foldable][data-hinge="partial"] .split-aside.tabletop-ok {
+    display: flex;
+    flex-direction: column;
+    position: absolute;
+    top: 0;
+    bottom: 50%;
+    left: 0;
+    right: 0;
+    background: var(--surface-2);
+    padding-top: env(safe-area-inset-top, 0);
+    padding-left: env(safe-area-inset-left, 0);
+    padding-right: env(safe-area-inset-right, 0);
+  }
+  :root[data-foldable][data-hinge="partial"] .split-aside.tabletop-ok .split-aside-body {
+    padding: 16px 20px 24px;
+  }
+  :root[data-foldable][data-hinge="partial"] .tabletop-only {
+    display: block;
+  }
+  /* The raised half is for reading. The history keeps its table — the numbers — and
+     drops what needs a touch (the scope switch; the automatic scope stands) or a
+     scroll to reach (the trend chart and the tiles). Fold flat for the rest. */
+  :root[data-foldable][data-hinge="partial"] .split-aside.tabletop-ok .seg,
+  :root[data-foldable][data-hinge="partial"] .split-aside.tabletop-ok .exhist-more {
+    display: none;
+  }
+  /* the pane is on screen here as well: same mark, and no second copy in a sheet */
+  :root[data-foldable][data-hinge="partial"] .hist-btn.is-shown {
+    color: var(--accent-ink);
+  }
+  :root[data-foldable][data-hinge="partial"] .hist-sheet {
+    display: none;
+  }
+}
+
+/* ============================================================ WORKOUT "NOW"
+   The rest countdown and the next set, large enough to read from across a bench.
+   Its own tighter Dynamic Type cap: at the full 1.53x the digits would not fit the
+   390pt pane. */
+.now {
+  background: var(--accent-tint);
+  border-radius: var(--r-card);
+  padding: 16px 18px;
+  margin-bottom: 14px;
+}
+.now.warn {
+  background: var(--warn-tint);
+}
+.now-label {
+  font-size: calc(var(--dt-table) * 12 / 17);
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--accent-ink);
+}
+.now.warn .now-label {
+  color: var(--warn);
+}
+.now-time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: calc(var(--dt-table) * 84 / 17);
+  letter-spacing: -3px;
+  line-height: 1.05;
+  color: var(--ink);
+}
+.now-time {
+  white-space: nowrap;
+}
+/* "+01:30" is six glyphs, not five: at the 84 size it ran ~26px past the card at
+   the larger text sizes. The overage reads at a smaller size instead. */
+.now.warn .now-time {
+  color: var(--warn);
+  font-size: calc(var(--dt-table) * 68 / 17);
+  letter-spacing: -2px;
+}
+.now-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: calc(var(--dt-table) * 15 / 17);
+  color: var(--ink-2);
+}
+.now > div + .now-next {
+  margin-top: 8px;
+}
+.now-next-name {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+/* ============================================================ PREVIEW PANES
+   The detail half of a list + detail screen (TemplatePreview, SessionPreview). */
+/* the title takes focus when a list item is picked, so VoiceOver lands on what
+   changed; a programmatic focus on a heading is not something to ring */
+.pane-title:focus {
+  outline: none;
+}
+.preview-sets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  margin-top: 4px;
+  font-size: calc(var(--dt-base) * 13 / 17);
+  color: var(--ink-2);
+}
+
 /* A sheet whose content can outgrow a small phone (the exercise history on an
    iPhone SE): it scrolls inside itself instead of running off the top. */
 .sheet.sheet-scroll {

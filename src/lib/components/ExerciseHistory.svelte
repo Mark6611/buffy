@@ -100,13 +100,13 @@
 			</div>
 
 			{#if trend.length > 1}
-				<div class="card exhist-card" style="margin-top:10px">
+				<div class="card exhist-card exhist-more" style="margin-top:10px">
 					<div class="txt-sm" style="margin-bottom:2px">{trendCaption(exercise)}</div>
 					<DotTrend data={trend} h={78} label="{trendCaption(exercise)} over the last {trend.length} sessions: {trend.join(', ')}" />
 				</div>
 			{/if}
 
-			<div class="exhist-tiles">
+			<div class="exhist-tiles exhist-more">
 				{#if best}
 					<div class="card exhist-card">
 						<div class="txt-sm">Best set</div>

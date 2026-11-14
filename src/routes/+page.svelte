@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
+	import type { Snapshot } from './$types';
 	import { ensureSeeded, getRepository } from '$lib/db';
 	import { templateDerived } from '$lib/compute';
 	import { durationLabel, mmss, relativeDay, volK } from '$lib/format';
@@ -16,6 +17,8 @@
 	import Thumb from '$lib/components/Thumb.svelte';
 	import EqChip from '$lib/components/EqChip.svelte';
 	import Button from '$lib/components/Button.svelte';
+	import TemplatePreview from '$lib/components/TemplatePreview.svelte';
+	import { isSplitLayout, watchSplit } from '$lib/split';
 
 	let templates = $state<Template[]>([]);
 	let sessions = $state<WorkoutSession[]>([]);
@@ -62,6 +65,33 @@
 		}
 	}
 
+	// ── Unfolded iPhone Duo: templates on the left, the picked one on the right
+	// ("DUO SPLIT" in app.css). There a tap on a card picks it; everywhere else it
+	// opens the template screen, as it always has. Nothing is picked until the user
+	// picks: the pane then shows the first template, the one at the top of the list.
+	let pickedId = $state<string | null>(null);
+	const shown = $derived(templates.find((t) => t.id === pickedId) ?? templates[0] ?? null);
+	// In the split a card SELECTS; say so. `split` is live (see watchSplit) because the
+	// words and the current-item mark must never be wrong for the layout on screen.
+	let split = $state(false);
+	onMount(() => watchSplit((v) => (split = v)));
+	const currentId = $derived(split ? (shown?.id ?? null) : null);
+	let paneEl = $state<HTMLElement>();
+	function openTemplate(id: string) {
+		if (!isSplitLayout()) {
+			goto(`/template/${id}`);
+			return;
+		}
+		pickedId = id;
+		// what changed is at the far end of the DOM: put focus (and VoiceOver) on it
+		void tick().then(() => paneEl?.querySelector<HTMLElement>('.pane-title')?.focus());
+	}
+	// Open → Back returns to the template that was picked, not to the top of the list
+	export const snapshot: Snapshot<string | null> = {
+		capture: () => pickedId,
+		restore: (v) => (pickedId = v)
+	};
+
 	const dateLabel = new Date().toLocaleDateString('en-US', {
 		weekday: 'long',
 		day: 'numeric',
@@ -88,7 +118,7 @@
 	}
 </script>
 
-<div class="screen">
+<div class="screen screen-split">
 	<div class="screen-body">
 		<div style="display:flex;align-items:flex-end;justify-content:space-between;padding:8px 20px 14px">
 			<div>
@@ -262,9 +292,9 @@
 					     stretched overlay and Start is a chip in the row that already has
 					     room. Tapping the card still opens the detail page — the only route
 					     to Auto-Progression. -->
-					<div class="card card-pad tpl-card">
-						<button class="tpl-open" onclick={() => goto(`/template/${t.id}`)}>
-							<span class="sr-only">Open {t.name}</span>
+					<div class="card card-pad tpl-card" class:is-picked={shown?.id === t.id}>
+						<button class="tpl-open" aria-current={currentId === t.id ? 'true' : undefined} onclick={() => openTemplate(t.id)}>
+							<span class="sr-only">{split ? 'Show' : 'Open'} {t.name}</span>
 						</button>
 						<Thumb equip={d.equipment[0] ?? 'dumbbell'} size="lg" />
 						<div style="flex:1;min-width:0">
@@ -316,3 +346,22 @@
 		</div>
 	</div>
 </div>
+
+<!-- The right half of the unfolded iPhone Duo; display:none everywhere else. -->
+<aside class="split-aside" aria-label="Selected template" bind:this={paneEl}>
+	<div class="split-aside-body">
+		{#if shown}
+			<TemplatePreview
+				template={shown}
+				{byId}
+				stat={stats.get(shown.id)}
+				canStart={!workout.active}
+				busy={startingId !== null}
+				onstart={() => startTemplate(shown.id)}
+				onopen={() => goto(`/template/${shown.id}`)}
+			/>
+		{:else if loaded}
+			<div class="txt">No templates yet. Create one and it shows up here.</div>
+		{/if}
+	</div>
+</aside>
