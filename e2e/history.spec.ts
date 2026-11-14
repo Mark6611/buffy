@@ -2,8 +2,9 @@ import { test, expect, type Page } from '@playwright/test';
 import { asDuo, freshHome, seedHistory, settled } from './fresh';
 
 // The exercise history on the workout screen: the last sessions of one exercise, set
-// by set. It is a sheet on every phone and the right-hand pane on the unfolded
-// iPhone Duo — the same content either way, so it is never tied to one pose.
+// by set. It is a sheet on every phone and the left-hand pane on the unfolded
+// iPhone Duo (logging stays on the right, under the thumb) — the same content either
+// way, so it is never tied to one pose.
 
 async function startShoulderCore(page: Page): Promise<void> {
 	await freshHome(page);
@@ -33,7 +34,7 @@ test('exercise history opens as a sheet, scoped to this template, with all worko
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
-test('on the unfolded iPhone Duo the history is the right-hand pane, and a sheet again once folded', async ({ page }) => {
+test('on the unfolded iPhone Duo the history is the left-hand pane, and a sheet again once folded', async ({ page }) => {
 	await asDuo(page);
 	await page.setViewportSize({ width: 951, height: 669 }); // open: landscape, hinge down the middle
 	await startShoulderCore(page);
@@ -44,10 +45,12 @@ test('on the unfolded iPhone Duo the history is the right-hand pane, and a sheet
 	// screen has finished easing in (the navigation animation offsets it until then)
 	await settled(page);
 	const box = await pane.boundingBox();
-	expect(Math.round(box!.x)).toBe(476);
-	expect(Math.round(box!.x + box!.width)).toBe(951);
+	// the pane you read is the LEFT half; the screen you touch is the right one
+	expect(Math.round(box!.x)).toBe(0);
+	expect(Math.round(box!.x + box!.width)).toBe(476);
 	const screen = await page.locator('.screen').boundingBox();
-	expect(Math.round(screen!.x + screen!.width)).toBe(476);
+	expect(Math.round(screen!.x)).toBe(476);
+	expect(Math.round(screen!.x + screen!.width)).toBe(951);
 
 	// it follows the exercise being logged…
 	const names = await page.locator('.ex-name').allTextContents();

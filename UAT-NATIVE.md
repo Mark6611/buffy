@@ -339,6 +339,15 @@ middle). Nothing you can tap should sit on the fold.
   to fix it.
 - Folding and unfolding mid-workout must not lose the set you are typing.
 
+## Build 23 changes — the unfolded Duo, mirrored for the right hand
+- **The screen you touch is now the RIGHT half; the pane you read is the left.** Workout:
+  logging on the right, history and the rest countdown on the left. Home / History: the
+  list on the right, the preview (with **Start** / **Open**) on the left.
+- The right half also carries the status column, so the logging side is the narrower one
+  (about 380pt). *Please check on the Duo:* the set table fits there without scrolling
+  sideways, and nothing you tap sits on the fold.
+- Trends and the tabletop pose are unchanged.
+
 ## Open questions for you
 - iCloud toggle in build 6: does it now show "unavailable" instead of crashing? (It should.)
 - Anything off in the Live Activity styling (color, layout, what it shows, button placement)?

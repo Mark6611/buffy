@@ -17,6 +17,9 @@ test('Home on the unfolded Duo: a tap picks the template into the pane; folded, 
 	await settled(page);
 
 	const pane = page.locator('.split-aside');
+	// templates on the right, under the thumb; the preview on the left
+	expect(Math.round((await pane.boundingBox())!.x)).toBe(0);
+	expect(Math.round((await page.locator('.screen').boundingBox())!.x)).toBe(476);
 	const names = await page.locator('.tpl-card .h-card').allTextContents();
 	// nothing picked yet: the pane shows the template at the top of the list
 	await expect(pane.locator('.h-card').first()).toHaveText(names[0]);
@@ -72,6 +75,11 @@ test('History on the unfolded Duo: a tap picks the session into the pane', async
 	await settled(page);
 
 	const pane = page.locator('.split-aside');
+	// the list you tap is the right half, the pane you read the left — and beside the
+	// pane a row no longer claims to open "to the right"
+	expect(Math.round((await pane.boundingBox())!.x)).toBe(0);
+	expect(Math.round((await page.locator('.screen').boundingBox())!.x)).toBe(476);
+	await expect(rows.first().locator('.nav-chev')).toBeHidden();
 	// newest first: the pane opens on the latest session
 	await expect(pane.locator('.h-card').first()).toHaveText('Seeded A2');
 	await expect(pane.getByText('13×10').first()).toBeVisible();
@@ -90,6 +98,7 @@ test('History on the unfolded Duo: a tap picks the session into the pane', async
 	await page.goto('/history');
 	await expect(rows).toHaveCount(3);
 	await expect(pane).toBeHidden();
+	await expect(rows.first().locator('.nav-chev')).toBeVisible();
 	await rows.first().click();
 	await expect(page).toHaveURL(/\/history\/seed-a2$/);
 });

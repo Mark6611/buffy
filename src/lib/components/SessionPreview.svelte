@@ -1,6 +1,6 @@
 <script lang="ts">
 	// One finished workout at a glance — the detail half of the History screen on the
-	// unfolded iPhone Duo (sessions on the left, this on the right). A preview: editing,
+	// unfolded iPhone Duo (sessions on the right, this on the left). A preview: editing,
 	// deleting and saving as a template stay on the workout's own screen, through "Open".
 	import type { Exercise, WorkoutSession } from '$lib/types';
 	import { sessionDurationSec, sessionSetCount, sessionVolume } from '$lib/compute';

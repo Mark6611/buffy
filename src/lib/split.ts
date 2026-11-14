@@ -2,11 +2,11 @@
 // when a list sits beside its detail pane (select the item) and another when it does
 // not (navigate to it).
 //
-// The layout itself is pure CSS ("DUO SPLIT" in app.css): a hinged device, 840px or
+// The layout itself is pure CSS ("DUO SPLIT" in app.css): a hinged device, 860px or
 // wider — the unfolded iPhone Duo in landscape. This is the JavaScript twin of that
 // media query and must say the same thing. Ask at the moment of the tap and never
 // cache the answer: the Duo resizes the window continuously as it folds.
-export const SPLIT_MIN_WIDTH = 840;
+export const SPLIT_MIN_WIDTH = 860;
 
 export function isSplitLayout(): boolean {
 	if (typeof document === 'undefined') return false;
@@ -25,7 +25,7 @@ export function isShown(el: Element | null | undefined): boolean {
 /**
  * Keep a flag in step with the split layout, for markup whose MEANING changes with it
  * (a card that selects instead of navigating must say so). Event-driven — the width
- * crossing 840px, or the native shell marking the device as hinged, which lands a
+ * crossing 860px, or the native shell marking the device as hinged, which lands a
  * moment after first paint — so nothing is cached between events. Returns the
  * teardown; call from onMount.
  */

@@ -1,6 +1,6 @@
 <script lang="ts">
 	// A template at a glance — the detail half of the Home screen on the unfolded
-	// iPhone Duo (templates on the left, this on the right). A preview, not a second
+	// iPhone Duo (templates on the right, this on the left). A preview, not a second
 	// copy of the template screen: editing, deleting, duplicating and Auto-Progression
 	// stay on that screen, one tap away through "Open".
 	import type { Exercise, Template } from '$lib/types';

@@ -1,5 +1,5 @@
 // "The last few times you did this exercise" — the data behind the history pane on
-// the workout screen (the right half of the unfolded iPhone Duo, a sheet everywhere
+// the workout screen (the left half of the unfolded iPhone Duo, a sheet everywhere
 // else). Pure and framework-free: everything here is derived at read time from
 // sessions already on the device; nothing is stored.
 //

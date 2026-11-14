@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The last few sessions of one exercise, set by set. Read-only reference content:
-	// the right half of the unfolded iPhone Duo on the workout screen, and a sheet on
+	// the left half of the unfolded iPhone Duo on the workout screen, and a sheet on
 	// every other screen size. All of it is derived in $lib/exerciseHistory.
 	import type { Exercise, ID, WorkoutSession } from '$lib/types';
 	import {

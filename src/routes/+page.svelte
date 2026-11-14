@@ -65,7 +65,7 @@
 		}
 	}
 
-	// ── Unfolded iPhone Duo: templates on the left, the picked one on the right
+	// ── Unfolded iPhone Duo: templates on the right, the picked one on the left
 	// ("DUO SPLIT" in app.css). There a tap on a card picks it; everywhere else it
 	// opens the template screen, as it always has. Nothing is picked until the user
 	// picks: the pane then shows the first template, the one at the top of the list.
@@ -347,7 +347,7 @@
 	</div>
 </div>
 
-<!-- The right half of the unfolded iPhone Duo; display:none everywhere else. -->
+<!-- The left half of the unfolded iPhone Duo; display:none everywhere else. -->
 <aside class="split-aside" aria-label="Selected template" bind:this={paneEl}>
 	<div class="split-aside-body">
 		{#if shown}

@@ -27,7 +27,7 @@
 		loaded = true;
 	});
 
-	// ── Unfolded iPhone Duo: sessions on the left, the picked one on the right
+	// ── Unfolded iPhone Duo: sessions on the right, the picked one on the left
 	// ("DUO SPLIT" in app.css). There a tap picks; everywhere else it opens the
 	// workout's own screen. Until something is picked the pane shows the latest.
 	let byId = $state<Map<string, Exercise>>(new Map());
@@ -114,14 +114,16 @@
 							{#if s.note}<span class="suggest" style="font-size:calc(var(--dt-base)*10.5/17)">{s.note}</span>{/if}
 						</div>
 					</div>
-					<Icon name="chevR" size={18} color="var(--ink-3)" />
+					<!-- "opens to the right" — untrue beside the pane, which is on the left and
+					     which a tap fills without leaving this screen; hidden there (.nav-chev) -->
+					<span class="nav-chev"><Icon name="chevR" size={18} color="var(--ink-3)" /></span>
 				</button>
 			{/each}
 		</div>
 	</div>
 </div>
 
-<!-- The right half of the unfolded iPhone Duo; display:none everywhere else. -->
+<!-- The left half of the unfolded iPhone Duo; display:none everywhere else. -->
 <aside class="split-aside" aria-label="Selected workout" bind:this={paneEl}>
 	<div class="split-aside-body">
 		{#if shown}

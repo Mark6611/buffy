@@ -75,10 +75,12 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   `viewBox` + `width=100%` for this reason.
 - Verify with `node scripts/verify-duo-layout.mjs` after `npm run build:ios`.
 - **The unfolded Duo splits the workout screen** ("DUO SPLIT" in app.css): a
-  `.screen.screen-split` takes the left half and its sibling `.split-aside` the right,
-  meeting at 50% of the VIEWPORT — the fold. Keyed on `data-foldable` + `min-width:
-  840px`, never on open/closed. The aside pays the 84pt right inset; the screen swaps
-  its own for a 12px gutter at the fold. Anything shown in the aside must also be
+  `.screen.screen-split` takes the RIGHT half — the half you touch, under the right
+  thumb (the user's call; build 22 had it on the left) — and its sibling `.split-aside`
+  the left, meeting at 50% of the VIEWPORT — the fold. Keyed on `data-foldable` +
+  `min-width: 860px`, never on open/closed. The screen keeps the 84pt right inset and
+  swaps its LEFT one for a 12px gutter at the fold; the aside pays the left inset.
+  860 = 2 × (334pt set table + 84 + 12). Anything shown in the aside must also be
   reachable without it (Apple: do not tie a feature to one pose) — the exercise
   history is a sheet everywhere else. `verify-duo-layout.mjs` pins the geometry
   (mutation-tested: both a moved pane and an un-halved screen fail it).

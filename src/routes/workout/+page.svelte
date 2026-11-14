@@ -33,7 +33,7 @@
 	import { isShown } from '$lib/split';
 	import { nextTargetLabel, type HistoryScope } from '$lib/exerciseHistory';
 
-	// ── Exercise history: the right half of the unfolded iPhone Duo, a sheet anywhere
+	// ── Exercise history: the left half of the unfolded iPhone Duo, a sheet anywhere
 	// else (see "DUO SPLIT" in app.css). Finished sessions are read once on mount; the
 	// workout in progress is not among them until Finish, and this page leaves then.
 	// .raw: a long history is read-only here and not worth deep-proxying.
@@ -650,7 +650,7 @@
 										{/if}
 									</div>
 									<!-- Past sessions of this exercise. On the unfolded Duo it points the
-									     right-hand pane here; everywhere else it opens the same view as a
+									     left-hand pane here; everywhere else it opens the same view as a
 									     sheet, so the history is never tied to one pose. No pressed or
 									     selected state: on a phone no pane exists for it to describe, so
 									     the mark that says "the pane is showing this one" is CSS, and only
@@ -844,7 +844,7 @@
 			</div>
 		</div>
 	</div>
-	<!-- The right half of the unfolded iPhone Duo, or the raised half in the tabletop
+	<!-- The left half of the unfolded iPhone Duo, or the raised half in the tabletop
 	     pose (.tabletop-ok); display:none everywhere else. The rest countdown leads
 	     it while resting. -->
 	<aside class="split-aside tabletop-ok" aria-label="Next set and exercise history" bind:this={paneEl}>
