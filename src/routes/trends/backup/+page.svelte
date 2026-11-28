@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { getRepository } from '$lib/db';
-	import { exportJSON, exportCSV, parseBackup, importBackup, type BuffyBackup, type ImportMode } from '$lib/data';
+	import { exportJSON, exportCSV, parseBackup, importBackup, replaceBackup, ReplaceIncompleteError, type BuffyBackup, type ImportMode } from '$lib/data';
 	import { relativeDay } from '$lib/format';
 	import { settings } from '$lib/stores/settings.svelte';
 	import TopBar from '$lib/components/TopBar.svelte';
@@ -12,12 +12,14 @@
 	let lastBackup = $state<string | null>(null);
 	let lastAuto = $state<string | null>(null);
 	let message = $state('');
+	let replaceMessage = $state('');
 	let busy = $state(false);
 
 	let fileInput: HTMLInputElement;
 	let mode: ImportMode = 'merge';
 	let pending = $state<{ backup: BuffyBackup; name: string } | null>(null);
 	let exportFirst = $state(true);
+	let backupDownloaded = $state(false);
 
 	// move focus into the confirm sheet so assistive tech lands on the dialog
 	function autofocusNode(n: HTMLElement) { n.focus(); }
@@ -35,30 +37,37 @@
 		lastAuto = localStorage.getItem('buffy:lastAutoBackup');
 	}
 
-	async function doExportJSON(): Promise<boolean> {
+	async function doExportJSON() {
+		if (busy) return;
+		busy = true;
 		try {
-			await exportJSON();
-			const now = new Date().toISOString();
-			localStorage.setItem('buffy:lastBackup', now);
-			lastBackup = now;
-			message = 'Backup exported.';
-			return true;
+			const result = await exportJSON();
+			lastBackup = localStorage.getItem('buffy:lastBackup');
+			message = result.status === 'cancelled' ? 'Export canceled.'
+				: result.status === 'download-started' ? 'Backup download started.' : 'Backup exported.';
 		} catch (e) {
-			message = e instanceof Error ? e.message : 'Export failed.';
-			return false;
+			message = e instanceof Error ? `Export failed — ${e.message}` : 'Export failed.';
+		} finally {
+			busy = false;
 		}
 	}
 
 	async function doExportCSV() {
+		if (busy) return;
+		busy = true;
 		try {
-			await exportCSV();
-			message = 'CSV exported.';
+			const result = await exportCSV();
+			message = result.status === 'cancelled' ? 'Export canceled.'
+				: result.status === 'download-started' ? 'CSV download started.' : 'CSV exported.';
 		} catch (e) {
-			message = e instanceof Error ? e.message : 'Export failed.';
+			message = e instanceof Error ? `Export failed — ${e.message}` : 'Export failed.';
+		} finally {
+			busy = false;
 		}
 	}
 
 	function pick(m: ImportMode) {
+		if (busy) return;
 		mode = m;
 		message = '';
 		fileInput.click();
@@ -89,28 +98,41 @@
 				busy = false;
 			}
 		} else {
+			replaceMessage = '';
+			backupDownloaded = false;
 			pending = { backup, name: file.name };
 		}
 	}
 	async function confirmReplace() {
-		if (!pending) return;
+		if (!pending || busy) return;
 		busy = true;
+		replaceMessage = '';
 		try {
-			// If the safety backup was requested, it MUST succeed before we wipe —
-			// doExportJSON swallows its own errors, so gate the destructive step on
-			// its return value instead of blindly proceeding.
-			if (exportFirst && !(await doExportJSON())) {
-				message = 'Stopped — the safety backup failed, so nothing was changed. Uncheck it or fix storage, then retry.';
+			const result = await replaceBackup($state.snapshot(pending.backup), exportFirst && !backupDownloaded);
+			if (result.status === 'cancelled') {
+				replaceMessage = 'Backup export canceled. Nothing was replaced.';
 				return;
 			}
-			const r = await importBackup(pending.backup, 'replace');
+			if (result.status === 'download-started') {
+				backupDownloaded = true;
+				replaceMessage = 'Save the downloaded backup before replacing your data.';
+				return;
+			}
+			const r = result.imported;
 			pending = null;
 			message =
 				`Replaced — loaded ${r.sessions} sessions, ${r.templates} templates` +
 				(r.bodyweights ? `, ${r.bodyweights} body-weight entries.` : '.');
 			await refresh();
 		} catch (err) {
-			message = err instanceof Error ? `Import failed — ${err.message}` : 'Import failed.';
+			if (err instanceof ReplaceIncompleteError) {
+				// The old data is already cleared. A retry must not run the safety export again:
+				// it would save the half-restored database as if it were the data to protect.
+				backupDownloaded = true;
+				replaceMessage = err.message;
+			} else {
+				replaceMessage = err instanceof Error ? `Replace stopped — ${err.message}` : 'Replace stopped. Please try again.';
+			}
 			await refresh();
 		} finally {
 			busy = false;
@@ -141,9 +163,8 @@
 			</div>
 
 			{#if message}
-				<div class="card card-pad" style="background:var(--accent-tint);border-color:transparent;display:flex;gap:9px;align-items:center">
-					<Icon name="check" size={16} color="var(--accent-ink)" sw={2.4} />
-					<span class="txt-sm" style="color:var(--accent-ink)">{message}</span>
+				<div class="card card-pad" role="status" style="background:var(--surface-2);border-color:transparent">
+					<span class="txt-sm" style="color:var(--ink)">{message}</span>
 				</div>
 			{/if}
 
@@ -155,7 +176,7 @@
 							<Icon name="doc" size={19} color="var(--ink-2)" />
 							<div><div style="font-weight:500">Full backup · JSON</div><div class="txt-sm">everything — templates, sessions, body weight, settings</div></div>
 						</div>
-						<Button size="medium" variant="dark" onclick={doExportJSON}><Icon name="download" size={16} color="#fff" />Export</Button>
+						<Button size="medium" variant="dark" onclick={doExportJSON} disabled={busy}><Icon name="download" size={16} color="#fff" />Export</Button>
 					</div>
 					<div class="divider"></div>
 					<div class="row" style="justify-content:space-between">
@@ -163,7 +184,7 @@
 							<Icon name="chart" size={19} color="var(--ink-2)" />
 							<div><div style="font-weight:500">Sessions · CSV</div><div class="txt-sm">one row per logged set · for spreadsheets</div></div>
 						</div>
-						<Button size="medium" variant="bordered" onclick={doExportCSV}><Icon name="download" size={16} />CSV</Button>
+						<Button size="medium" variant="bordered" onclick={doExportCSV} disabled={busy}><Icon name="download" size={16} />CSV</Button>
 					</div>
 				</div>
 			</div>
@@ -176,8 +197,8 @@
 						<div style="flex:1"><div style="font-weight:500">Restore from file</div><div class="txt-sm">choose a Buffy .json backup</div></div>
 					</div>
 					<div style="display:flex;gap:9px">
-						<Button size="medium" variant="bordered" style="flex:1" onclick={() => pick('merge')}><Icon name="swap" size={16} />Merge</Button>
-						<Button size="medium" variant="bordered" style="flex:1;border-color:var(--warn);color:var(--warn)" onclick={() => pick('replace')}><Icon name="upload" size={16} color="var(--warn)" />Replace</Button>
+						<Button size="medium" variant="bordered" style="flex:1" onclick={() => pick('merge')} disabled={busy}><Icon name="swap" size={16} />Merge</Button>
+						<Button size="medium" variant="bordered" style="flex:1;border-color:var(--warn);color:var(--warn)" onclick={() => pick('replace')} disabled={busy}><Icon name="upload" size={16} color="var(--warn)" />Replace</Button>
 					</div>
 				</div>
 				<div class="txt-sm" style="display:flex;gap:7px;align-items:flex-start;padding-inline:2px">
@@ -194,7 +215,7 @@
 	</div>
 
 	{#if pending}
-		<button class="sheet-backdrop" aria-label="Cancel" onclick={() => (pending = null)}></button>
+		<button class="sheet-backdrop" aria-label="Cancel" onclick={() => (pending = null)} disabled={busy}></button>
 		<div
 			class="sheet"
 			role="dialog"
@@ -231,12 +252,15 @@
 				<span class="setcheck {exportFirst ? 'done' : ''}" style="width:22px;height:22px" aria-hidden="true">
 					{#if exportFirst}<Icon name="check" size={13} sw={2.6} color="#fff" />{/if}
 				</span>
-				<input type="checkbox" bind:checked={exportFirst} class="sr-only" />
+				<input type="checkbox" bind:checked={exportFirst} class="sr-only" disabled={busy} />
 				<span class="txt-sm" style="color:var(--ink)">Export a backup of current data first</span>
 			</label>
+			{#if replaceMessage}
+				<div class="txt-sm" role="status" style="color:var(--warn);margin-bottom:14px">{replaceMessage}</div>
+			{/if}
 			<div style="display:flex;gap:10px">
 				<Button variant="bordered" style="flex:1" onclick={() => (pending = null)} disabled={busy}>Cancel</Button>
-				<Button style="flex:1.3;background:var(--warn);color:#fff" onclick={confirmReplace} disabled={busy}>{busy ? 'Working…' : 'Replace'}</Button>
+				<Button style="flex:1.3;background:var(--warn);color:#fff" onclick={confirmReplace} disabled={busy}>{busy ? 'Working…' : backupDownloaded ? 'Backup saved — replace' : 'Replace'}</Button>
 			</div>
 		</div>
 	{/if}

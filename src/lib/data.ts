@@ -31,10 +31,17 @@ export interface BuffyBackup {
 
 export type ImportMode = 'merge' | 'replace';
 
-function stamp(): string {
-	const d = new Date();
-	const p = (n: number) => String(n).padStart(2, '0');
-	return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`;
+/** Manual JSON backups kept in Files; older ones are pruned on each export. */
+export const BACKUP_FILE_PREFIX = 'buffy-backup-';
+export const BACKUPS_KEPT = 5;
+
+/** "2026-11-28_14-05-09", in DEVICE time: the name shows in Files, where a UTC stamp
+ *  put an export made at 02:00 in Bangkok under the previous day. To the second, so a
+ *  restore's safety backup does not overwrite an export made earlier the same day;
+ *  the fields are fixed-width, so names also sort oldest to newest. */
+export function fileStamp(now: Date = new Date()): string {
+	const p = (v: number) => String(v).padStart(2, '0');
+	return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}_${p(now.getHours())}-${p(now.getMinutes())}-${p(now.getSeconds())}`;
 }
 function csv(s: string): string {
 	return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -78,7 +85,16 @@ export async function autoBackup(): Promise<void> {
 
 export async function exportJSON() {
 	const data = await buildBackup();
-	await saveTextFile(`buffy-backup-${stamp()}.json`, JSON.stringify(data, null, 2), 'application/json');
+	const result = await saveTextFile(`${BACKUP_FILE_PREFIX}${fileStamp()}.json`, JSON.stringify(data, null, 2), 'application/json', {
+		prunePrefix: BACKUP_FILE_PREFIX,
+		keepCount: BACKUPS_KEPT
+	});
+	// A browser can start a download but cannot observe whether it was saved.
+	// Only native's completed share is evidence for the last-backup timestamp.
+	if (result.status === 'shared' && typeof localStorage !== 'undefined') {
+		localStorage.setItem('buffy:lastBackup', new Date().toISOString());
+	}
+	return result;
 }
 
 // Per-SET rows; session-level measured intensity (WorkoutSession.intensity) is
@@ -112,7 +128,8 @@ export async function exportCSV() {
 			});
 		}
 	}
-	await saveTextFile(`buffy-sessions-${stamp()}.csv`, rows.join('\n'), 'text/csv');
+	// Not a recovery file: it only needs to exist long enough to be shared.
+	return saveTextFile(`buffy-sessions-${fileStamp()}.csv`, rows.join('\n'), 'text/csv', { keep: 'temporary' });
 }
 
 /** Parse + validate a Buffy backup file. Throws on anything that isn't one. */
@@ -150,6 +167,48 @@ export interface ImportResult {
 	templates: number;
 	sessions: number;
 	bodyweights: number;
+}
+
+export type ReplaceBackupResult =
+	| { status: 'cancelled' }
+	| { status: 'download-started' }
+	| { status: 'replaced'; imported: ImportResult };
+
+/** Keep the destructive step behind the actual export outcome, including when
+ *  native sharing is canceled after the durable recovery file has been written. */
+export async function replaceBackup(backup: BuffyBackup, exportFirst: boolean): Promise<ReplaceBackupResult> {
+	if (exportFirst) {
+		let exported;
+		try {
+			exported = await exportJSON();
+		} catch (error) {
+			const reason = error instanceof Error ? ` ${error.message}` : '';
+			throw new Error(`Safety backup failed. Nothing was replaced.${reason}`, { cause: error });
+		}
+		if (exported.status === 'cancelled') return { status: 'cancelled' };
+		// Browsers do not report save completion. The UI must ask the user to
+		// confirm the downloaded backup is saved before calling without exportFirst.
+		if (exported.status === 'download-started') return { status: 'download-started' };
+	}
+	try {
+		return { status: 'replaced', imported: await importBackup(backup, 'replace') };
+	} catch (error) {
+		// importBackup clears the tables FIRST, so a failure from here on is not "nothing
+		// happened": some or all of the old data is already gone. Say so.
+		throw new ReplaceIncompleteError(exportFirst, { cause: error });
+	}
+}
+
+/** The replace began (old data cleared) and then failed part-way through the restore. */
+export class ReplaceIncompleteError extends Error {
+	constructor(safetyBackupTaken: boolean, options?: ErrorOptions) {
+		super(
+			'The restore failed part-way, so your data is now incomplete. Tap Replace again to retry with the same file.' +
+				(safetyBackupTaken ? ' Your previous data is in the safety backup saved just before, in Files.' : ''),
+			options
+		);
+		this.name = 'ReplaceIncompleteError';
+	}
 }
 
 export async function importBackup(b: BuffyBackup, mode: ImportMode): Promise<ImportResult> {

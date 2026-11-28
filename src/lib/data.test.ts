@@ -1,8 +1,11 @@
 // Backup round-trip. The case that matters most is BODY WEIGHT: it is local-only
 // health data that never rides iCloud sync, so the JSON backup is its ONLY recovery
 // path — and it used to be missing from the file entirely.
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { BodyWeightEntry, Exercise, Settings, Template, WorkoutSession } from '$lib/types';
+import type { TextFileSaveResult } from '$lib/native';
+
+const exportMocks = vi.hoisted(() => ({ saveTextFile: vi.fn<(...args: string[]) => Promise<TextFileSaveResult>>() }));
 
 // In-memory stand-in for the repository. Mirrors the real semantics the importer
 // depends on: addBodyWeight is a put (id-keyed), deleteBodyWeight hard-deletes, and
@@ -48,11 +51,11 @@ function put<T extends { id: string }>(arr: T[], rec: T) {
 
 vi.mock('$lib/db', () => ({ getRepository: () => fakeRepo }));
 vi.mock('$lib/native', () => ({
-	saveTextFile: async () => undefined,
+	saveTextFile: exportMocks.saveTextFile,
 	writeAutoBackup: async () => true
 }));
 
-const { buildBackup, parseBackup, importBackup } = await import('$lib/data');
+const { buildBackup, parseBackup, importBackup, exportJSON, exportCSV, replaceBackup, fileStamp, ReplaceIncompleteError } = await import('$lib/data');
 
 const bw = (id: string, at: string, kg: number): BodyWeightEntry => ({ id, at, kg });
 const session = (id: string): WorkoutSession => ({
@@ -63,11 +66,143 @@ const session = (id: string): WorkoutSession => ({
 });
 
 beforeEach(() => {
+	exportMocks.saveTextFile.mockReset().mockResolvedValue({ status: 'shared' });
+	const metadata = new Map([['buffy:lastBackup', '2026-01-01T00:00:00.000Z']]);
+	vi.stubGlobal('localStorage', {
+		getItem: (key: string) => metadata.get(key) ?? null,
+		setItem: (key: string, value: string) => metadata.set(key, value)
+	});
 	tables.exercises = [];
 	tables.templates = [];
 	tables.sessions = [];
 	tables.bodyweights = [];
 	tables.settings = { defaultRestSec: 90 } as unknown as Settings;
+});
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.useRealTimers();
+});
+
+describe('backup export outcomes', () => {
+	it('records the date after a completed native export', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-09-07T10:11:12.123Z'));
+		await expect(exportJSON()).resolves.toEqual({ status: 'shared' });
+		expect(localStorage.getItem('buffy:lastBackup')).toBe('2026-09-07T10:11:12.123Z');
+		// named in DEVICE time, to the second, fixed-width so names sort oldest → newest
+		const local = new Date('2026-09-07T10:11:12.123Z');
+		const p = (v: number) => String(v).padStart(2, '0');
+		const want = `${local.getFullYear()}-${p(local.getMonth() + 1)}-${p(local.getDate())}_${p(local.getHours())}-${p(local.getMinutes())}-${p(local.getSeconds())}`;
+		expect(fileStamp(local)).toBe(want);
+		expect(exportMocks.saveTextFile.mock.calls[0][0]).toBe(`buffy-backup-${want}.json`);
+		// ...and asks for older backups in Files to be pruned
+		expect(exportMocks.saveTextFile.mock.calls[0][3]).toEqual({ prunePrefix: 'buffy-backup-', keepCount: 5 });
+	});
+
+	it('sends a CSV export to the cache: it is shared, not kept', async () => {
+		await exportCSV();
+		expect(exportMocks.saveTextFile.mock.calls[0][0]).toMatch(/^buffy-sessions-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.csv$/);
+		expect(exportMocks.saveTextFile.mock.calls[0][3]).toEqual({ keep: 'temporary' });
+	});
+
+	it.each(['cancelled', 'download-started'] as const)('does not change the last completed export date for %s', async (status) => {
+		exportMocks.saveTextFile.mockResolvedValue({ status });
+		await expect(exportJSON()).resolves.toEqual({ status });
+		expect(localStorage.getItem('buffy:lastBackup')).toBe('2026-01-01T00:00:00.000Z');
+	});
+
+	it('propagates export failures without changing the backup date', async () => {
+		const error = new Error('Disk full');
+		exportMocks.saveTextFile.mockRejectedValue(error);
+		await expect(exportJSON()).rejects.toBe(error);
+		expect(localStorage.getItem('buffy:lastBackup')).toBe('2026-01-01T00:00:00.000Z');
+	});
+
+	it('passes CSV cancellation back to its caller without a backup timestamp', async () => {
+		exportMocks.saveTextFile.mockResolvedValue({ status: 'cancelled' });
+		await expect(exportCSV()).resolves.toEqual({ status: 'cancelled' });
+		expect(localStorage.getItem('buffy:lastBackup')).toBe('2026-01-01T00:00:00.000Z');
+	});
+});
+
+describe('replaceBackup safety gate', () => {
+	async function replacement() {
+		const backup = await buildBackup();
+		return { ...backup, sessions: [session('replacement')], bodyweights: [] };
+	}
+
+	it('exports the original data before replacing anything', async () => {
+		tables.sessions = [session('original')];
+		tables.bodyweights = [bw('original-weight', '2026-01-01T00:00:00.000Z', 80)];
+		exportMocks.saveTextFile.mockImplementation(async (_, content) => {
+			expect(JSON.parse(content).sessions[0].id).toBe('original');
+			expect(JSON.parse(content).bodyweights[0].id).toBe('original-weight');
+			expect(tables.sessions[0].id).toBe('original');
+			return { status: 'shared' };
+		});
+		const result = await replaceBackup(await replacement(), true);
+		expect(result.status).toBe('replaced');
+		expect(tables.sessions.map((s) => s.id)).toEqual(['replacement']);
+		expect(tables.bodyweights).toEqual([]);
+	});
+
+	it('leaves all current records intact when the safety export is canceled', async () => {
+		tables.sessions = [session('original')];
+		tables.bodyweights = [bw('original-weight', '2026-01-01T00:00:00.000Z', 80)];
+		const original = structuredClone(tables);
+		exportMocks.saveTextFile.mockResolvedValue({ status: 'cancelled' });
+		await expect(replaceBackup(await replacement(), true)).resolves.toEqual({ status: 'cancelled' });
+		expect(tables).toEqual(original);
+		expect(localStorage.getItem('buffy:lastBackup')).toBe('2026-01-01T00:00:00.000Z');
+	});
+
+	it('leaves all current records intact when the safety export fails', async () => {
+		tables.sessions = [session('original')];
+		const original = structuredClone(tables);
+		exportMocks.saveTextFile.mockRejectedValue(new Error('Disk full'));
+		await expect(replaceBackup(await replacement(), true)).rejects.toThrow('Safety backup failed. Nothing was replaced. Disk full');
+		expect(tables).toEqual(original);
+	});
+
+	it('waits for explicit confirmation after starting a browser safety download', async () => {
+		tables.sessions = [session('original')];
+		const original = structuredClone(tables);
+		const backup = await replacement();
+		exportMocks.saveTextFile.mockResolvedValue({ status: 'download-started' });
+		await expect(replaceBackup(backup, true)).resolves.toEqual({ status: 'download-started' });
+		expect(tables).toEqual(original);
+		// The second action is only offered as "Backup saved — replace".
+		await expect(replaceBackup(backup, false)).resolves.toMatchObject({ status: 'replaced' });
+		expect(tables.sessions.map((s) => s.id)).toEqual(['replacement']);
+		expect(exportMocks.saveTextFile).toHaveBeenCalledOnce();
+	});
+
+	it('honors an explicit choice to replace without exporting first', async () => {
+		tables.sessions = [session('original')];
+		await expect(replaceBackup(await replacement(), false)).resolves.toMatchObject({ status: 'replaced' });
+		expect(exportMocks.saveTextFile).not.toHaveBeenCalled();
+		expect(tables.sessions.map((s) => s.id)).toEqual(['replacement']);
+	});
+});
+
+describe('a replace that fails after the old data was cleared', () => {
+	it('says the data is incomplete instead of "nothing was replaced", and names the safety backup', async () => {
+		tables.sessions = [session('original')];
+		const backup = await buildBackup();
+		const broken = { ...backup, sessions: [session('replacement')] };
+		// the write fails — and it can only fail AFTER clearAll() has run
+		const write = vi.spyOn(fakeRepo, 'upsertSession').mockRejectedValue(new Error('QuotaExceededError'));
+		const failure = await replaceBackup(broken, true).catch((e) => e);
+		expect(failure).toBeInstanceOf(ReplaceIncompleteError);
+		expect(failure.message).toContain('incomplete');
+		expect(failure.message).toContain('safety backup');
+		expect(tables.sessions.map((s) => s?.id)).not.toContain('original'); // it really is gone
+		const noExport = await replaceBackup(broken, false).catch((e) => e);
+		expect(noExport).toBeInstanceOf(ReplaceIncompleteError);
+		expect(noExport.message).not.toContain('safety backup');
+		expect(noExport.cause).toBeInstanceOf(Error);
+		write.mockRestore();
+	});
 });
 
 describe('buildBackup', () => {

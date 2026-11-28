@@ -45,27 +45,86 @@ export async function setupNativeChrome(): Promise<void> {
 	}
 }
 
+export type TextFileSaveResult = { status: 'shared' | 'download-started' | 'cancelled' };
+
+export interface SaveTextFileOptions {
+	/**
+	 * Where the native copy lives. 'durable' (default) is the app's Documents folder:
+	 * visible in Files, included in device backups, and still there if the share sheet
+	 * is cancelled — what a pre-restore safety backup needs. 'temporary' is the cache,
+	 * for a file that only exists to be handed to the share sheet (a CSV export).
+	 */
+	keep?: 'durable' | 'temporary';
+	/**
+	 * With 'durable': after writing, keep only the newest `keepCount` files whose name
+	 * starts with this prefix and delete the older ones. Without it nothing is ever
+	 * removed — and every export, cancelled ones included, would leave another full
+	 * copy of the user's data in Files for good.
+	 */
+	prunePrefix?: string;
+	keepCount?: number;
+}
+
+/** Newest first: by modification time, then by name (the names carry a timestamp). */
+export function filesToPrune(
+	files: { name: string; type?: string; mtime?: number }[],
+	prefix: string,
+	keepCount: number,
+	justWritten: string
+): string[] {
+	const mine = files.filter((f) => f.type !== 'directory' && f.name.startsWith(prefix));
+	mine.sort((x, y) => (y.mtime ?? 0) - (x.mtime ?? 0) || (x.name < y.name ? 1 : x.name > y.name ? -1 : 0));
+	// the file just written is always kept, whatever the clock or the listing says
+	const ordered = [...mine.filter((f) => f.name === justWritten), ...mine.filter((f) => f.name !== justWritten)];
+	return ordered.slice(Math.max(1, keepCount)).map((f) => f.name);
+}
+
 /**
- * Save a text file. On native (iOS) we write it to disk and open the share sheet
+ * Save a text file. On native (iOS) we keep a copy in Files and open the share sheet
  * (Save to Files, AirDrop, Mail…); on the web we trigger a normal download. The
  * `<a download>` trick is a no-op inside a WebView, which is why this has to branch.
  */
-export async function saveTextFile(filename: string, content: string, mimeType: string): Promise<void> {
+export async function saveTextFile(
+	filename: string,
+	content: string,
+	mimeType: string,
+	options: SaveTextFileOptions = {}
+): Promise<TextFileSaveResult> {
 	if (isNative) {
 		const { Filesystem, Directory, Encoding } = await import('@capacitor/filesystem');
 		const { Share } = await import('@capacitor/share');
+		const durable = options.keep !== 'temporary';
 		const { uri } = await Filesystem.writeFile({
 			path: filename,
 			data: content,
-			directory: Directory.Cache,
+			// Documents survives cache eviction and remains available in Files even if
+			// sharing is canceled. In particular, a pre-restore backup must be durable.
+			directory: durable ? Directory.Documents : Directory.Cache,
 			encoding: Encoding.UTF8
 		});
+		if (durable && options.prunePrefix) {
+			// Best-effort housekeeping: a failure here must never fail the export itself.
+			try {
+				const { files } = await Filesystem.readdir({ path: '', directory: Directory.Documents });
+				for (const name of filesToPrune(files, options.prunePrefix, options.keepCount ?? 5, filename)) {
+					await Filesystem.deleteFile({ path: name, directory: Directory.Documents });
+				}
+			} catch {
+				/* older copies stay; the new one is written */
+			}
+		}
 		try {
 			await Share.share({ title: filename, files: [uri], dialogTitle: 'Save or share your Buffy backup' });
-		} catch {
-			/* user dismissed the share sheet — the file is already written, nothing to do */
+		} catch (error) {
+			// Capacitor Share's iOS/Android implementations reject cancellation with
+			// this exact message. A successful share may have an EMPTY activityType,
+			// so do not infer cancellation from the resolved result.
+			if (typeof error === 'object' && error !== null && 'message' in error && error.message === 'Share canceled') {
+				return { status: 'cancelled' };
+			}
+			throw error;
 		}
-		return;
+		return { status: 'shared' };
 	}
 	// Web: blob + anchor download.
 	const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
@@ -74,6 +133,7 @@ export async function saveTextFile(filename: string, content: string, mimeType: 
 	a.download = filename;
 	a.click();
 	URL.revokeObjectURL(url);
+	return { status: 'download-started' };
 }
 
 // ─────────────────────────────────────────────────────────── rest-end alert

@@ -119,7 +119,11 @@
 		if (exporting) return;
 		exporting = true;
 		try {
-			await exportJSON();
+			const result = await exportJSON();
+			dataMessage = result.status === 'cancelled' ? 'Export canceled.'
+				: result.status === 'download-started' ? 'Backup download started.' : 'Backup exported.';
+		} catch (error) {
+			dataMessage = error instanceof Error ? `Export failed — ${error.message}` : 'Export failed.';
 		} finally {
 			exporting = false;
 		}
