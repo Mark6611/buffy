@@ -9,9 +9,10 @@ import type {
   ID,
   BodyWeightEntry,
 } from "$lib/types";
-import type { Repository } from "./repository";
+import type { Repository, SaveSessionEditResult } from "./repository";
 import { DEFAULT_SETTINGS } from "./seed";
 import { stripSessionHealth, preserveLocalHealth } from "$lib/healthPrivacy";
+import { sessionEditFingerprint } from "$lib/sessionEdit";
 
 type SettingsRow = Settings & { id: string };
 const SETTINGS_KEY = "singleton";
@@ -164,6 +165,31 @@ export class DexieRepository implements Repository {
   }
   async deleteSession(id: ID) {
     await this.tombstone(this.db.sessions, id);
+  }
+  async saveSessionEdit(original: WorkoutSession, edited: WorkoutSession): Promise<SaveSessionEditResult> {
+    return this.db.transaction("rw", this.db.sessions, async () => {
+      const fresh = await this.db.sessions.get(original.id);
+      if (!fresh || fresh.deletedAt) return { status: "missing" };
+      if (sessionEditFingerprint(fresh) !== sessionEditFingerprint(original)) {
+        return { status: "conflict", session: fresh };
+      }
+      if (edited.id !== original.id || !edited.endedAt || edited.deletedAt) {
+        throw new Error("A workout correction must preserve the finished session's identity.");
+      }
+      // Edits are assembled from the original snapshot; preserving these anchors
+      // is additionally enforced at storage so a caller cannot retarget a session.
+      // `edited` is a complete validated snapshot, not a partial patch. In
+      // particular, absent title/note means the user cleared it. Spreading fresh
+      // first would silently restore those deleted fields. The conflict check
+      // above already guarantees all non-health data matches the editor's base.
+      const merged = { ...edited, id: fresh.id, sourceTemplateId: fresh.sourceTemplateId };
+      const windowChanged = merged.startedAt !== fresh.startedAt || merged.endedAt !== fresh.endedAt;
+      const updated = windowChanged ? stripSessionHealth(merged) : preserveLocalHealth(merged, fresh);
+      if (sessionEditFingerprint(updated) === sessionEditFingerprint(fresh)) return { status: "saved", session: fresh };
+      updated.updatedAt = this.monotonicStamp(fresh.updatedAt);
+      await this.db.sessions.put(updated);
+      return { status: "saved", session: updated };
+    });
   }
   // Health-only patch: atomic re-read + write in ONE transaction (so a remote record
   // applied mid-capture can't be clobbered), and deliberately NOT through upsertSession

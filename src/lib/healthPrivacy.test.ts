@@ -64,4 +64,34 @@ describe('preserveLocalHealth (what a pull applies)', () => {
 		expect(merged.intensity).toBeUndefined();
 		expect(merged.whoop).toBeUndefined();
 	});
+	it.each([
+		{ startedAt: '2026-07-04T10:15:00Z' },
+		{ endedAt: '2026-07-04T10:45:00Z' },
+		{ startedAt: '2026-07-05T10:00:00Z', endedAt: '2026-07-05T11:00:00Z' },
+		{ endedAt: undefined }
+	])('drops health when a remote edit changes the time window: %j', (times) => {
+		const local = withHealth();
+		// Legacy remote health is also unsafe even if the local metrics are cleared.
+		const remote = withHealth({ ...times, note: 'time corrected on iPad' });
+		const merged = preserveLocalHealth(remote, local);
+		expect(merged.startedAt).toBe(remote.startedAt);
+		expect(merged.endedAt).toBe(remote.endedAt);
+		expect(merged.note).toBe('time corrected on iPad');
+		expect(merged.intensity).toBeUndefined();
+		expect(merged.whoop).toBeUndefined();
+		expect(merged.calories).toBeUndefined();
+		expect(local.intensity).toBeDefined();
+		expect(remote.intensity).toBeDefined();
+	});
+	it('keeps health after remote set corrections within the same window', () => {
+		const local = withHealth();
+		const remote = base({
+			exercises: [{ exerciseId: 'bench', sets: [{ index: 0, completed: true, reps: 6, weight: 65 }] }]
+		});
+		const merged = preserveLocalHealth(remote, local);
+		expect(merged.exercises).toEqual(remote.exercises);
+		expect(merged.intensity).toEqual(local.intensity);
+		expect(merged.whoop).toEqual(local.whoop);
+		expect(merged.calories).toEqual(local.calories);
+	});
 });

@@ -15,6 +15,11 @@ import type {
   BodyWeightEntry,
 } from "$lib/types";
 
+export type SaveSessionEditResult =
+  | { status: "saved"; session: WorkoutSession }
+  | { status: "conflict"; session: WorkoutSession }
+  | { status: "missing" };
+
 export interface Repository {
   // Deletes are TOMBSTONES, not row removals: deleteX stamps deletedAt (and bumps
   // updatedAt) so the deletion itself syncs across devices via the same
@@ -39,6 +44,13 @@ export interface Repository {
   listSessions(): Promise<WorkoutSession[]>;
   getSession(id: ID): Promise<WorkoutSession | undefined>;
   upsertSession(s: WorkoutSession): Promise<void>;
+  /**
+   * Save a finished-workout correction only if the fresh record still matches the
+   * editor's original snapshot. The compare and write share one transaction, so a
+   * sync edit/deletion cannot be clobbered or resurrected. Local health backfill
+   * does not conflict: it is preserved unless the workout time window changed.
+   */
+  saveSessionEdit(original: WorkoutSession, edited: WorkoutSession): Promise<SaveSessionEditResult>;
   deleteSession(id: ID): Promise<void>;
   /**
    * Patch ONLY device-local health fields (intensity/whoop/calories) atomically,

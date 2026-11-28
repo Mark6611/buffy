@@ -73,6 +73,7 @@ const SCREENS = [
 	[`/template/${TPL}/edit`, 'template-edit', false],
 	['/trends', 'trends', false],
 	['/history/s1', 'history', false],
+	['/history/s1/edit', 'history-edit', false],
 	['/workout', 'workout', true],
 ];
 

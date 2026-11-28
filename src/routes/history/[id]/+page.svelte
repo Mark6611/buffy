@@ -18,12 +18,26 @@
 	const id = $derived($page.params.id ?? '');
 	let s = $state<WorkoutSession | null>(null);
 	let byId = $state<Map<string, Exercise>>(new Map());
+	let loaded = $state(false);
+	let loadError = $state('');
+	// "Workout updated." after an edit. The editor returns here with history.back(), so
+	// the news arrives as a one-shot flag rather than in the URL (a ?updated=1 entry
+	// would show the banner again on every reload). The query form still works for an
+	// editor that was opened cold and had no entry to go back to.
+	let justUpdated = $state(false);
+	const showUpdated = $derived(justUpdated ? true : $page.url.searchParams.get('updated') === '1');
 
 	onMount(async () => {
+		try {
+			if (sessionStorage.getItem('buffy:historyUpdated') === id) justUpdated = true;
+			sessionStorage.removeItem('buffy:historyUpdated');
+		} catch { /* no storage: no banner */ }
+		try {
 		const repo = getRepository();
 		const [sess, ex] = await Promise.all([repo.getSession(id), repo.listExercises()]);
-		s = sess ?? null;
+		s = sess?.deletedAt ? null : sess ?? null;
 		byId = new Map(ex.map((e) => [e.id, e]));
+		loaded = true;
 		// Lazy intensity backfill: the wearable's HR usually reaches Health well
 		// after the workout ended, so viewing a session is the natural retry point.
 		//
@@ -38,17 +52,17 @@
 				// patch the measured fields only — swapping the whole object would discard
 				// a note the user typed into the textarea while the backfill was in flight
 				if (updated && s) {
+					if (updated.startedAt !== s.startedAt || updated.endedAt !== s.endedAt) return;
 					s.intensity = updated.intensity;
 					s.whoop = updated.whoop;
 					s.calories = updated.calories;
 				}
 			}
 		}
+		} catch {
+			loadError = 'Could not load this workout. Please reopen it from History.';
+		} finally { loaded = true; }
 	});
-
-	async function saveNote() {
-		if (s) await getRepository().upsertSession($state.snapshot(s));
-	}
 
 	// --- destructive + creative actions, both via the app's own sheet ------------
 	let confirmDelete = $state(false);
@@ -138,7 +152,7 @@
 	<div class="ex-head" style="padding-bottom:4px">
 		<Thumb equip={ex?.equipment ?? 'dumbbell'} size="sm" />
 		<div class="ex-title">
-			<div class="ex-name" style="font-size:calc(var(--dt-base)*15/17)">{ex?.name}</div>
+			<div class="ex-name" style="font-size:calc(var(--dt-base)*15/17)">{ex?.name ?? 'Unavailable exercise'}</div>
 			{#if le.setupNote}<span class="setup-note" style="margin-top:4px"><Icon name="cog" size={11} sw={2} />{le.setupNote}</span>{/if}
 		</div>
 	</div>
@@ -182,6 +196,7 @@
 	<div class="screen-body">
 		{#if s}
 			<div class="pad" style="padding-bottom:28px">
+				{#if showUpdated}<p class="txt-sm" role="status" style="color:var(--accent-ink);margin-bottom:12px">Workout updated.</p>{/if}
 				<h1 class="h-app" style="font-size:calc(var(--dt-base)*26/17)">{s.title ?? 'Workout'}</h1>
 				<div class="txt-sm mono" style="margin-top:4px;margin-bottom:12px">
 					{dayWithYear(s.startedAt)} · {hhmm(s.startedAt)} · {mmss(sessionDurationSec(s) ?? 0)}
@@ -229,6 +244,7 @@
 					</div>
 				{/if}
 
+				{#if s.endedAt}<Button variant="bordered" full style="margin-bottom:20px" onclick={() => goto(`/history/${id}/edit`)}><Icon name="edit" size={17} />Edit workout</Button>{/if}
 				<div class="h-sec" style="margin-bottom:10px">Logged exercises</div>
 				<div style="display:flex;flex-direction:column;gap:10px">
 					{#each s.exercises as le, i (le.exerciseId + ':' + i)}
@@ -263,16 +279,11 @@
 
 				<div class="card card-pad" style="margin-top:12px;display:flex;align-items:flex-start;gap:10px">
 					<Icon name="note" size={18} color="var(--ink-3)" />
-					<textarea
-						class="txt"
-						style="flex:1;border:none;background:transparent;resize:none;font-family:var(--font-ui)"
-						rows="2"
-						placeholder="Add a note…"
-						bind:value={s.note}
-						onblur={saveNote}
-					></textarea>
+					<div style="flex:1;min-width:0"><div class="txt-sm" style="margin-bottom:4px">Workout notes</div><p class="txt" style="margin:0;white-space:pre-wrap;overflow-wrap:anywhere">{s.note || 'No notes yet. Add one with Edit workout.'}</p></div>
 				</div>
 			</div>
+		{:else if !loaded}<p class="pad txt" role="status">Loading workout…</p>
+		{:else}<div class="pad"><p role="alert">{loadError || 'This workout is no longer available.'}</p><Button variant="bordered" onclick={() => goto('/history')}>Back to History</Button></div>
 		{/if}
 	</div>
 

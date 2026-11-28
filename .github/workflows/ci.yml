@@ -36,6 +36,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      # webkit: e2e/history-edit.spec.ts also runs in Safari's engine (playwright.config.ts)
+      - run: npx playwright install --with-deps chromium webkit
       - name: E2E (Playwright)
         run: npm run test:e2e

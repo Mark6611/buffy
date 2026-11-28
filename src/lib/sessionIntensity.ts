@@ -15,17 +15,21 @@ import { whoop } from '$lib/stores/whoop.svelte';
 import type { WorkoutSession } from '$lib/types';
 
 // finish() fires a capture and immediately navigates to the history page, whose
-// mount fires another — single-flight per session so the second call awaits the
-// first instead of double-fetching and racing the patch write.
+// mount fires another — single-flight per session window so the second call
+// awaits the first. An edited time window must start its own capture immediately,
+// even if the old window's wearable request is still in flight.
 const inFlight = new Map<string, Promise<WorkoutSession | null>>();
 
 /** Returns the updated session when anything new was captured and saved, else
  *  null (nothing enabled, already captured, no data yet, …). Never throws. */
 export function captureSessionIntensity(session: WorkoutSession): Promise<WorkoutSession | null> {
-	const existing = inFlight.get(session.id);
+	// Snapshot timestamps before any awaits, including when handed a mutable draft.
+	const snapshot = { ...session };
+	const key = JSON.stringify([snapshot.id, snapshot.startedAt, snapshot.endedAt]);
+	const existing = inFlight.get(key);
 	if (existing) return existing;
-	const run = doCapture(session).finally(() => inFlight.delete(session.id));
-	inFlight.set(session.id, run);
+	const run = doCapture(snapshot).finally(() => inFlight.delete(key));
+	inFlight.set(key, run);
 	return run;
 }
 
@@ -90,6 +94,9 @@ async function doCapture(session: WorkoutSession): Promise<WorkoutSession | null
 		const RANK = { whoop: 3, hr: 2, met: 1 } as const;
 		const repo = getRepository();
 		return await repo.patchSessionHealth(session.id, (fresh) => {
+			// An edit or cloud pull may have changed the interval during the native /
+			// Whoop requests. None of those measurements belong to the revised window.
+			if (fresh.startedAt !== session.startedAt || fresh.endedAt !== session.endedAt) return null;
 			const updated: WorkoutSession = { ...fresh };
 			let changed = false;
 			if (intensityPatch && !fresh.intensity) {

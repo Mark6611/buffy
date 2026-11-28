@@ -17,14 +17,16 @@ export function stripSessionHealth(s: WorkoutSession): WorkoutSession {
 	return copy as unknown as WorkoutSession;
 }
 
-/** Apply a pulled session while KEEPING this device's local health data. `local`
- *  is undefined for a session first seen via sync. Remote health (only possible
- *  on legacy records pushed before this rule) is dropped, not adopted. */
+/** Apply a pulled session while keeping local health for the SAME time window.
+ *  A time correction invalidates measurements and estimates from the old window;
+ *  they will be captured again locally. `local` is undefined on first sync.
+ *  Remote health (possible on legacy records) is always dropped, not adopted. */
 export function preserveLocalHealth(
 	remote: WorkoutSession,
 	local: WorkoutSession | undefined
 ): WorkoutSession {
 	const base = stripSessionHealth(remote);
+	if (!local || local.startedAt !== remote.startedAt || local.endedAt !== remote.endedAt) return base;
 	if (local?.intensity !== undefined) base.intensity = local.intensity;
 	if (local?.whoop !== undefined) base.whoop = local.whoop;
 	if (local?.calories !== undefined) base.calories = local.calories;
