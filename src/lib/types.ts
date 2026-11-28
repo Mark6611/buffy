@@ -72,6 +72,12 @@ export interface TemplateExercise {
   /** per-template override of the exercise's setup note */
   setupNote?: string;
   plannedSets: PlannedSet[];
+  /** ISO time the weight / reps / hold targets of this exercise were last changed BY
+   *  HAND in the template editor. Auto-progression builds on what was lifted, unless
+   *  this is later than the last session — then the plan is the target as written
+   *  (progression.ts). Absent = never hand-edited since this field existed. The
+   *  post-workout template syncs do not set it: they write what was lifted. */
+  targetsEditedAt?: string;
 }
 
 /** A superset group: members run as a round with NO within-round rest; rest fires only after the round. */

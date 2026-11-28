@@ -162,6 +162,7 @@ beforeEach(() => {
 	h.upsertError.value = null;
 	h.calls.cancelRestEndAlert = 0;
 	h.pendingAdjustment.value = null;
+	h.settings.current.autoProgression = false;
 });
 
 afterEach(() => {
@@ -275,6 +276,55 @@ describe('restore — resume after app restart', () => {
 		workout.cancel();
 		expect(workout.active).toBe(false);
 		expect(backing.has(RESUME_KEY)).toBe(false);
+	});
+
+	it('keeps suggestions attached to the right rows if exercises move during hydration', async () => {
+		h.exercises.push(curl);
+		const last = prevSession([{ reps: 10, weight: 12 }]);
+		last.exercises.push({ exerciseId: 'curl', sets: [{ index: 0, completed: true, reps: 8, weight: 6 }] });
+		let resolve!: (s: WorkoutSession) => void;
+		const pending = new Promise<WorkoutSession>((r) => { resolve = r; });
+		const lookup = vi.spyOn(h.repo, 'lastSessionForExercise').mockImplementation(() => pending);
+		try {
+			const snap = resumeSnapshot();
+			snap.session.sourceTemplateId = null;
+			snap.session.exercises.push({ exerciseId: 'curl', sets: [{ index: 0, completed: false, reps: 8, weight: 6 }] });
+			backing.set(RESUME_KEY, JSON.stringify({ ...snap, meta: [press, curl], plannedRest: [[60, 60], [60]] }));
+			workout.restore();
+			await flush();
+			expect(lookup).toHaveBeenCalled();
+			workout.moveExercise(0, 1);
+			resolve(last);
+			await flush();
+			expect(workout.session?.exercises.map((e) => e.exerciseId)).toEqual(['curl', 'press']);
+			expect(workout.suggestions[0]?.last).toContain('8×6kg');
+			expect(workout.suggestions[1]?.last).toContain('10×12kg');
+		} finally {
+			lookup.mockRestore();
+		}
+	});
+
+	it('restores reordered duplicate proposals from the resume snapshot', async () => {
+		h.settings.current.autoProgression = true;
+		h.template.value = templateWith([], { exercises: [
+			{ exerciseId: 'press', plannedSets: [{ targetReps: 5, targetWeight: 14 }] },
+			{ exerciseId: 'press', plannedSets: [{ targetReps: 12, targetWeight: 8 }] }
+		] });
+		const last = prevSession([{ reps: 5, weight: 14 }]);
+		last.exercises.push({ exerciseId: 'press', sets: [{ index: 0, completed: true, reps: 12, weight: 8 }] });
+		h.lastSession.value = last;
+		await workout.startFromTemplate('tpl-1', true);
+		workout.moveExercise(0, 1);
+		const snapshot = JSON.stringify({
+			...resumeSnapshot(), session: workout.session, meta: workout.meta,
+			plannedRest: workout.plannedRest, suggestions: workout.suggestions, restRunning: false, restForSet: null
+		});
+		workout.cancel();
+		backing.set(RESUME_KEY, snapshot);
+		workout.restore();
+		await flush();
+		expect(workout.suggestions.map((sg) => sg?.nextSets?.[0].weight)).toEqual([9, 15]);
+		expect(workout.session?.exercises.map((e) => e.sets[0].weight)).toEqual([9, 15]);
 	});
 });
 
@@ -485,9 +535,9 @@ describe('swapExercise', () => {
 	it('drops the stale suggestion for the exerciseId that was swapped out', () => {
 		workout.startAdhoc();
 		workout.addExercise(press);
-		workout.suggestions['press'] = null; // simulate a previously-loaded suggestion
+		workout.suggestions[0] = { last: 'old', stepLabel: 'hold', hit: false };
 		workout.swapExercise(0, curl);
-		expect('press' in workout.suggestions).toBe(false);
+		expect(workout.suggestions[0]).toBeNull();
 	});
 
 	it('is a no-op past the end of the exercise list', () => {
@@ -671,6 +721,46 @@ describe('starting never overwrites a live workout', () => {
 });
 
 describe('startFromTemplate', () => {
+	it('accepts 3×5 using the template targets and keeps each load separate', async () => {
+		h.settings.current.autoProgression = true;
+		const plannedSets = [10, 12, 14].map((targetWeight) => ({ targetReps: 5, targetWeight }));
+		h.template.value = templateWith([], { exercises: [{ exerciseId: 'press', plannedSets }] });
+		h.lastSession.value = prevSession(plannedSets.map((ps) => ({ reps: 5, weight: ps.targetWeight })));
+		await workout.startFromTemplate('tpl-1', true);
+		expect(workout.suggestions[0]?.hit).toBe(true);
+		expect(workout.session?.exercises[0].sets.map((s) => s.weight)).toEqual([11, 13, 15]);
+		expect(workout.session?.exercises[0].sets.map((s) => s.reps)).toEqual([5, 5, 5]);
+		expect(plannedSets.map((ps) => ps.targetWeight)).toEqual([10, 12, 14]);
+	});
+
+	it('applies separate suggestions to repeated exercises and moves them with their rows', async () => {
+		h.settings.current.autoProgression = true;
+		h.template.value = templateWith([], { exercises: [
+			{ exerciseId: 'press', plannedSets: [{ targetReps: 5, targetWeight: 14 }] },
+			{ exerciseId: 'press', plannedSets: [{ targetReps: 12, targetWeight: 8 }] }
+		] });
+		const last = prevSession([{ reps: 5, weight: 14 }]);
+		last.exercises.push({ exerciseId: 'press', sets: [{ index: 0, completed: true, reps: 12, weight: 8 }] });
+		h.lastSession.value = last;
+		await workout.startFromTemplate('tpl-1', true);
+		expect(workout.session?.exercises.map((e) => e.sets[0].weight)).toEqual([15, 9]);
+		expect(workout.suggestions.map((sg) => sg?.nextSets?.[0].weight)).toEqual([15, 9]);
+		workout.moveExercise(0, 1);
+		expect(workout.suggestions.map((sg) => sg?.nextSets?.[0].weight)).toEqual([9, 15]);
+		workout.removeExercise(0);
+		expect(workout.suggestions.map((sg) => sg?.nextSets?.[0].weight)).toEqual([15]);
+	});
+
+	it('leaves explicit per-set targets unchanged when suggestions are not accepted', async () => {
+		h.settings.current.autoProgression = true;
+		h.template.value = templateWith([], { exercises: [{ exerciseId: 'press', plannedSets: [
+			{ targetReps: 5, targetWeight: 10 }, { targetReps: 5, targetWeight: 12 }
+		] }] });
+		h.lastSession.value = prevSession([{ reps: 5, weight: 10 }, { reps: 5, weight: 12 }]);
+		await workout.startFromTemplate('tpl-1');
+		expect(workout.session?.exercises[0].sets.map((s) => s.weight)).toEqual([10, 12]);
+	});
+
 	it('skips an exercise the catalog no longer has instead of throwing', async () => {
 		h.template.value = templateWith(['press', 'ghost', 'curl']);
 		h.exercises.push(curl);
@@ -713,7 +803,7 @@ describe('startFromTemplate', () => {
 		h.lastSession.value = prevSession([{ reps: 10, weight: 12 }]);
 		h.template.value = templateWith(['press']);
 		await workout.startFromTemplate('tpl-1');
-		expect(workout.suggestions['press']?.last).toBe('10×12kg ×2');
+		expect(workout.suggestions[0]?.last).toBe('10×12kg ×2');
 	});
 });
 
@@ -933,7 +1023,7 @@ describe('addExercise', () => {
 		await workout.startAdhoc();
 		workout.addExercise(press);
 		await flush();
-		expect(workout.suggestions['press']?.last).toBe('10×12kg ×2');
+		expect(workout.suggestions[0]?.last).toBe('10×12kg ×2');
 	});
 });
 
@@ -1025,6 +1115,6 @@ describe('adding an exercise mid-workout primes blank cells from the last sessio
 		// index 0 — and the readout for the removed exercise was not resurrected
 		expect(removed.sets.every((s) => s.weight == null)).toBe(true);
 		expect(workout.session!.exercises[0].sets.every((s) => s.weight == null)).toBe(true);
-		expect(workout.suggestions['press']).toBeUndefined();
+		expect(workout.suggestions).toEqual([null]);
 	});
 });

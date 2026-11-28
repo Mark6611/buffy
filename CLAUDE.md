@@ -26,6 +26,22 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
 - Dexie schema: NEVER edit an existing `.version()` block — append a new one with
   `.upgrade()` for backfills.
 
+## Auto-progression (the "next target")
+- A template exercise gets one target PER SET (`Suggestion.nextSets`, `progression.ts`);
+  only an exercise added mid-workout still gets the exercise-wide `nextWeight` /
+  `nextReps` / `nextDurationSec`. Any reader of a `Suggestion` must handle both —
+  `nextTargetLabel` read only the old fields and the history tile silently vanished.
+- Each set builds on what was LIFTED at its own index, with the plan as the floor
+  (plan 80, lifted 85 for every rep → 87.5). The plan wins outright only when its
+  targets were edited by hand after that session: the template editor stamps
+  `TemplateExercise.targetsEditedAt` on save, and a later stamp means "new plan, taken
+  as written, nothing added". The post-workout template syncs do not stamp it.
+- `workout.suggestions` is an ARRAY parallel to `session.exercises` (like `meta` and
+  `plannedRest`), not a map by exercise id: a template can hold an exercise twice.
+- Finished sessions hold only completed sets, each keeping its `set.index` (finish()
+  prunes, the history editor drops what was unticked). Pair logged sets to planned
+  sets by index (`loggedSetAt`), never by array position.
+
 ## Layout (phones, iPad, and the iPhone Duo)
 - `.app` has two width bands, split at 700px (`src/app.css`): at or below it the
   column FILLS the viewport — every iPhone portrait, and the smallest iPhones in

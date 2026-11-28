@@ -140,6 +140,21 @@ describe('history formatting', () => {
 		expect(nextTargetLabel(null)).toBe('');
 	});
 
+	it('reads the per-set targets a template exercise carries', () => {
+		const sg = (nextSets: { weight?: number; reps?: number; durationSec?: number }[]) => ({ last: '', stepLabel: '', hit: true, nextSets });
+		// every set the same → one value, exactly like the exercise-wide form
+		expect(nextTargetLabel(sg([{ weight: 87.5 }, { weight: 87.5 }, { weight: 87.5 }]))).toBe('87.5 kg');
+		expect(nextTargetLabel(sg([{ reps: 9 }, { reps: 9 }]))).toBe('9 reps');
+		expect(nextTargetLabel(sg([{ durationSec: 65 }]))).toBe('01:05');
+		// a pyramid → each set, in order, the unit once
+		expect(nextTargetLabel(sg([{ weight: 100 }, { weight: 90 }, { weight: 80 }]))).toBe('100 / 90 / 80 kg');
+		expect(nextTargetLabel(sg([{ reps: 13 }, { reps: 9 }]))).toBe('13 / 9 reps');
+		expect(nextTargetLabel(sg([{ durationSec: 65 }, { durationSec: 50 }]))).toBe('01:05 / 00:50');
+		expect(nextTargetLabel(sg([{ weight: 80 }, { weight: undefined }]))).toBe('80 / — kg');
+		expect(nextTargetLabel(sg([{ weight: undefined }]))).toBe('');
+		expect(nextTargetLabel(sg([]))).toBe('');
+	});
+
 	it('heads a column with the day, adding the year once it is not this one', () => {
 		const now = new Date('2026-11-14T12:00:00');
 		expect(shortDay('2026-10-07T12:00:00', now)).toBe('7 Oct');

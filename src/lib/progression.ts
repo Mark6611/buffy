@@ -1,5 +1,5 @@
 // Auto-progression suggestion logic — pure & framework-free so it's unit-testable.
-import type { Exercise, WorkoutSession } from '$lib/types';
+import type { Exercise, LoggedSet, PlannedSet, Template, TemplateExercise, WorkoutSession } from '$lib/types';
 import type { ReadinessBand } from '$lib/readiness';
 import { kg } from '$lib/format';
 
@@ -12,6 +12,11 @@ export interface Suggestion {
 	hit: boolean;
 	/** True when reps were hit but we held the load anyway because recovery is low. */
 	heldForRecovery?: boolean;
+	/** Targets in template order; never spread one exercise-wide load across these. */
+	nextSets?: Pick<LoggedSet, 'weight' | 'reps' | 'durationSec'>[];
+	/** The plan's targets were edited after the last session, so `nextSets` is the
+	 *  plan exactly as written: that session was not an attempt at it. */
+	planChanged?: boolean;
 }
 
 export interface SuggestionOpts {
@@ -21,6 +26,13 @@ export interface SuggestionOpts {
 	 * Omitted/undefined ⇒ progression behaves exactly as before (recovery-agnostic).
 	 */
 	readiness?: ReadinessBand;
+	/** Check the last performance against this plan, rather than catalog defaults. */
+	plannedSets?: readonly PlannedSet[];
+	/** A template may contain the same exercise more than once. */
+	occurrence?: number;
+	/** When this exercise's targets were last edited by hand in the template editor
+	 *  (TemplateExercise.targetsEditedAt). Later than the last session ⇒ the plan wins. */
+	planEditedAt?: string;
 }
 
 /**
@@ -35,7 +47,10 @@ export function computeSuggestion(
 	opts: SuggestionOpts = {}
 ): Suggestion | null {
 	if (!last) return null;
-	const le = last.exercises.find((e) => e.exerciseId === ex.id);
+	// A block skipped last time is pruned at finish, so that session can hold fewer
+	// occurrences than the template: fall back to the first rather than to nothing.
+	const logged = last.exercises.filter((e) => e.exerciseId === ex.id);
+	const le = logged[opts.occurrence ?? 0] ?? logged[0];
 	if (!le) return null;
 	const working = le.sets.filter((s) => s.completed);
 	if (!working.length) return null;
@@ -43,6 +58,12 @@ export function computeSuggestion(
 	const strained = opts.readiness === 'strained';
 
 	if (ex.trackingType === 'cardio') return null;
+	if (opts.plannedSets) {
+		// ISO strings from toISOString() order lexically. No finish time ⇒ compare the start.
+		const lastAt = last.endedAt ?? last.startedAt;
+		const planWins = !!opts.planEditedAt && !!lastAt && opts.planEditedAt > lastAt;
+		return plannedSuggestion(ex, working, opts.plannedSets, strained, planWins);
+	}
 	if (ex.trackingType === 'time_hold') {
 		const lastDur = Math.max(...working.map((s) => s.durationSec ?? 0));
 		// Not format.mmss() — that pads minutes to two digits ("00:45"); holds read as "0:45".
@@ -88,6 +109,156 @@ export function computeSuggestion(
 		hit,
 		heldForRecovery: held
 	};
+}
+
+/**
+ * Per-set targets for a template exercise. Two rules, in this order:
+ *
+ *  1. The plan was edited by hand AFTER the last session (`planWins`): the plan is
+ *     the target exactly as written — a deload, a new pyramid — and nothing is added
+ *     to it, because that session was not an attempt at this plan.
+ *  2. Otherwise each set builds on what was actually LIFTED at its own index, never
+ *     on a plan the lifter has already outgrown: plan 80 kg, lifted 85 kg for every
+ *     rep ⇒ 87.5 kg next, not 82.5. A template nobody updates after each workout
+ *     would otherwise propose the same step forever. The plan is still the floor: a
+ *     set done lighter than planned holds at the planned weight.
+ *
+ * Sets stay separate either way — a planned back-off set keeps its own, lighter load.
+ * Sessions retain set.index when unchecked rows are pruned, so a missing row cannot
+ * shift the following result onto another row's target.
+ */
+function plannedSuggestion(
+	ex: Exercise,
+	working: LoggedSet[],
+	plan: readonly PlannedSet[],
+	strained: boolean,
+	planWins: boolean
+): Suggestion | null {
+	if (!plan.length) return null;
+	const byIndex = new Map(working.map((set) => [set.index, set]));
+	const hold = ex.trackingType === 'time_hold';
+	const bodyweight = ex.loadType === 'bodyweight';
+	// A plan with no weight of its own inherits the lifted one. When that set was
+	// skipped last time, take the nearest completed set rather than leaving a blank
+	// that Accept would write into the row.
+	const nearestWeight = (i: number): number | undefined => {
+		let best: LoggedSet | undefined;
+		for (const set of working) {
+			if (set.weight == null || !Number.isFinite(set.weight)) continue;
+			if (!best || Math.abs(set.index - i) < Math.abs(best.index - i)) best = set;
+		}
+		return best?.weight;
+	};
+	const targets = plan.map((ps, i) => ({
+		weight: ps.targetWeight ?? byIndex.get(i)?.weight ?? nearestWeight(i),
+		reps: ps.targetReps ?? ex.defaultTargetReps ?? byIndex.get(i)?.reps,
+		durationSec: ps.targetDurationSec ?? ex.defaultTargetDurationSec ?? byIndex.get(i)?.durationSec
+	}));
+	const lastSet = working[working.length - 1];
+	const lastLabel = hold
+		? `${Math.floor((lastSet.durationSec ?? 0) / 60)}:${String((lastSet.durationSec ?? 0) % 60).padStart(2, '0')} hold`
+		: bodyweight
+			? `${lastSet.reps ?? 0} reps`
+			: `${lastSet.reps ?? 0}×${kg(lastSet.weight)}kg${ex.loadType === 'per_side' ? ' ×2' : ''}`;
+	const metric = (v: Pick<LoggedSet, 'weight' | 'reps' | 'durationSec'> | undefined): number | undefined =>
+		hold ? v?.durationSec : bodyweight ? v?.reps : v?.weight;
+	const asTarget = (value: number | undefined) =>
+		hold ? { durationSec: value } : bodyweight ? { reps: value } : { weight: value };
+
+	if (planWins) {
+		return {
+			last: lastLabel,
+			nextSets: targets.map((target) => asTarget(increased(metric(target), 0))),
+			hit: false,
+			heldForRecovery: false,
+			planChanged: true,
+			stepLabel: 'new plan'
+		};
+	}
+
+	const hit = byIndex.size === working.length && targets.every((target, i) => {
+		const set = byIndex.get(i);
+		if (!set) return false;
+		if (hold) return meetsTarget(set.durationSec, target.durationSec);
+		if (!meetsTarget(set.reps, target.reps)) return false;
+		if (bodyweight) return true;
+		// Meeting the reps at a lighter load does not earn an increase on a heavier plan.
+		return meetsTarget(set.weight, target.weight);
+	});
+	const advance = hit && !strained;
+	const step = hold ? 5 : bodyweight ? 1 : ex.weightStep ?? (ex.loadType === 'per_side' ? 1 : 2.5);
+	const nextSets = targets.map((target, i) => {
+		const planned = metric(target);
+		const lifted = metric(byIndex.get(i));
+		const liftedOk = lifted != null && Number.isFinite(lifted);
+		const base = planned == null || !Number.isFinite(planned) ? (liftedOk ? lifted : undefined) : liftedOk ? Math.max(planned, lifted) : planned;
+		return asTarget(increased(base, advance ? step : 0));
+	});
+	return {
+		last: lastLabel,
+		nextSets,
+		hit,
+		heldForRecovery: hit && strained,
+		stepLabel: advance ? `+${kg(step)}${hold ? 's' : bodyweight ? ' rep' : ''}` : hit && strained ? 'hold (recovery)' : 'hold'
+	};
+}
+
+function meetsTarget(actual: number | undefined, target: number | undefined): boolean {
+	return actual != null && target != null && Number.isFinite(actual) && Number.isFinite(target) && target >= 0 && actual >= target;
+}
+
+function increased(value: number | undefined, step: number): number | undefined {
+	if (value == null || !Number.isFinite(value)) return undefined;
+	return Math.round((value + step) * 1000) / 1000;
+}
+
+/** The hand-set numbers auto-progression compares against, per planned set. */
+function targetSignature(te: TemplateExercise): string {
+	return JSON.stringify(te.plannedSets.map((ps) => [ps.targetWeight ?? null, ps.targetReps ?? null, ps.targetDurationSec ?? null]));
+}
+
+/**
+ * Stamp every exercise of `draft` whose weight / reps / hold targets differ from the
+ * template as it was loaded (`original`; null for a brand-new template). Called by the
+ * template editor on save — the one place targets change by hand. Exercises pair by
+ * occurrence order, the way the workout store pairs them. Mutates `draft`.
+ */
+export function stampEditedTargets(draft: Template, original: Template | null, now: string): void {
+	const queues = new Map<string, TemplateExercise[]>();
+	for (const te of original?.exercises ?? []) {
+		const q = queues.get(te.exerciseId);
+		if (q) q.push(te);
+		else queues.set(te.exerciseId, [te]);
+	}
+	for (const te of draft.exercises) {
+		const before = queues.get(te.exerciseId)?.shift();
+		if (!before) {
+			te.targetsEditedAt = now;
+			continue;
+		}
+		if (targetSignature(before) !== targetSignature(te)) te.targetsEditedAt = now;
+	}
+}
+
+/** Apply only the corresponding proposal, and never change a completed record. */
+export function applySuggestion(sets: LoggedSet[], suggestion: Suggestion): void {
+	sets.forEach((set, i) => {
+		if (set.completed) return;
+		const target = suggestion.nextSets ? suggestion.nextSets[i] : {
+			weight: suggestion.nextWeight, reps: suggestion.nextReps, durationSec: suggestion.nextDurationSec
+		};
+		if (!target) return;
+		if (target.weight != null) set.weight = target.weight;
+		if (target.reps != null) set.reps = target.reps;
+		if (target.durationSec != null) set.durationSec = target.durationSec;
+	});
+}
+
+/** The preview and logger display the same per-set targets that Start applies. */
+export function suggestionTargetLabel(suggestion: Suggestion): string {
+	const sets = suggestion.nextSets ?? [{ weight: suggestion.nextWeight, reps: suggestion.nextReps, durationSec: suggestion.nextDurationSec }];
+	const labels = sets.map((set) => set.weight != null ? `${kg(set.weight)}kg` : set.reps != null ? `${set.reps} reps` : set.durationSec != null ? `${set.durationSec}s` : '—');
+	return labels.every((label) => label === labels[0]) ? labels[0] ?? '' : labels.join(' / ');
 }
 
 /**

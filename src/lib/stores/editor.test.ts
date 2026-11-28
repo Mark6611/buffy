@@ -161,6 +161,40 @@ describe('load / draft survival', () => {
 	});
 });
 
+describe('targetsEditedAt stamping on save', () => {
+	it('stamps a new template, then only the exercise whose targets change on a later save', async () => {
+		editor.addExercise(A);
+		editor.addExercise(B);
+		await flush();
+		const uuid = editor.draft!.id;
+		await editor.save();
+		const first = h.templates.get(uuid)!;
+		expect(first.exercises.every((e) => typeof e.targetsEditedAt === 'string')).toBe(true);
+		const stampA = first.exercises[0].targetsEditedAt;
+		const stampB = first.exercises[1].targetsEditedAt;
+
+		// same editor session, second save: only B's weight changed
+		await new Promise((r) => setTimeout(r, 5));
+		editor.draft!.exercises[1].plannedSets[0].targetWeight = 42.5;
+		editor.draft!.name = 'Renamed';
+		await editor.save();
+		const second = h.templates.get(uuid)!;
+		expect(second.exercises[0].targetsEditedAt).toBe(stampA);
+		expect(second.exercises[1].targetsEditedAt).not.toBe(stampB);
+		expect(second.exercises[1].targetsEditedAt).toBe(second.updatedAt);
+
+		// reopened later: a rename alone stamps nothing
+		await editor.load(uuid);
+		editor.draft!.name = 'Renamed again';
+		await new Promise((r) => setTimeout(r, 5));
+		await editor.save();
+		const third = h.templates.get(uuid)!;
+		expect(third.exercises.map((e) => e.targetsEditedAt)).toEqual(second.exercises.map((e) => e.targetsEditedAt));
+		// and what was stored is a copy, never the live draft
+		expect(third).not.toBe(editor.draft);
+	});
+});
+
 describe('defaultSets weight', () => {
 	it('leaves the weight blank instead of inventing 20 kg', async () => {
 		editor.addExercise(A);

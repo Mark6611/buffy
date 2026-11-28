@@ -2,7 +2,8 @@
 	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { workout } from '$lib/stores/workout.svelte';
-	import { mmss, kg, parseMmss } from '$lib/format';
+	import { suggestionTargetLabel } from '$lib/progression';
+	import { mmss, parseMmss } from '$lib/format';
 	import { cardioSplit500Sec } from '$lib/compute';
 	import Button from '$lib/components/Button.svelte';
 	import { platesPerSide, formatPerSide } from '$lib/plates';
@@ -19,7 +20,8 @@
 		buildTemplateFromSession,
 		forkTemplateFromSession,
 		suggestForkName,
-		templateNameTaken
+		templateNameTaken,
+		loggedSetAt
 	} from '$lib/templateSync';
 	import type { LoggedExercise, LoggedSet, Template, WorkoutSession } from '$lib/types';
 	import type { SpreadField } from '$lib/stores/workout.svelte';
@@ -60,8 +62,8 @@
 	const historyExercise = $derived(workout.meta[historyIndex]);
 	const historyNext = $derived.by(() => {
 		if (!settings.current.autoProgression) return '';
-		const id = workout.session?.exercises[historyIndex]?.exerciseId;
-		return id ? nextTargetLabel(workout.suggestions[id]) : '';
+		// suggestions run parallel to session.exercises (one per block, not per exercise id)
+		return nextTargetLabel(workout.suggestions[historyIndex]);
 	});
 	// Whatever opened the sheet gets focus back when it closes: mid-workout, in a long
 	// list, VoiceOver and a keyboard otherwise restart from the top of the screen.
@@ -159,7 +161,7 @@
 				changed = true;
 			}
 			tex.plannedSets.forEach((ps, i) => {
-				const set = le.sets[i];
+				const set = loggedSetAt(le, i);
 				if (!set) return;
 				if (
 					(set.reps ?? ps.targetReps) !== ps.targetReps ||
@@ -631,7 +633,7 @@
 					{@const perSide = ex?.loadType === 'per_side'}
 					{@const tt = ex?.trackingType ?? 'weight_reps'}
 					{@const cardioDist = ex?.cardioMetric === 'distance'}
-					{@const sg = workout.suggestions[le.exerciseId]}
+					{@const sg = workout.suggestions[exIndex]}
 					<div class="ex-block">
 						<SwipeActions bind:this={swipeRefs[exIndex]} bind:open={swipeOpen[exIndex]} actionsWidth={240} onOpen={() => closeOtherSwipes(exIndex)}>
 							{#snippet children()}
@@ -805,12 +807,12 @@
 						{#if sg}
 							<div style="display:flex;align-items:center;gap:8px;padding:10px 2px 2px;flex-wrap:wrap">
 								<Icon name="spark" size={14} color="var(--accent)" />
-								<span class="txt-sm" style="color:var(--ink-2)">Last {sg.last} · {sg.hit ? 'hit target →' : 'aim again'}</span>
+								<span class="txt-sm" style="color:var(--ink-2)">Last {sg.last} · {sg.planChanged ? 'plan changed →' : sg.hit ? 'hit target →' : 'aim again'}</span>
 								<!-- "Last …" is history and always shown; only the suggested STEP is the
 								     auto-progression feature the Settings toggle governs -->
 								{#if settings.current.autoProgression}
 									<span class="suggest">
-										{sg.stepLabel}{#if sg.nextWeight != null} · {kg(sg.nextWeight)}kg{:else if sg.nextReps != null} · {sg.nextReps} reps{/if}
+										{sg.stepLabel} · {suggestionTargetLabel(sg)}
 									</span>
 								{/if}
 							</div>

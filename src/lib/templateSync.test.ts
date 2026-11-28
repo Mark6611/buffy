@@ -90,6 +90,29 @@ function session(over: Partial<WorkoutSession> = {}): WorkoutSession {
 	};
 }
 
+describe('applyWeightsOnlySync pairs by set index', () => {
+	const three: Template = { ...template, exercises: [{ exerciseId: 'press', groupId: null, plannedSets: [10, 12, 14].map((targetWeight) => ({ targetWeight, targetReps: 5 })) }] };
+
+	it('a skipped middle set leaves its own target alone and does not shift the next one up', () => {
+		// finish() pruned unticked set 2 but kept the survivors' indices: [0, 2]
+		const s = session({ exercises: [{ exerciseId: 'press', groupId: null, sets: [
+			{ index: 0, completed: true, reps: 5, weight: 11 },
+			{ index: 2, completed: true, reps: 5, weight: 15 }
+		] }] });
+		const result = applyWeightsOnlySync(three, s);
+		expect(result.exercises[0].plannedSets.map((ps) => ps.targetWeight)).toEqual([11, 12, 15]);
+	});
+
+	it('falls back to position for a record whose indices are not unique', () => {
+		const s = session({ exercises: [{ exerciseId: 'press', groupId: null, sets: [
+			{ index: 0, completed: true, reps: 5, weight: 11 },
+			{ index: 0, completed: true, reps: 5, weight: 13 }
+		] }] });
+		const result = applyWeightsOnlySync(three, s);
+		expect(result.exercises[0].plannedSets.map((ps) => ps.targetWeight)).toEqual([11, 13, 14]);
+	});
+});
+
 describe('applyWeightsOnlySync', () => {
 	it('updates matched set weights/reps, leaves structure and rest targets untouched', () => {
 		const result = applyWeightsOnlySync(template, session());

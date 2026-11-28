@@ -348,6 +348,27 @@ middle). Nothing you can tap should sit on the fold.
   sideways, and nothing you tap sits on the fold.
 - Trends and the tabletop pose are unchanged.
 
+## Next build — edit a workout, safer backups, per-set targets (not on TestFlight yet)
+- **Edit a finished workout.** History → a workout → **Edit workout**: change the name,
+  notes, start / finish time, any set, add or remove sets and exercises. *Check:* Cancel
+  and Save both land back on the workout, and one **Back** from there reaches History.
+  Unticking **Completed** on a set removes that set when you save (it says so).
+  *Please check on the phone:* tap the Started / Finished pickers without changing them,
+  save a note, and confirm the workout's time and its heart-rate / calorie figures are
+  untouched — the iOS picker cannot show seconds and this is the one part not yet run
+  on a device.
+- **Backups.** Export → the file is also kept in Files (On My iPhone → Buffy), newest
+  five only. *Check:* export six times and confirm five `buffy-backup-…json` files remain
+  — the clean-up has not run on a device yet. Cancel the share sheet: the copy is still
+  in Files and "Last backup" does not move. Restore → **Replace** exports a safety
+  backup first and does nothing if you cancel that.
+- **Next targets, set by set.** A template's targets are now per set (a 100 / 90 / 80
+  pyramid stays a pyramid). Each set builds on what you lifted last time: lift more than
+  the plan says and the next target goes up from there, without updating the template.
+  Edit a weight in the template and that plan is used exactly as written for the next
+  workout ("new plan"), then builds again. *Check:* the **Next target** tile in an
+  exercise's history shows a value for template exercises.
+
 ## Open questions for you
 - iCloud toggle in build 6: does it now show "unavailable" instead of crashing? (It should.)
 - Anything off in the Live Activity styling (color, layout, what it shows, button placement)?

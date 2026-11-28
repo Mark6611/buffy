@@ -1,6 +1,6 @@
 // Draft state for the template editor. Edits a working copy; commits via save().
 import { getRepository } from "$lib/db";
-import { topCompletedLoad } from "$lib/progression";
+import { stampEditedTargets, topCompletedLoad } from "$lib/progression";
 import { newId } from "$lib/id";
 import type {
   Exercise,
@@ -88,6 +88,9 @@ class EditorStore {
    * previous template instead of creating a second one.
    */
   keepDraft = false;
+  /** The template as loaded (null for a new one) — save() compares targets against it
+   *  to stamp the exercises whose numbers were changed by hand. Plain, not $state. */
+  private baseline: Template | null = null;
 
   async load(id: string) {
     // Accept EITHER identity — the route id we were loaded for, OR the draft's own
@@ -120,6 +123,7 @@ class EditorStore {
     this.isNew = id === "new";
     if (id === "new") {
       const iso = new Date().toISOString();
+      this.baseline = null;
       this.draft = {
         id: newId(),
         name: "New Template",
@@ -130,6 +134,7 @@ class EditorStore {
       };
     } else {
       const t = await repo.getTemplate(id);
+      this.baseline = t ? (structuredClone(t) as Template) : null;
       this.draft = t ? (structuredClone(t) as Template) : null;
     }
   }
@@ -319,8 +324,13 @@ class EditorStore {
     if (!this.draft) return null;
     // also repairs drafts loaded from the DB that already carry orphan groups
     this.pruneGroups();
-    this.draft.updatedAt = new Date().toISOString();
+    const now = new Date().toISOString();
+    this.draft.updatedAt = now;
+    // Targets changed by hand outrank what was lifted last time (progression.ts).
+    stampEditedTargets(this.draft, this.baseline, now);
     await getRepository().upsertTemplate($state.snapshot(this.draft));
+    // A second save of the same draft must compare against what is now stored.
+    this.baseline = $state.snapshot(this.draft);
     return this.draft.id;
   }
 }

@@ -3,9 +3,9 @@
 // log in order — full round-cycling is a planned refinement (the data model
 // already carries groupId so it can layer on without schema change).
 import { getRepository } from '$lib/db';
-import type { Exercise, LoggedExercise, LoggedSet, WorkoutSession } from '$lib/types';
+import type { Exercise, LoggedExercise, LoggedSet, PlannedSet, WorkoutSession } from '$lib/types';
 import { settings } from './settings.svelte';
-import { computeSuggestion, topCompletedLoad, type Suggestion } from '$lib/progression';
+import { applySuggestion, computeSuggestion, topCompletedLoad, type Suggestion } from '$lib/progression';
 import { recovery } from './recovery.svelte';
 import {
 	haptic,
@@ -36,6 +36,8 @@ interface ResumeSnapshot {
 	 *  back to a generic "Rest". Optional — snapshots written by older builds
 	 *  don't carry it and still restore. */
 	meta?: Exercise[];
+	/** Preserve proposals with their rows when repeated exercises are reordered. */
+	suggestions?: (Suggestion | null)[];
 	activeEx: number;
 	activeSet: number;
 	restRunning: boolean;
@@ -66,7 +68,8 @@ class WorkoutStore {
 	session = $state<WorkoutSession | null>(null);
 	meta = $state<Exercise[]>([]); // parallel to session.exercises
 	plannedRest = $state<number[][]>([]); // seed seconds per [ex][set]
-	suggestions = $state<Record<string, Suggestion | null>>({});
+	// Parallel to exercises, like meta: repeated occurrences can have different plans.
+	suggestions = $state<(Suggestion | null)[]>([]);
 
 	activeEx = $state(0);
 	activeSet = $state(0);
@@ -116,6 +119,7 @@ class WorkoutStore {
 						session: $state.snapshot(this.session) as WorkoutSession,
 						plannedRest: $state.snapshot(this.plannedRest) as number[][],
 						meta: $state.snapshot(this.meta) as Exercise[],
+						suggestions: $state.snapshot(this.suggestions),
 						activeEx: this.activeEx,
 						activeSet: this.activeSet,
 						restRunning: this.restRunning,
@@ -190,6 +194,8 @@ class WorkoutStore {
 		const meta: Exercise[] = [];
 		const plannedRest: number[][] = [];
 		const exercises: LoggedExercise[] = [];
+		const plans: PlannedSet[][] = [];
+		const planEdits: (string | undefined)[] = [];
 		// A template can outlive an exercise it references (an interrupted sync pushes
 		// templates and exercises independently). Skip the orphan rather than asserting
 		// on it — every other consumer optional-chains, and a throw here reached the
@@ -202,6 +208,8 @@ class WorkoutStore {
 				continue;
 			}
 			meta.push(ex);
+			plans.push(tex.plannedSets);
+			planEdits.push(tex.targetsEditedAt);
 			plannedRest.push(
 				tex.plannedSets.map((ps) => ps.targetRestSec ?? ex.defaultRestSec ?? settings.current.defaultRestSec)
 			);
@@ -227,23 +235,16 @@ class WorkoutStore {
 		// "Last time" history and the suggested next step come from the same object,
 		// but only the STEP is the auto-progression feature — read history either way
 		// so turning the setting off doesn't also blank the last-session readout.
-		const sugg: Record<string, Suggestion | null> = {};
+		const sugg: (Suggestion | null)[] = [];
+		const occurrences = new Map<string, number>();
 		if (settings.current.autoProgression) await recovery.refresh(); // suggestions must see today's band, not last view's
-		for (const ex of meta) {
+		for (const [i, ex] of meta.entries()) {
 			const last = await repo.lastSessionForExercise(ex.id);
-			sugg[ex.id] = computeSuggestion(ex, last, { readiness: recovery.current?.band });
-		}
-
-		if (applySuggestions && settings.current.autoProgression) {
-			exercises.forEach((le) => {
-				const sg = sugg[le.exerciseId];
-				if (!sg) return;
-				le.sets.forEach((set) => {
-					if (sg.nextWeight != null) set.weight = sg.nextWeight;
-					if (sg.nextReps != null) set.reps = sg.nextReps;
-					if (sg.nextDurationSec != null) set.durationSec = sg.nextDurationSec;
-				});
-			});
+			const occurrence = occurrences.get(ex.id) ?? 0;
+			occurrences.set(ex.id, occurrence + 1);
+			const sg = computeSuggestion(ex, last, { readiness: recovery.current?.band, plannedSets: plans[i], occurrence, planEditedAt: planEdits[i] });
+			sugg.push(sg);
+			if (sg && applySuggestions && settings.current.autoProgression) applySuggestion(exercises[i].sets, sg);
 		}
 
 		this.meta = meta;
@@ -268,7 +269,7 @@ class WorkoutStore {
 		if (this.session) return { ok: false, reason: 'in-progress' };
 		this.meta = [];
 		this.plannedRest = [];
-		this.suggestions = {};
+		this.suggestions = [];
 		this.session = {
 			id: newId(),
 			startedAt: new Date().toISOString(),
@@ -308,6 +309,8 @@ class WorkoutStore {
 
 		this.plannedRest = snap.plannedRest ?? [];
 		this.meta = snap.meta ?? []; // pre-meta snapshots restore empty; hydrateMeta fills them in
+		// Only ever an array parallel to the exercises; anything else is recomputed.
+		this.suggestions = Array.isArray(snap.suggestions) ? snap.suggestions : [];
 		this.activeEx = snap.activeEx ?? 0;
 		this.activeSet = snap.activeSet ?? 0;
 		this.restSeedSec = snap.restSeedSec ?? 0;
@@ -345,23 +348,45 @@ class WorkoutStore {
 	private async hydrateMeta() {
 		const s = this.session;
 		if (!s) return;
+		const rows = [...s.exercises];
+		const saved = new Map(rows.map((le, i) => [le, this.suggestions[i]]));
 		const repo = getRepository();
 		await settings.load();
 		const exAll = await repo.listExercises();
 		const byId = new Map(exAll.map((e) => [e.id, e]));
-		// Keep whatever the resume snapshot already gave us for an exercise the catalog
-		// no longer has (tombstoned mid-workout): a hole here means permanently wrong
-		// columns and a blank name for the rest of the session.
-		this.meta = s.exercises.map((le, i) => byId.get(le.exerciseId) ?? this.meta[i]);
-		const sugg: Record<string, Suggestion | null> = {};
+		const sugg = new Map<LoggedExercise, Suggestion | null>();
+		const tpl = s.sourceTemplateId ? await repo.getTemplate(s.sourceTemplateId) : undefined;
+		const occurrences = new Map<string, number>();
 		if (settings.current.autoProgression) await recovery.refresh(); // suggestions must see today's band, not last view's
-		for (const le of s.exercises) {
+		for (const le of rows) {
+			const preserved = saved.get(le);
+			if (preserved !== undefined) {
+				sugg.set(le, preserved);
+				continue;
+			}
 			const ex = byId.get(le.exerciseId);
-			if (!ex) continue;
+			if (!ex) {
+				sugg.set(le, null);
+				continue;
+			}
+			const plans = tpl?.exercises.filter((te) => te.exerciseId === ex.id) ?? [];
+			// Old resume snapshots have no row association. Repeated exercises may
+			// have moved or been removed, so do not attach a guessed plan to them.
+			if (plans.length > 1 || rows.filter((row) => row.exerciseId === ex.id).length > 1) {
+				sugg.set(le, null);
+				continue;
+			}
 			const last = await repo.lastSessionForExercise(ex.id);
-			sugg[ex.id] = computeSuggestion(ex, last, { readiness: recovery.current?.band });
+			const occurrence = occurrences.get(ex.id) ?? 0;
+			occurrences.set(ex.id, occurrence + 1);
+			const plan = plans[occurrence]?.plannedSets;
+			sugg.set(le, computeSuggestion(ex, last, { readiness: recovery.current?.band, plannedSets: plan, occurrence, planEditedAt: plans[occurrence]?.targetsEditedAt }));
 		}
-		this.suggestions = sugg;
+		if (this.session !== s) return;
+		// The user can reorder, swap or remove rows while repository reads await.
+		// Commit by identity against CURRENT rows, preserving any newly added row's result.
+		this.suggestions = s.exercises.map((le, i) => sugg.has(le) ? sugg.get(le)! : this.suggestions[i] ?? null);
+		this.meta = s.exercises.map((le, i) => byId.get(le.exerciseId) ?? this.meta[i]);
 		// meta may have arrived after restore()'s restLiveSync ran against an empty
 		// array — re-sync so the Lock Screen / Island shows the exercise name, not "Rest".
 		this.restLiveSync();
@@ -370,6 +395,7 @@ class WorkoutStore {
 	addExercise(ex: Exercise, sets = 3) {
 		if (!this.session) return;
 		this.meta.push(ex);
+		this.suggestions.push(null);
 		this.plannedRest.push(Array.from({ length: sets }, () => ex.defaultRestSec ?? settings.current.defaultRestSec));
 		this.session.exercises.push({
 			exerciseId: ex.id,
@@ -391,11 +417,10 @@ class WorkoutStore {
 	removeExercise(exIndex: number) {
 		const s = this.session;
 		if (!s || !s.exercises[exIndex]) return;
-		const removedId = s.exercises[exIndex].exerciseId;
 		s.exercises.splice(exIndex, 1);
 		this.meta.splice(exIndex, 1);
 		this.plannedRest.splice(exIndex, 1);
-		if (!s.exercises.some((e) => e.exerciseId === removedId)) delete this.suggestions[removedId];
+		this.suggestions.splice(exIndex, 1);
 
 		if (this.restForSet?.ex === exIndex) {
 			// the exercise we were resting for is gone — nothing left to record it against
@@ -426,10 +451,10 @@ class WorkoutStore {
 		const s = this.session;
 		const le = s?.exercises[exIndex];
 		if (!s || !le) return;
-		const removedId = le.exerciseId;
 		const setCount = le.sets.length || 3;
 
 		this.meta[exIndex] = newEx;
+		this.suggestions[exIndex] = null;
 		this.plannedRest[exIndex] = Array.from({ length: setCount }, () => newEx.defaultRestSec ?? settings.current.defaultRestSec);
 		s.exercises[exIndex] = {
 			exerciseId: newEx.id,
@@ -442,7 +467,6 @@ class WorkoutStore {
 				perSide: newEx.loadType === 'per_side' ? true : undefined
 			}))
 		};
-		if (!s.exercises.some((e) => e.exerciseId === removedId)) delete this.suggestions[removedId];
 
 		if (this.restForSet?.ex === exIndex) {
 			// the exercise identity changed mid-rest — nothing left to record the old rest against
@@ -469,8 +493,11 @@ class WorkoutStore {
 		// Removed or swapped away while the lookup was in flight: leave no trace.
 		// removeExercise/swapExercise deleted this entry on purpose; re-creating it
 		// here would resurrect a readout for an exercise no longer on screen.
-		if (!this.session?.exercises.some((e) => e.exerciseId === ex.id)) return;
-		this.suggestions[ex.id] = computeSuggestion(ex, last, { readiness: recovery.current?.band });
+		if (!prime) return;
+		const index = this.session?.exercises.indexOf(prime) ?? -1;
+		if (index < 0) return;
+		const occurrence = this.session!.exercises.slice(0, index).filter((le) => le.exerciseId === ex.id).length;
+		this.suggestions[index] = computeSuggestion(ex, last, { readiness: recovery.current?.band, occurrence });
 		if (prime && last) this.primeFromLast(ex, prime, last);
 	}
 
@@ -520,6 +547,7 @@ class WorkoutStore {
 		swapBlocks(s.exercises);
 		swapBlocks(this.meta);
 		swapBlocks(this.plannedRest);
+		swapBlocks(this.suggestions);
 		if (restLe && this.restForSet) {
 			this.restForSet = { ...this.restForSet, ex: s.exercises.indexOf(restLe) };
 		}
@@ -893,7 +921,7 @@ class WorkoutStore {
 		this.session = null;
 		this.meta = [];
 		this.plannedRest = [];
-		this.suggestions = {};
+		this.suggestions = [];
 		this.resetTimerState();
 		try {
 			if (typeof localStorage !== 'undefined') localStorage.removeItem(RESUME_KEY);

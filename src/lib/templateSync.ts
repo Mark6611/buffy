@@ -25,6 +25,17 @@ function loggedExerciseToTemplateExercise(le: LoggedExercise, exById: Map<string
 	return { exerciseId: le.exerciseId, groupId: le.groupId ?? null, setupNote: le.setupNote, plannedSets };
 }
 
+/**
+ * The logged set that belongs to planned set `i`. finish() drops unticked rows but
+ * keeps each survivor's set.index, so a skipped MIDDLE set leaves e.g. indices [0, 2]:
+ * pairing by array position would hand set 3's numbers to planned set 2. Pair by
+ * index; fall back to position only for a record whose indices are not unique.
+ */
+export function loggedSetAt(le: LoggedExercise, i: number): LoggedExercise['sets'][number] | undefined {
+	const unique = new Set(le.sets.map((s) => s.index)).size === le.sets.length;
+	return unique ? le.sets.find((s) => s.index === i) : le.sets[i];
+}
+
 /** "Update whole template" — replace the exercise/set structure with exactly what was
  *  done this session. Superset groupings are preserved via the template's existing
  *  `groups` (workouts can only drop group members mid-session, never invent new ones). */
@@ -53,7 +64,7 @@ export function applyWeightsOnlySync(template: Template, session: WorkoutSession
 		const le = queues.get(tex.exerciseId)?.shift();
 		if (!le) return tex;
 		const plannedSets = tex.plannedSets.map((ps, i) => {
-			const set = le.sets[i];
+			const set = loggedSetAt(le, i);
 			if (!set) return ps;
 			return {
 				...ps,

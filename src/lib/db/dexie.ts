@@ -68,6 +68,14 @@ class BuffyDB extends Dexie {
     this.version(4).stores({
       bodyweights: "id, at",
     });
+    // v5: TemplateExercise gains the optional `targetsEditedAt` (stamped by the template
+    // editor, read by auto-progression — see types.ts). It lives inside the template
+    // record, so no index changes, and there is nothing to backfill: absent already
+    // means "never hand-edited", which is how every existing template must read. The
+    // version marks the shape change; the upgrade is deliberately empty.
+    this.version(5)
+      .stores({})
+      .upgrade(() => {});
     // If another tab upgrades the schema, close this connection rather than block it.
     this.on("versionchange", () => this.close());
   }

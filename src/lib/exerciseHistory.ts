@@ -152,9 +152,26 @@ export function bestSet(entries: HistoryEntry[], ex: ExerciseKind): { label: str
 /** Auto-progression's next target as a short value: "17.5 kg", "11 reps", "01:35". */
 export function nextTargetLabel(sg: Suggestion | null | undefined): string {
 	if (!sg) return '';
-	if (sg.nextWeight != null) return `${kg(sg.nextWeight)} kg`;
-	if (sg.nextReps != null) return `${sg.nextReps} reps`;
-	if (sg.nextDurationSec != null) return mmss(sg.nextDurationSec);
+	const one = (t: { weight?: number; reps?: number; durationSec?: number }): string => {
+		if (t.weight != null) return `${kg(t.weight)} kg`;
+		if (t.reps != null) return `${t.reps} reps`;
+		if (t.durationSec != null) return mmss(t.durationSec);
+		return '';
+	};
+	// A template exercise carries one target PER SET (nextSets) and none of the
+	// exercise-wide fields; show one value when the sets agree, else each in order.
+	if (sg.nextSets) {
+		const labels = sg.nextSets.map(one);
+		if (!labels.some((l) => l !== '')) return '';
+		if (labels.every((l) => l === labels[0])) return labels[0];
+		return labels.map((l) => (l === '' ? '—' : l.replace(/ (kg|reps)$/, ''))).join(' / ') + unitSuffix(sg.nextSets);
+	}
+	return one({ weight: sg.nextWeight, reps: sg.nextReps, durationSec: sg.nextDurationSec });
+}
+
+function unitSuffix(sets: { weight?: number; reps?: number }[]): string {
+	if (sets.some((t) => t.weight != null)) return ' kg';
+	if (sets.some((t) => t.reps != null)) return ' reps';
 	return '';
 }
 
