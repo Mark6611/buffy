@@ -1148,7 +1148,8 @@ describe('gyms', () => {
 		vi.spyOn(h.repo, 'lastSessionForExercise').mockImplementation((async (id: string, opts: { gym?: string } = {}) =>
 			[...history]
 				.sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-				.find((s) => (opts.gym === undefined || s.gym?.toLowerCase() === opts.gym.toLowerCase()) && s.exercises.some((e) => e.exerciseId === id))) as never);
+				// the repository's rule: with a gym, sessions at that gym OR naming none
+				.find((s) => (opts.gym === undefined || !s.gym || s.gym.toLowerCase() === opts.gym.toLowerCase()) && s.exercises.some((e) => e.exerciseId === id))) as never);
 	const weights = (i: number) => workout.session!.exercises[i].sets.map((set) => set.weight);
 
 	beforeEach(() => {
@@ -1181,51 +1182,111 @@ describe('gyms', () => {
 		expect(workout.suggestions[0]?.last).toBe('8×25kg'); // most recent anywhere
 	});
 
-	it('moving the workout to another gym re-reads and re-fills the cable exercise, not the barbell', async () => {
+	it('moving the workout re-reads the cable exercise and starts its rows where last time ended there', async () => {
 		gymAware();
 		h.template.value = template('Home');
 		h.settings.current.autoProgression = true;
-		await workout.startFromTemplate('tpl-1');
-		expect(weights(0)).toEqual([40, 40]); // Home's plan
+		await workout.startFromTemplate('tpl-1'); // a plain Start: rows hold the plan, the step is only offered
+		expect(weights(0)).toEqual([40, 40]);
 		workout.session!.exercises[1].sets[0].weight = 57.5; // typed on the bar
 		await workout.setGym('  jetts ');
 		expect(workout.session!.gym).toBe('jetts');
 		// history at Jetts is 25 for every rep; the plan's 40 was Home's and is no floor here
 		expect(workout.suggestions[0]?.last).toBe('8×25kg');
-		expect(weights(0)).toEqual([30, 30]);
+		expect(workout.suggestions[0]?.nextSets?.map((s) => s.weight)).toEqual([30, 30]); // the offer
+		expect(weights(0)).toEqual([25, 25]); // the rows: no step, exactly like a plain Start
 		expect(weights(1)).toEqual([57.5, 55]); // the barbell rows were not touched
-		// and back: Home's history, Home's plan as the floor
+		// and back: moving away and returning changes nothing
 		await workout.setGym('Home');
 		expect(workout.suggestions[0]?.last).toBe('8×40kg');
-		expect(weights(0)).toEqual([45, 45]);
+		expect(weights(0)).toEqual([40, 40]);
 	});
 
-	it('fills without a step when auto-progression is off, and never rewrites a logged set', async () => {
-		gymAware();
-		h.template.value = template('Home');
-		await workout.startFromTemplate('tpl-1');
-		workout.toggleSet(0, 0); // set 1 of the row logged at 40
-		await workout.setGym('Jetts');
-		expect(workout.session!.exercises[0].sets[0]).toMatchObject({ completed: true, weight: 40 });
-		expect(workout.session!.exercises[0].sets[1].weight).toBe(25);
-	});
-
-	it('at a gym never trained at, shows the other gym\'s numbers as a start and leaves the rows alone', async () => {
+	it('a workout started by accepting the suggestions keeps the step when it moves', async () => {
 		gymAware();
 		h.template.value = template('Home');
 		h.settings.current.autoProgression = true;
+		await workout.startFromTemplate('tpl-1', true);
+		expect(weights(0)).toEqual([45, 45]); // Home: 40 for every rep → +5
+		await workout.setGym('Jetts');
+		expect(weights(0)).toEqual([30, 30]); // Jetts: 25 → +5
+		await workout.setGym('Home');
+		expect(weights(0)).toEqual([45, 45]);
+	});
+
+	it('leaves alone an exercise already under way, and a number the user typed', async () => {
+		gymAware();
+		h.template.value = template('Home');
 		await workout.startFromTemplate('tpl-1');
+		workout.toggleSet(0, 0); // set 1 of the row logged at 40: today's numbers are 40
+		await workout.setGym('Jetts');
+		expect(workout.suggestions[0]?.last).toBe('8×25kg'); // the readout still follows the gym
+		expect(workout.session!.exercises[0].sets[0]).toMatchObject({ completed: true, weight: 40 });
+		expect(workout.session!.exercises[0].sets[1].weight).toBe(40);
+		workout.cancel();
+
+		await workout.startFromTemplate('tpl-1');
+		workout.session!.exercises[0].sets[1].weight = 37.5; // typed before logging anything
+		await workout.setGym('Jetts');
+		expect(weights(0)).toEqual([25, 37.5]);
+	});
+
+	it('at a gym never trained at, starts the rows from the other gym and adds nothing', async () => {
+		gymAware();
+		h.template.value = template('Home');
+		h.settings.current.autoProgression = true;
+		await workout.startFromTemplate('tpl-1', true);
 		await workout.setGym('Hotel Gym');
 		const sg = workout.suggestions[0]!;
-		expect(sg.elsewhere).toBe('Jetts'); // the latest session anywhere
-		expect(sg.stepLabel).toBe('first time here');
+		expect(sg.elsewhere).toBe('Jetts'); // the latest session that names a gym
+		expect(sg.stepLabel).toBe('start at');
 		expect(sg.nextSets?.map((s) => s.weight)).toEqual([25, 25]);
-		expect(weights(0)).toEqual([40, 40]); // not overwritten with a guess
+		expect(weights(0)).toEqual([25, 25]); // the rows say what the readout says
 		// clearing the gym goes back to "most recent anywhere"
 		await workout.setGym(undefined);
 		expect('gym' in workout.session!).toBe(false);
 		expect(workout.suggestions[0]?.elsewhere).toBeUndefined();
 		expect(workout.suggestions[0]?.last).toBe('8×25kg');
+	});
+
+	it('a session that names no gym counts as here, not as another gym', async () => {
+		history.push(done('untagged-row', 8, undefined, 'row', 42.5));
+		try {
+			gymAware();
+			h.template.value = template('Home');
+			await workout.startFromTemplate('tpl-1');
+			// newer than Home's own 40 and not known to be anywhere else
+			expect(workout.suggestions[0]?.last).toBe('8×42.5kg');
+			expect(workout.suggestions[0]?.elsewhere).toBeUndefined();
+		} finally {
+			history.pop();
+		}
+	});
+
+	it('does not guess for the same exercise twice: no readout, no fill', async () => {
+		gymAware();
+		const twice = template('Home');
+		twice.exercises = [
+			{ exerciseId: 'row', plannedSets: [{ targetWeight: 60, targetReps: 5 }] },
+			{ exerciseId: 'row', plannedSets: [{ targetWeight: 30, targetReps: 15 }] }
+		];
+		h.template.value = twice;
+		await workout.startFromTemplate('tpl-1');
+		await workout.setGym('Jetts');
+		expect(workout.suggestions).toEqual([null, null]);
+		expect([weights(0), weights(1)]).toEqual([[60], [30]]); // the heavy and the light block keep their own
+	});
+
+	it('a quick log names no gym until the user sets one, and a rename in Settings relabels a live workout', async () => {
+		await workout.startAdhoc();
+		expect('gym' in workout.session!).toBe(false);
+		await workout.setGym('Jetts');
+		workout.relabelGym('Home', 'Somewhere Else'); // a different gym: not this workout's
+		expect(workout.session!.gym).toBe('Jetts');
+		workout.relabelGym('jetts', 'Jetts Asok');
+		expect(workout.session!.gym).toBe('Jetts Asok');
+		workout.relabelGym('Jetts Asok', undefined);
+		expect('gym' in workout.session!).toBe(false);
 	});
 
 	it('re-spelling the same gym changes the name and nothing else', async () => {

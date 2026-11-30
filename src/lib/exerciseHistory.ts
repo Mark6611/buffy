@@ -11,8 +11,9 @@
 //
 // Since gyms exist (gyms.ts) the calibration question has a real answer: when the
 // caller passes `gym` — it does so for a machine or cable exercise in a workout that
-// names one — the comparable sessions are the ones AT THAT GYM, whichever template
-// they came from, and the narrow scope is 'gym' instead of 'template'. That is also
+// names one — the comparable sessions are the ones AT THAT GYM (or naming no gym:
+// unknown is not elsewhere), whichever template they came from, and the narrow scope
+// is 'gym' instead of 'template'. That is also
 // exactly the set of sessions the next target is computed from.
 import type { Exercise, ID, LoggedSet, WorkoutSession } from '$lib/types';
 import { gymKey, normalizeGym } from '$lib/gyms';
@@ -87,7 +88,8 @@ export function exerciseHistory(
 	rows.sort((a, b) => a.entry.startedAt.localeCompare(b.entry.startedAt));
 
 	const inTemplate = templateId ? rows.filter((r) => r.templateId === templateId) : [];
-	const atGym = gym ? rows.filter((r) => r.gym === gymKey(gym)) : [];
+	// this gym, plus sessions that name none — the same set "last time" is read from
+	const atGym = gym ? rows.filter((r) => r.gym === gymKey(gym) || r.gym === '') : [];
 	const inNarrow = narrow === 'gym' ? atGym : inTemplate;
 	// The narrow scope is only ever shown when it has something to show: an explicit
 	// "This template" / "This gym" carried over from the previous exercise must not

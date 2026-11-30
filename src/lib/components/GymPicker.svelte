@@ -9,7 +9,8 @@
 		gyms = [],
 		label = 'Gym',
 		hint = '',
-		id = 'gym-name'
+		id = 'gym-name',
+		onenter
 	}: {
 		value?: string;
 		/** gyms already in use, most recent first */
@@ -17,7 +18,18 @@
 		label?: string;
 		hint?: string;
 		id?: string;
+		/** Return on the keyboard — its key says "done", so it should finish the job */
+		onenter?: () => void;
 	} = $props();
+
+	function keydown(e: KeyboardEvent) {
+		if (e.key !== 'Enter') return;
+		e.preventDefault();
+		// commit what the keyboard may still be composing, then act (or just put it away)
+		const input = e.currentTarget as HTMLInputElement;
+		if (onenter) onenter();
+		else input.blur();
+	}
 </script>
 
 <div class="gympick">
@@ -33,6 +45,7 @@
 			enterkeyhint="done"
 			placeholder="No gym"
 			bind:value
+			onkeydown={keydown}
 		/>
 	</label>
 	{#if gyms.length}
@@ -46,7 +59,7 @@
 				>
 			{/each}
 			{#if value.trim() !== ''}
-				<button type="button" class="chip" aria-label="Clear the gym" onclick={() => (value = '')}>No gym</button>
+				<button type="button" class="chip" onclick={() => (value = '')}>No gym</button>
 			{/if}
 		</div>
 	{/if}
@@ -71,7 +84,9 @@
 		font-size: max(16px, var(--dt-base));
 	}
 	/* wrap, never scroll sideways: a gym name can be long and there are only a few */
-	.gym-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+	/* 14px between rows: each chip's tap area reaches 8px past its edge (app.css), and
+	   two wrapped rows must not claim the same strip */
+	.gym-chips { display: flex; flex-wrap: wrap; gap: 14px 8px; }
 	.gym-chips .chip { white-space: normal; text-align: left; overflow-wrap: anywhere; }
 	.gym-hint { margin: 0; }
 </style>

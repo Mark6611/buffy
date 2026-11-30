@@ -174,8 +174,9 @@ describe('history at a gym', () => {
 		const h = exerciseHistory(all, 'row', { templateId: 'tpl-a', gym: 'Home' });
 		expect(h.narrow).toBe('gym');
 		expect(h.scope).toBe('gym');
-		expect(h.entries.map((e) => e.sessionId)).toEqual(['h1', 'h2']); // tpl-b counts: same gym
-		expect(h.narrowCount).toBe(2);
+		// tpl-b counts (same gym), and so does the session that names no gym: unknown is not elsewhere
+		expect(h.entries.map((e) => e.sessionId)).toEqual(['h1', 'h2', 'u1']);
+		expect(h.narrowCount).toBe(3);
 		expect(h.allCount).toBe(5);
 		expect(exerciseHistory(all, 'row', { templateId: 'tpl-a', gym: 'Home', scope: 'all' }).entries).toHaveLength(5);
 		// a choice made on a template-scoped exercise carries over as "the narrow one"
@@ -183,10 +184,11 @@ describe('history at a gym', () => {
 	});
 
 	it('falls back to all gyms when this one has no history, and says so', () => {
-		const h = exerciseHistory(all, 'row', { templateId: 'tpl-a', gym: 'Hotel Gym', scope: 'gym' });
+		const tagged = all.filter((s) => s.gym);
+		const h = exerciseHistory(tagged, 'row', { templateId: 'tpl-a', gym: 'Hotel Gym', scope: 'gym' });
 		expect(h.scope).toBe('all');
 		expect(h.narrowCount).toBe(0);
-		expect(h.entries).toHaveLength(5);
+		expect(h.entries).toHaveLength(4);
 	});
 
 	it('without a gym nothing changes: the narrow scope is the template', () => {

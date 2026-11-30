@@ -15,6 +15,8 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import { loadKnownGyms } from '$lib/gymList';
 	import { GYM_NAME_MAX, normalizeGym, sameGym, type KnownGym } from '$lib/gyms';
+	import { workout } from '$lib/stores/workout.svelte';
+	import { tick } from 'svelte';
 	let syncing = $state(false);
 	let syncMessage = $state('');
 	let lastSync = $state<string | null>(null);
@@ -33,10 +35,19 @@
 			/* the section simply stays as it was */
 		}
 	}
-	function openGym(gym: KnownGym) {
+	let gymOpener: HTMLElement | null = null;
+	function openGym(gym: KnownGym, e: MouseEvent) {
+		gymOpener = e.currentTarget as HTMLElement;
 		gymEdit = gym;
 		gymName = gym.name;
 		gymError = '';
+	}
+	/** Close the sheet and hand focus back to the row that opened it (or its successor). */
+	function closeGym() {
+		gymEdit = null;
+		const opener = gymOpener;
+		gymOpener = null;
+		void tick().then(() => { if (opener?.isConnected) opener.focus(); });
 	}
 	/** Another gym the typed name already belongs to — saving would merge into it. */
 	const gymMergeTarget = $derived.by(() => {
@@ -61,7 +72,9 @@
 		gymError = '';
 		try {
 			await getRepository().renameGym(editing.name, to);
-			gymEdit = null;
+			// a workout in progress still carries the old name and would save it back
+			workout.relabelGym(editing.name, to);
+			closeGym();
 			await refreshGyms();
 		} catch (e) {
 			gymError = e instanceof Error ? e.message : 'Could not update this gym. Try again.';
@@ -75,7 +88,8 @@
 			gymError = 'Give the gym a name, or remove it below.';
 			return;
 		}
-		void changeGym(next);
+		// merging takes the existing gym's spelling, not a second way of writing it
+		void changeGym(gymMergeTarget ? gymMergeTarget.name : next);
 	}
 	function removeGym() {
 		const editing = gymEdit;
@@ -467,7 +481,7 @@
 					<div class="card">
 						{#each gyms as gym, i (gym.name)}
 							{#if i > 0}<div class="divider"></div>{/if}
-							<button class="row gym-manage" type="button" style="justify-content:space-between;width:100%;text-align:left;gap:12px" onclick={() => openGym(gym)} aria-label={`${gym.name}, ${gymUse(gym)}. Rename or remove`}>
+							<button class="row gym-manage" type="button" style="justify-content:space-between;width:100%;text-align:left;gap:12px" onclick={(e) => openGym(gym, e)} aria-label={`${gym.name}, ${gymUse(gym)}. Rename or remove`}>
 								<span style="min-width:0"><span style="display:block;font-weight:500;overflow-wrap:anywhere">{gym.name}</span><span class="txt-sm">{gymUse(gym)}</span></span>
 								<Icon name="chevR" size={18} color="var(--ink-3)" />
 							</button>
@@ -517,13 +531,13 @@
 	</div>
 
 	{#if gymEdit}
-		<button class="sheet-backdrop" aria-label="Cancel" onclick={() => (gymEdit = null)} disabled={gymBusy}></button>
+		<button class="sheet-backdrop" aria-label="Cancel" onclick={closeGym} disabled={gymBusy}></button>
 		<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="gym-edit-title" tabindex="-1" use:autofocusNode>
 			<div class="sheet-grip" aria-hidden="true"></div>
 			<div class="h-card" id="gym-edit-title" style="font-size:calc(var(--dt-base)*19/17);margin-bottom:6px">Edit gym</div>
 			<div class="txt" style="margin-bottom:14px">Used by {gymUse(gymEdit)}. Renaming updates all of them.</div>
 			<label for="gym-edit-name" class="txt-sm" style="display:block;margin-bottom:6px">Name</label>
-			<input id="gym-edit-name" class="inp" type="text" maxlength={GYM_NAME_MAX} autocapitalize="words" autocomplete="off" enterkeyhint="done" style="width:100%;min-height:46px;padding:10px 12px;text-align:left;font-family:var(--font-ui);font-size:max(16px,var(--dt-base))" bind:value={gymName} />
+			<input id="gym-edit-name" class="inp" type="text" maxlength={GYM_NAME_MAX} autocapitalize="words" autocomplete="off" enterkeyhint="done" style="width:100%;min-height:46px;padding:10px 12px;text-align:left;font-family:var(--font-ui);font-size:max(16px,var(--dt-base))" bind:value={gymName} onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveGymName(); } }} />
 			{#if gymMergeTarget}
 				<div class="txt-sm" role="status" style="margin-top:8px">You already have “{gymMergeTarget.name}”. Saving merges this gym into it.</div>
 			{/if}
@@ -531,7 +545,7 @@
 				<div class="txt-sm" role="alert" style="margin-top:8px;color:var(--warn)">{gymError}</div>
 			{/if}
 			<div style="display:flex;gap:10px;margin-top:16px">
-				<Button variant="bordered" style="flex:1" onclick={() => (gymEdit = null)} disabled={gymBusy}>Cancel</Button>
+				<Button variant="bordered" style="flex:1" onclick={closeGym} disabled={gymBusy}>Cancel</Button>
 				<Button style="flex:1.3" onclick={saveGymName} disabled={gymBusy}>{gymBusy ? 'Saving…' : gymMergeTarget ? 'Merge' : 'Save'}</Button>
 			</div>
 			<Button variant="plain" full style="margin-top:10px;color:var(--warn)" onclick={removeGym} disabled={gymBusy}>Remove this gym</Button>

@@ -92,6 +92,8 @@
 								createSessionEditDraft(cached.original);
 								source = cached.original;
 								recovered = cached.draft;
+								// a draft cached before workouts had a gym: take the stored one
+								if (typeof cached.draft.gym !== 'string') cached.draft.gym = cached.original.gym ?? '';
 								// typed in another time zone: keep the edits, not their wall-clock times
 								zoneReset = resetDraftTimesForZone(cached.draft, cached.original, cached.zone);
 							}

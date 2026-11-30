@@ -41,6 +41,12 @@ describe('which exercises are tied to a gym', () => {
 		}
 		expect(isGymScoped(undefined)).toBe(false);
 	});
+	it('only when there is a load the gym\'s equipment sets', () => {
+		// bodyweight reps or a timed hold on a machine mean the same at every gym
+		expect(isGymScoped(ex({ equipment: 'machine', loadType: 'bodyweight' }))).toBe(false);
+		expect(isGymScoped(ex({ equipment: 'cable', trackingType: 'time_hold' }))).toBe(false);
+		expect(isGymScoped(ex({ equipment: 'machine', loadType: 'per_side' }))).toBe(true);
+	});
 });
 
 describe('knownGyms', () => {
@@ -63,21 +69,33 @@ describe('knownGyms', () => {
 
 describe('lastTimeFor', () => {
 	const all = [sess('old-home', 1, 'Home', 30), sess('jetts', 5, 'Jetts', 40), sess('newer-home', 9, 'Home', 35), sess('untagged', 12, undefined, 50)];
-	const lookup = async (exerciseId: string, opts: { gym?: string } = {}) =>
-		[...all].sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-			.find((s) => (opts.gym === undefined || gymKey(s.gym) === gymKey(opts.gym)) && s.exercises.some((e) => e.exerciseId === exerciseId));
+	// the repository's rule: with a gym, sessions at that gym OR naming none
+	const lookupIn = (rows: WorkoutSession[]) => async (exerciseId: string, opts: { gym?: string } = {}) =>
+		[...rows].sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+			.find((s) => (opts.gym === undefined || gymKey(s.gym) === gymKey(opts.gym) || gymKey(s.gym) === '') && s.exercises.some((e) => e.exerciseId === exerciseId));
+	const lookup = lookupIn(all);
+	const tagged = all.filter((s) => s.gym);
 
 	it('reads a machine exercise from the latest session AT THIS GYM', async () => {
-		expect((await lastTimeFor(lookup, ex({}), 'jetts')).last?.id).toBe('jetts');
-		expect((await lastTimeFor(lookup, ex({}), 'Home')).last?.id).toBe('newer-home');
-		expect((await lastTimeFor(lookup, ex({}), 'Home')).elsewhere).toBeUndefined();
+		expect((await lastTimeFor(lookupIn(tagged), ex({}), 'jetts')).last?.id).toBe('jetts');
+		expect((await lastTimeFor(lookupIn(tagged), ex({}), 'Home')).last?.id).toBe('newer-home');
+		expect((await lastTimeFor(lookupIn(tagged), ex({}), 'Home')).elsewhere).toBeUndefined();
 	});
-	it('falls back to the latest session anywhere, and says where it was', async () => {
-		const first = await lastTimeFor(lookup, ex({}), 'Brand New Gym');
-		expect(first.last?.id).toBe('untagged');
-		expect(first.elsewhere).toBe(''); // that session names no gym
-		const tagged = await lastTimeFor(async (id, opts = {}) => (opts.gym ? undefined : all[1]), ex({}), 'Brand New Gym');
-		expect(tagged.elsewhere).toBe('Jetts');
+	it('counts a session that names NO gym as possibly here, never as elsewhere', async () => {
+		// One template tagged "Home"; yesterday's workout from an untagged template is
+		// the real last time. Tagging must not push it out of sight.
+		const home = await lastTimeFor(lookup, ex({}), 'Home');
+		expect(home.last?.id).toBe('untagged');
+		expect(home.elsewhere).toBeUndefined();
+		// ...and at a gym with no sessions of its own, the untagged one still is not "elsewhere"
+		const fresh = await lastTimeFor(lookup, ex({}), 'Brand New Gym');
+		expect(fresh.last?.id).toBe('untagged');
+		expect(fresh.elsewhere).toBeUndefined();
+	});
+	it('only a session naming a DIFFERENT gym is elsewhere, and it says which', async () => {
+		const first = await lastTimeFor(lookupIn(tagged), ex({}), 'Brand New Gym');
+		expect(first.last?.id).toBe('newer-home');
+		expect(first.elsewhere).toBe('Home');
 		expect(await lastTimeFor(async () => undefined, ex({}), 'Jetts')).toEqual({ last: undefined });
 	});
 	it('ignores the gym for free weights, and for a workout that names none', async () => {
@@ -105,7 +123,7 @@ describe('the suggestion on a first time at a gym', () => {
 		const sg = computeSuggestion(ex({}), elsewhere, { plannedSets: plan, elsewhere: 'Jetts' })!;
 		expect(sg.nextSets?.map((s) => s.weight)).toEqual([40, 40, 40]);
 		expect(sg.hit).toBe(false);
-		expect(sg.stepLabel).toBe('first time here');
+		expect(sg.stepLabel).toBe('start at');
 		expect(sg.planChanged).toBeUndefined();
 		expect(suggestionLastLabel(sg)).toBe('8×60kg at Jetts');
 		expect(suggestionVerdict(sg, 'workout')).toBe('first time at this gym →');
@@ -120,7 +138,7 @@ describe('the suggestion on a first time at a gym', () => {
 		const sg = computeSuggestion(ex({}), elsewhere, { elsewhere: 'Jetts' })!;
 		expect(sg.nextWeight).toBe(60); // hit every rep there, still no +5 here
 		expect(sg.hit).toBe(false);
-		expect(sg.stepLabel).toBe('first time here');
+		expect(sg.stepLabel).toBe('start at');
 	});
 	it('with history at this gym, a plan from another gym is not a floor', () => {
 		// plan says 40 (set at Home); at Jetts the same stack reads 25

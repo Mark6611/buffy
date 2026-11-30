@@ -20,9 +20,19 @@ const GYM_SCOPED: ReadonlySet<Equipment> = new Set<Equipment>(['machine', 'cable
 
 export const GYM_NAME_MAX = 40;
 
-/** Does this exercise keep a separate history per gym? */
-export function isGymScoped(ex: Pick<Exercise, 'equipment'> | undefined | null): boolean {
-	return !!ex && GYM_SCOPED.has(ex.equipment);
+/** What isGymScoped needs to know about an exercise. */
+export type GymBound = Pick<Exercise, 'equipment' | 'trackingType' | 'loadType'>;
+
+/**
+ * Does this exercise keep a separate history per gym? Only when there is a LOAD that
+ * the gym's equipment sets: a machine or cable exercise logged as weight × reps. A
+ * bodyweight movement or a timed hold done on a machine has no stack to calibrate —
+ * its reps and seconds mean the same everywhere, so it keeps one history.
+ */
+export function isGymScoped(ex: GymBound | undefined | null): boolean {
+	if (!ex || !GYM_SCOPED.has(ex.equipment)) return false;
+	if (ex.trackingType !== 'weight_reps') return false;
+	return ex.loadType !== 'bodyweight';
 }
 
 /** What the user typed, as it is stored: trimmed, inner whitespace collapsed, capped.
@@ -35,7 +45,8 @@ export function normalizeGym(name: string | null | undefined): string | undefine
 
 /** Identity of a gym: "Fitness First", "fitness  first" and " FITNESS FIRST " are one. */
 export function gymKey(name: string | null | undefined): string {
-	return (normalizeGym(name) ?? '').toLocaleLowerCase();
+	// toLowerCase, not toLocaleLowerCase: the key must not depend on the device's language
+	return (normalizeGym(name) ?? '').toLowerCase();
 }
 
 export function sameGym(a: string | null | undefined, b: string | null | undefined): boolean {
@@ -101,10 +112,10 @@ export function lastUsedGym(sessions: readonly WorkoutSession[]): string | undef
 export interface LastTime {
 	last: WorkoutSession | undefined;
 	/**
-	 * The exercise is gym-scoped, the workout names a gym, and it has never been logged
-	 * THERE — `last` is the most recent session anywhere else. Its numbers are a starting
-	 * point only: they were lifted on another gym's equipment. Holds that gym's name
-	 * ('' when that session names none).
+	 * The exercise is gym-scoped, the workout names a gym, and every session that has
+	 * logged it names a DIFFERENT gym — `last` is the most recent of those. Its numbers
+	 * are a starting point only: they were lifted on another gym's equipment. Holds
+	 * that gym's name.
 	 */
 	elsewhere?: string;
 }
@@ -113,10 +124,17 @@ export interface LastTime {
  * The session auto-progression should read for `ex` in a workout at `gym`.
  * Free weights, bodyweight and cardio — or a workout with no gym — take the most
  * recent session anywhere, exactly as before gyms existed.
+ *
+ * For a gym-scoped exercise the lookup with `gym` returns the latest session AT THAT
+ * GYM OR NAMING NO GYM (see Repository.lastSessionForExercise). An untagged session is
+ * "we do not know where", not "somewhere else": most people train at one gym, and
+ * tagging one template must not make every other workout — an untagged template, a
+ * quick log, one synced from another device — vanish from "last time". Only a session
+ * that names a different gym is elsewhere.
  */
 export async function lastTimeFor(
 	lookup: (exerciseId: ID, opts?: { gym?: string }) => Promise<WorkoutSession | undefined>,
-	ex: Pick<Exercise, 'id' | 'equipment'>,
+	ex: Pick<Exercise, 'id'> & GymBound,
 	gym: string | undefined
 ): Promise<LastTime> {
 	const here = normalizeGym(gym);
@@ -135,7 +153,7 @@ export async function lastTimeFor(
  * are the routine and still apply.
  */
 export function planWeightsApply(
-	ex: Pick<Exercise, 'equipment'>,
+	ex: GymBound,
 	templateGym: string | undefined,
 	workoutGym: string | undefined
 ): boolean {

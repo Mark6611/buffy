@@ -377,10 +377,16 @@ middle). Nothing you can tap should sit on the fold.
   gym in a row at the top, and a machine or cable exercise says "Last …" from THAT gym.
   Barbells, dumbbells and bodyweight are unchanged — one history everywhere.
 - **Same routine, another gym.** Tap the gym row → pick or type the other gym → Done.
-  Machine and cable rows you have not logged yet switch to your last numbers there
-  (plus the step, if auto-progression is on); logged sets and free-weight rows do not
-  move. *Check:* at a gym you have never trained at it says "first time at this gym" and
-  leaves the numbers for you to type.
+  Machine and cable rows switch to where you ended there last time (the step is still
+  offered beside "Last …", as on a normal Start). Not touched: logged sets, an exercise
+  you have already started, a number you typed, free weights. *Check:* at a gym you have
+  only ever trained elsewhere it says "first time at this gym" and starts the rows from
+  your other gym's numbers, with nothing added.
+- **Workouts with no gym still count.** A workout that names no gym is treated as
+  possibly here, so tagging one template does not hide the rest of your history.
+- **Moving a template to another gym** (Edit → change the gym) offers *Reset machine and
+  cable weights*, on by default: the old gym's numbers are replaced with what you last
+  lifted at the new one, or left blank. Turn it off if you are only correcting the name.
 - **Finishing at the other gym does not touch the template's weights.** If only the
   weights differ, no "update template?" sheet appears. "Save as a new template" makes a
   template that belongs to the gym you were at.
@@ -389,8 +395,8 @@ middle). Nothing you can tap should sit on the fold.
   remove a gym from everything that names it.
 - A workout's gym can be corrected afterwards: History → the workout → **Edit workout**.
 - If you never set a gym, nothing changes anywhere.
-- *One thing to decide on the phone:* a quick log starts at the gym you last trained
-  at. Say if you would rather it started with no gym.
+- A quick log starts with **no gym**; tap the row to set one. (It briefly inherited the
+  last gym you trained at — that would have filed a hotel session under your home gym.)
 
 ## Open questions for you
 - iCloud toggle in build 6: does it now show "unavailable" instead of crashing? (It should.)

@@ -2,7 +2,7 @@
 import { getRepository } from "$lib/db";
 import { stampEditedTargets, topCompletedLoad } from "$lib/progression";
 import { newId } from "$lib/id";
-import { lastTimeFor, normalizeGym, sameGym } from "$lib/gyms";
+import { isGymScoped, lastTimeFor, normalizeGym, sameGym } from "$lib/gyms";
 import type {
   Exercise,
   PlannedSet,
@@ -92,6 +92,27 @@ class EditorStore {
   /** The template as loaded (null for a new one) — save() compares targets against it
    *  to stamp the exercises whose numbers were changed by hand. Plain, not $state. */
   private baseline: Template | null = null;
+  /**
+   * When the template MOVES from one gym to another (see gymMoved), its machine and
+   * cable weights were set on the old gym's equipment. On by default: save clears
+   * them and re-fills from what was lifted at the new gym, if anything. The editor
+   * offers the switch because the same edit is also how a gym's name gets corrected
+   * on one template — then the weights are still right and should stay.
+   */
+  resetGymWeights = $state(true);
+
+  /** The draft names a different gym than the stored template did (both named). */
+  get gymMoved(): boolean {
+    const from = normalizeGym(this.baseline?.gym);
+    const to = normalizeGym(this.draft?.gym);
+    if (!from) return false;
+    if (!to) return false;
+    return !sameGym(from, to);
+  }
+  /** The gym the stored template names — what the weights in it were set at. */
+  get storedGym(): string {
+    return normalizeGym(this.baseline?.gym) ?? "";
+  }
 
   async load(id: string) {
     // Accept EITHER identity — the route id we were loaded for, OR the draft's own
@@ -122,6 +143,7 @@ class EditorStore {
     this.selection = new Set();
     this.loadedFor = id;
     this.isNew = id === "new";
+    this.resetGymWeights = true;
     if (id === "new") {
       const iso = new Date().toISOString();
       this.baseline = null;
@@ -340,13 +362,28 @@ class EditorStore {
     const gym = normalizeGym(this.draft.gym);
     if (gym) this.draft.gym = gym;
     else delete this.draft.gym;
-    const gymSet = !!gym && !sameGym(gym, this.baseline?.gym);
+    // FIRST gym only. A template that already named one and is being moved says nothing
+    // about where its untagged past workouts were — if anywhere, the gym it is leaving.
+    const gymSet = !!gym && !normalizeGym(this.baseline?.gym);
+    // Moved to another gym: the machine and cable weights were the old gym's. Left in
+    // place they would be offered as this gym's plan AND hold as its floor (the
+    // suggestion never goes below the plan). Clear them, then fill each from what was
+    // lifted at the new gym — blank where it has never been done there.
+    if (this.gymMoved && this.resetGymWeights) {
+      const draft = this.draft;
+      for (const te of draft.exercises) {
+        const ex = this.meta[te.exerciseId];
+        if (!ex || !isGymScoped(ex)) continue;
+        for (const ps of te.plannedSets) delete ps.targetWeight;
+        await this.primeWeightFrom(ex, te, draft);
+      }
+    }
     // Targets changed by hand outrank what was lifted last time (progression.ts).
     stampEditedTargets(this.draft, this.baseline, now);
     await getRepository().upsertTemplate($state.snapshot(this.draft));
     // A second save of the same draft must compare against what is now stored.
     this.baseline = $state.snapshot(this.draft);
-    // Giving a routine a gym says where its past workouts were done too: tag the ones
+    // Giving a routine its first gym says where its past workouts were done too: tag the ones
     // that name no gym yet, so "last time at this gym" works from the first workout
     // instead of starting from nothing. Best-effort — the template is already saved.
     if (gymSet && gym) {

@@ -89,6 +89,17 @@
 						hint="Machine and cable weights are kept per gym. Past workouts from this template that name no gym are tagged with it too."
 						bind:value={() => draft.gym ?? '', (v) => (draft.gym = v)}
 					/>
+					{#if editor.gymMoved}
+						<div class="card" style="margin-top:10px">
+							<div class="row" style="justify-content:space-between;gap:12px">
+								<div style="min-width:0">
+									<div style="font-weight:600">Reset machine and cable weights</div>
+									<div class="txt-sm">They were set at {editor.storedGym}. On save they are replaced with what you last lifted at the new gym, or left blank. Turn this off only if it is the same gym under a new name.</div>
+								</div>
+								<button class="toggle {editor.resetGymWeights ? 'on' : ''}" type="button" role="switch" aria-checked={editor.resetGymWeights} aria-label="Reset machine and cable weights for the new gym" onclick={() => (editor.resetGymWeights = !editor.resetGymWeights)}><i></i></button>
+							</div>
+						</div>
+					{/if}
 				</div>
 
 				<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">

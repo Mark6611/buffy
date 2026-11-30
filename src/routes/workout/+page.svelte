@@ -34,7 +34,7 @@
 	import ExerciseHistory from '$lib/components/ExerciseHistory.svelte';
 	import GymPicker from '$lib/components/GymPicker.svelte';
 	import { loadKnownGyms } from '$lib/gymList';
-	import type { KnownGym } from '$lib/gyms';
+	import { normalizeGym, sameGym, type KnownGym } from '$lib/gyms';
 	import WorkoutNow from '$lib/components/WorkoutNow.svelte';
 	import { isShown } from '$lib/split';
 	import { nextTargetLabel, type HistoryScope } from '$lib/exerciseHistory';
@@ -164,6 +164,18 @@
 		diff: TemplateDiff | null;
 	} | null>(null);
 	let newTemplateName = $state('');
+	// The workout was done at another gym than its template's: its machine and cable
+	// weights are that gym's and no sync writes them (templateSync.ts). Named here so
+	// the sheet can say so instead of leaving "Update weights only" to quietly skip them.
+	const syncOtherGym = $derived.by(() => {
+		const template = syncPrompt?.template;
+		if (!template) return '';
+		const here = normalizeGym(syncPrompt?.session.gym);
+		const home = normalizeGym(template.gym);
+		if (!here) return '';
+		if (!home) return '';
+		return sameGym(here, home) ? '' : here;
+	});
 	// "Save as a new template" is a second step of the same sheet: non-null while the
 	// user is naming the fork. `taken` is the live template names at the moment the
 	// step opened — two templates that read the same on the home screen would defeat
@@ -890,11 +902,11 @@
 
 {#if gymSheet && workout.session}
 	<button class="sheet-backdrop" aria-label="Close gym" onclick={closeGymSheet}></button>
-	<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="gym-sheet-title" tabindex="-1" use:autofocusNode>
+	<div class="sheet sheet-scroll" role="dialog" aria-modal="true" aria-labelledby="gym-sheet-title" tabindex="-1" use:autofocusNode>
 		<div class="sheet-grip" aria-hidden="true"></div>
 		<div class="h-card" id="gym-sheet-title" style="font-size:calc(var(--dt-base)*19/17);margin-bottom:6px">Where are you training?</div>
 		<div class="txt" style="margin-bottom:14px">Machine and cable exercises use your last numbers from this gym. Free weights are the same everywhere.</div>
-		<GymPicker label="Gym" id="workout-gym" {gyms} bind:value={gymDraft} />
+		<GymPicker label="Gym" id="workout-gym" {gyms} bind:value={gymDraft} onenter={applyGym} />
 		<div style="display:flex;gap:10px;margin-top:18px">
 			<Button variant="bordered" full onclick={closeGymSheet} disabled={gymBusy}>Cancel</Button>
 			<Button full onclick={applyGym} disabled={gymBusy}>{gymBusy ? 'Updating…' : 'Done'}</Button>
@@ -940,6 +952,9 @@
 		{:else if syncPrompt.template}
 			<div class="h-card" id="sheet-title" style="font-size:calc(var(--dt-base)*19/17);margin-bottom:6px">Update “{syncPrompt.template.name}”?</div>
 			<div class="txt" style="margin-bottom:16px">You made changes this workout — apply them back to the template for next time?</div>
+			{#if syncOtherGym}
+				<div class="txt-sm" style="margin:-8px 0 16px">This workout was at {syncOtherGym}, and the template belongs to {syncPrompt.template.gym}. Machine and cable weights stay as the template has them; “Save as a new template” keeps this gym’s numbers.</div>
+			{/if}
 			<!-- Weights-only is the FILLED (default) action: it only touches numbers on
 			     sets the template already has. The whole-template option rewrites the
 			     exercise list to exactly what was logged — destructive, undoable only by

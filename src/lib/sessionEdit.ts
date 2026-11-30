@@ -305,7 +305,10 @@ export function resetDraftTimesForZone(
 export function isSessionEditDraft(value: unknown): value is SessionEditDraft {
 	if (!value || typeof value !== 'object') return false;
 	const draft = value as SessionEditDraft;
-	if (!['title', 'note', 'gym', 'startedAtLocal', 'endedAtLocal'].every((field) => typeof (value as Record<string, unknown>)[field] === 'string')) return false;
+	// `gym` may be missing: a draft cached before the field existed is still the user's
+	// unsaved work (the page fills it in from the stored workout).
+	if (draft.gym !== undefined && typeof draft.gym !== 'string') return false;
+	if (!['title', 'note', 'startedAtLocal', 'endedAtLocal'].every((field) => typeof (value as Record<string, unknown>)[field] === 'string')) return false;
 	if (!Array.isArray(draft.exercises)) return false;
 	return draft.exercises.every((row) => {
 		if (!row || typeof row !== 'object' || typeof row.key !== 'string' || typeof row.exerciseId !== 'string') return false;

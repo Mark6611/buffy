@@ -50,11 +50,18 @@ describe('lastSessionForExercise by gym', () => {
 		const { repo } = repositoryWith(rows);
 		expect((await repo.lastSessionForExercise('row'))?.id).toBe('untagged');
 	});
-	it('with a gym: only that gym, any spelling, never deleted or unfinished, no fallback', async () => {
-		const { repo } = repositoryWith(rows);
+	it('with a gym: that gym in any spelling, never deleted or unfinished, never another gym', async () => {
+		const { repo } = repositoryWith(rows.filter((r) => r.id !== 'untagged'));
 		expect((await repo.lastSessionForExercise('row', { gym: 'Jetts' }))?.id).toBe('jetts');
 		expect((await repo.lastSessionForExercise('row', { gym: ' HOME ' }))?.id).toBe('home-new');
 		expect(await repo.lastSessionForExercise('row', { gym: 'Nowhere' })).toBeUndefined();
+	});
+	it('with a gym: a session that names none also counts — unknown is not elsewhere', async () => {
+		const { repo } = repositoryWith(rows);
+		expect((await repo.lastSessionForExercise('row', { gym: 'Jetts' }))?.id).toBe('untagged'); // newer than 'jetts'
+		expect((await repo.lastSessionForExercise('row', { gym: 'Nowhere' }))?.id).toBe('untagged');
+		const blank = repositoryWith([session('blank', 3, '   '), session('home', 1, 'Home')]);
+		expect((await blank.repo.lastSessionForExercise('row', { gym: 'Jetts' }))?.id).toBe('blank');
 	});
 });
 

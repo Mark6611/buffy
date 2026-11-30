@@ -229,7 +229,11 @@ export class DexieRepository implements Repository {
     const want = opts.gym === undefined ? null : gymKey(opts.gym);
     return all.find((s) => {
       if (s.deletedAt || !s.endedAt) return false;
-      if (want !== null && gymKey(s.gym) !== want) return false;
+      // at that gym, or naming none: untagged is "unknown", not "elsewhere" (gyms.ts)
+      if (want !== null) {
+        const key = gymKey(s.gym);
+        if (key !== want && key !== "") return false;
+      }
       return s.exercises.some((e) => e.exerciseId === exerciseId);
     });
   }

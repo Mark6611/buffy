@@ -337,7 +337,8 @@ describe('the gym a workout was done at', () => {
 		const draft = createSessionEditDraft(original);
 		expect(isSessionEditDraft(draft)).toBe(true);
 		const { gym: _gym, ...withoutGym } = draft;
-		expect(isSessionEditDraft(withoutGym)).toBe(false); // an older cached draft is rebuilt, not trusted
+		expect(isSessionEditDraft(withoutGym)).toBe(true); // a draft cached before the field existed is kept
+		expect(isSessionEditDraft({ ...draft, gym: 5 })).toBe(false);
 	});
 });
 

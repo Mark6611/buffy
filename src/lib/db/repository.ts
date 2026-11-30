@@ -68,8 +68,9 @@ export interface Repository {
   /** most recent session that logged this exercise — powers auto-progression "last time" anchors */
   /**
    * The most recent FINISHED session that logged this exercise. With `gym`, only
-   * sessions at that gym count (names compare by gymKey) and there is NO fallback —
-   * the caller decides what "never trained here" means (gyms.ts lastTimeFor).
+   * sessions at that gym (names compare by gymKey) OR naming no gym count — a session
+   * that names a different gym never does, and there is no fallback to one: the
+   * caller decides what "only ever trained elsewhere" means (gyms.ts lastTimeFor).
    */
   lastSessionForExercise(exerciseId: ID, opts?: { gym?: string }): Promise<WorkoutSession | undefined>;
 

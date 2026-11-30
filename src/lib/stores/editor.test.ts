@@ -12,17 +12,23 @@ const h = vi.hoisted(() => {
 	const templates = new Map<string, Template>();
 	const exercises: Exercise[] = [];
 	const lastSession: { value: WorkoutSession | undefined } = { value: undefined };
+	const tagged: [string, string][] = [];
 	return {
 		templates,
 		exercises,
 		lastSession,
+		tagged,
 		repo: {
 			listExercises: async () => exercises,
 			getTemplate: async (id: string) => templates.get(id),
 			upsertTemplate: async (t: Template) => {
 				templates.set(t.id, t);
 			},
-			lastSessionForExercise: async () => lastSession.value
+			lastSessionForExercise: async (_id: string, _opts?: { gym?: string }) => lastSession.value as WorkoutSession | undefined,
+			tagTemplateSessions: async (templateId: string, gym: string) => {
+				tagged.push([templateId, gym]);
+				return 0;
+			}
 		}
 	};
 });
@@ -192,6 +198,102 @@ describe('targetsEditedAt stamping on save', () => {
 		expect(third.exercises.map((e) => e.targetsEditedAt)).toEqual(second.exercises.map((e) => e.targetsEditedAt));
 		// and what was stored is a copy, never the live draft
 		expect(third).not.toBe(editor.draft);
+	});
+});
+
+describe('a template and its gym', () => {
+	const machine = ex('m', { equipment: 'machine' });
+	const barbell = ex('bar', { equipment: 'barbell' });
+	const stored = (gym?: string): Template => ({
+		id: 'stored', name: 'Pull', gym, groups: [], createdAt: '', updatedAt: '',
+		exercises: [
+			{ exerciseId: 'm', plannedSets: [{ targetWeight: 80, targetReps: 8 }, { targetWeight: 85, targetReps: 8 }] },
+			{ exerciseId: 'bar', plannedSets: [{ targetWeight: 100, targetReps: 5 }] }
+		]
+	});
+	const weights = (t: Template, i: number) => t.exercises[i].plannedSets.map((ps) => ps.targetWeight);
+	const lifted = (gym: string | undefined, weight: number): WorkoutSession => ({
+		id: 'last', gym, startedAt: '2026-01-01T10:00:00.000Z', endedAt: '2026-01-01T11:00:00.000Z',
+		exercises: [{ exerciseId: 'm', sets: [{ index: 0, completed: true, weight, reps: 8 }] }]
+	});
+
+	beforeEach(() => {
+		h.exercises.push(machine, barbell);
+		h.tagged.length = 0;
+	});
+
+	it('the first gym is stored tidied and tags the template\'s past workouts', async () => {
+		h.templates.set('stored', stored());
+		await editor.load('stored');
+		expect(editor.gymMoved).toBe(false);
+		editor.draft!.gym = '  Fitness   First ';
+		expect(editor.gymMoved).toBe(false); // it had none: nothing to move from
+		await editor.save();
+		const saved = h.templates.get('stored')!;
+		expect(saved.gym).toBe('Fitness First');
+		expect(weights(saved, 0)).toEqual([80, 85]); // its own numbers, untouched
+		expect(h.tagged).toEqual([['stored', 'Fitness First']]);
+	});
+
+	it('a blank gym is no gym, and nothing is tagged', async () => {
+		h.templates.set('stored', stored('Home'));
+		await editor.load('stored');
+		editor.draft!.gym = '   ';
+		await editor.save();
+		expect('gym' in h.templates.get('stored')!).toBe(false);
+		expect(h.tagged).toEqual([]);
+	});
+
+	it('moving to another gym clears machine weights and re-fills them from that gym only', async () => {
+		h.templates.set('stored', stored('Home'));
+		await editor.load('stored');
+		editor.draft!.gym = 'Jetts';
+		expect(editor.gymMoved).toBe(true);
+		expect(editor.storedGym).toBe('Home');
+		// never done at Jetts: the only history names Home
+		const lookup = vi.spyOn(h.repo, 'lastSessionForExercise').mockImplementation(async (_id, opts) => (opts?.gym ? undefined : lifted('Home', 80)));
+		await editor.save();
+		let saved = h.templates.get('stored')!;
+		expect(weights(saved, 0)).toEqual([undefined, undefined]); // Home's 80/85 are not Jetts' plan
+		expect(weights(saved, 1)).toEqual([100]); // a bar is a bar
+		expect(saved.exercises[0].targetsEditedAt).toBe(saved.updatedAt);
+		expect(h.tagged).toEqual([]); // a move says nothing about where old workouts were
+
+		// done at Jetts before: start from what was lifted there
+		h.templates.set('stored', stored('Home'));
+		await editor.load('stored');
+		editor.draft!.gym = 'Jetts';
+		lookup.mockImplementation(async (_id, opts) => (opts?.gym ? lifted('Jetts', 50) : lifted('Jetts', 50)));
+		await editor.save();
+		saved = h.templates.get('stored')!;
+		expect(weights(saved, 0)).toEqual([50, 50]);
+		lookup.mockRestore();
+	});
+
+	it('keeps the weights when the switch is off — the same gym under a corrected name', async () => {
+		h.templates.set('stored', stored('Fitnes Frist'));
+		await editor.load('stored');
+		editor.draft!.gym = 'Fitness First';
+		editor.resetGymWeights = false;
+		await editor.save();
+		expect(weights(h.templates.get('stored')!, 0)).toEqual([80, 85]);
+		// a re-spelling that is the same gym is not a move at all
+		await editor.load('stored');
+		expect(editor.resetGymWeights).toBe(true); // back on for the next edit
+		editor.draft!.gym = 'FITNESS first';
+		expect(editor.gymMoved).toBe(false);
+	});
+
+	it('does not prime a machine from another gym\'s numbers when it is added', async () => {
+		h.templates.set('stored', stored('Home'));
+		await editor.load('stored');
+		const cable = ex('c', { equipment: 'cable' });
+		const lookup = vi.spyOn(h.repo, 'lastSessionForExercise').mockImplementation(async (_id, opts) =>
+			opts?.gym ? undefined : { ...lifted('Jetts', 30), exercises: [{ exerciseId: 'c', sets: [{ index: 0, completed: true, weight: 30, reps: 8 }] }] });
+		editor.addExercise(cable);
+		await flush();
+		expect(editor.draft!.exercises.at(-1)!.plannedSets.every((ps) => ps.targetWeight === undefined)).toBe(true);
+		lookup.mockRestore();
 	});
 });
 

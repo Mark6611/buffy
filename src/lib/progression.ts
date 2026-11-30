@@ -75,7 +75,7 @@ export function computeSuggestion(
 /** Another gym's numbers are shown as where to start; they earn and lose nothing here. */
 function firstTimeHere(sg: Suggestion | null, elsewhere: string): Suggestion | null {
 	if (!sg) return null;
-	return { ...sg, hit: false, heldForRecovery: false, planChanged: undefined, stepLabel: 'first time here', elsewhere };
+	return { ...sg, hit: false, heldForRecovery: false, planChanged: undefined, stepLabel: 'start at', elsewhere };
 }
 
 function suggestFrom(

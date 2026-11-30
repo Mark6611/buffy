@@ -79,9 +79,11 @@ test('a cable exercise reads its last time from the workout\'s gym, and follows 
 	await expect(sheet).toHaveCount(0);
 	await expect(page.getByRole('button', { name: /^Gym: Jetts\. Change gym$/ })).toBeVisible();
 	await expect(page.getByText(/Last 8×25kg/)).toBeVisible();
-	// 25 for every rep at Jetts → +5 there. Home's planned 40 is no floor at another gym.
-	await expect(weight(page, 1)).toHaveValue('30');
-	await expect(weight(page, 2)).toHaveValue('30');
+	// The rows start where last time ended at Jetts; the +5 is offered, as on a plain
+	// Start. Home's planned 40 is no floor at another gym.
+	await expect(weight(page, 1)).toHaveValue('25');
+	await expect(weight(page, 2)).toHaveValue('25');
+	await expect(page.getByText(/\+5\s*·\s*30kg/)).toBeVisible();
 
 	// the history sheet compares like with like: this gym by default, all gyms on request
 	await page.getByRole('button', { name: 'History for Gym Test Cable Row', exact: true }).click();
@@ -99,13 +101,19 @@ test('a cable exercise reads its last time from the workout\'s gym, and follows 
 	await sheet.getByLabel('Gym', { exact: true }).fill('Hotel Gym');
 	await sheet.getByRole('button', { name: 'Done', exact: true }).click();
 	await expect(page.getByText(/Last 8×25kg at Jetts · first time at this gym/)).toBeVisible();
-	await expect(weight(page, 1)).toHaveValue('30'); // rows are left as they were, to be typed
+	await expect(page.getByText(/start at\s*·\s*25kg/)).toBeVisible();
+	await expect(weight(page, 1)).toHaveValue('25'); // the rows say what the readout says
 
 	// back to Jetts, log it, finish
 	await page.getByRole('button', { name: /^Gym: Hotel Gym\. Change gym$/ }).click();
 	await sheet.getByRole('button', { name: 'Jetts', exact: true }).click();
 	await sheet.getByRole('button', { name: 'Done', exact: true }).click();
-	await expect(weight(page, 1)).toHaveValue('30');
+	await expect(weight(page, 1)).toHaveValue('25');
+	// moving away and back changed nothing; now take the offered step by hand — typing
+	// it into set 1 carries it down to the rows below that still held the same number
+	await weight(page, 1).fill('30');
+	await weight(page, 1).blur();
+	await expect(weight(page, 2)).toHaveValue('30');
 	for (const set of [1, 2]) await page.getByRole('checkbox', { name: `Set ${set} of Gym Test Cable Row complete`, exact: true }).click();
 	await page.getByRole('button', { name: 'Finish', exact: true }).click();
 	// Same reps, and the weights were Jetts' — nothing to offer the Home template, so
@@ -140,30 +148,67 @@ test('a gym is renamed everywhere from Settings, and merging says so first', asy
 	expect(sessions.find((s) => s.id === 'e2e-gym-home')!.gym).toBe('Home');
 });
 
-test('giving a template a gym tags its untagged past workouts, in the editor and in storage', async ({ page }) => {
-	// a third past workout from this template that names no gym yet
-	await page.evaluate(async (untagged) => new Promise<void>((resolve, reject) => {
+test('a template\'s first gym tags its untagged past workouts; moving it resets machine weights', async ({ page }) => {
+	// a second routine that names no gym yet, with one past workout that names none either
+	const plain: Template = { ...template, id: 'e2e-gym-plain', name: 'Gym Test Plain', gym: undefined };
+	const untagged: WorkoutSession = { ...done('e2e-gym-untagged', 5, '', 35), gym: undefined, sourceTemplateId: plain.id, title: plain.name };
+	await page.evaluate(async ({ tpl, session }) => new Promise<void>((resolve, reject) => {
 		const open = indexedDB.open('buffy');
 		open.onsuccess = () => {
 			const db = open.result;
-			const tx = db.transaction('sessions', 'readwrite');
-			tx.objectStore('sessions').put(untagged);
+			const tx = db.transaction(['sessions', 'templates'], 'readwrite');
+			tx.objectStore('templates').put(tpl);
+			tx.objectStore('sessions').put(session);
 			tx.oncomplete = () => { db.close(); resolve(); };
 			tx.onerror = () => reject(tx.error);
 		};
-	}), { ...done('e2e-gym-untagged', 5, '', 35), gym: undefined });
+	}), { tpl: plain, session: untagged });
 	await page.goto('/');
-	await page.getByRole('button', { name: 'Open Gym Test Pull', exact: true }).click();
+
+	// first gym: one tap on a gym already in use, and the old workout is tagged with it
+	await page.getByRole('button', { name: 'Open Gym Test Plain', exact: true }).click();
 	await page.getByRole('button', { name: 'Edit', exact: true }).click();
 	const gym = page.getByLabel('GYM', { exact: true });
-	await expect(gym).toHaveValue('Home');
-	// gyms already in use are one tap away
+	await expect(gym).toHaveValue('');
 	await page.getByRole('group', { name: 'Gyms you have used' }).getByRole('button', { name: 'Jetts', exact: true }).click();
 	await expect(gym).toHaveValue('Jetts');
+	await expect(page.getByRole('switch', { name: 'Reset machine and cable weights for the new gym' })).toHaveCount(0); // not a move
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
 	await expect(page).toHaveURL(/\/template\/[^/]+$/);
 	await expect(page.getByText('Jetts', { exact: true })).toBeVisible();
-	const sessions = await rows<WorkoutSession>(page, 'sessions');
-	expect(sessions.find((s) => s.id === 'e2e-gym-untagged')!.gym).toBe('Jetts'); // tagged
-	expect(sessions.find((s) => s.id === 'e2e-gym-home')!.gym).toBe('Home'); // already named: untouched
+	let sessions = await rows<WorkoutSession>(page, 'sessions');
+	expect(sessions.find((s) => s.id === 'e2e-gym-untagged')!.gym).toBe('Jetts');
+	expect(sessions.find((s) => s.id === 'e2e-gym-home')!.gym).toBe('Home'); // another template's: untouched
+
+	// moving a template from one gym to another: its cable weights were the old gym's
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Open Gym Test Pull', exact: true }).click();
+	await page.getByRole('button', { name: 'Edit', exact: true }).click();
+	await expect(gym).toHaveValue('Home');
+	await gym.fill('Jetts');
+	const reset = page.getByRole('switch', { name: 'Reset machine and cable weights for the new gym' });
+	await expect(reset).toHaveAttribute('aria-checked', 'true');
+	await expect(page.getByText(/They were set at Home\./)).toBeVisible();
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page).toHaveURL(/\/template\/[^/]+$/);
+	const moved = (await rows<Template>(page, 'templates')).find((t) => t.id === template.id)!;
+	expect(moved.gym).toBe('Jetts');
+	// Home's 40 is gone; what was last lifted at Jetts (25, on the 10th) fills in
+	expect(moved.exercises[0].plannedSets.map((ps) => ps.targetWeight)).toEqual([25, 25]);
+	sessions = await rows<WorkoutSession>(page, 'sessions');
+	expect(sessions.find((s) => s.id === 'e2e-gym-home')!.gym).toBe('Home'); // a move tags nothing
+});
+
+test('a quick log names no gym until one is chosen', async ({ page }) => {
+	await page.getByRole('button', { name: /Quick log a workout/ }).click();
+	await expect(page).toHaveURL(/\/workout$/);
+	// gyms exist, so the row is offered — but nothing is assumed
+	const gymRow = page.getByRole('button', { name: 'Set the gym for this workout', exact: true });
+	await expect(gymRow).toContainText('No gym set');
+	await gymRow.click();
+	const sheet = page.getByRole('dialog', { name: 'Where are you training?' });
+	await sheet.getByLabel('Gym', { exact: true }).fill('Jetts');
+	await sheet.getByLabel('Gym', { exact: true }).press('Enter'); // the keyboard's Done finishes it
+	await expect(sheet).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /^Gym: Jetts\. Change gym$/ })).toBeVisible();
 });

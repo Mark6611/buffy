@@ -47,20 +47,32 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   id, nothing new in iCloud sync. `$lib/gyms.ts` is the whole model: `gymKey` compares
   names without regard to case or spacing, `knownGyms` derives the list at read time,
   and a rename is a rewrite of the records that carry the name (`repository.renameGym`).
-- Only MACHINE and CABLE exercises are tied to a gym (`isGymScoped`): their "last time",
-  next target and history come from sessions at the workout's gym. Free weights,
-  bodyweight and cardio keep one history everywhere. A workout with no gym behaves
-  exactly as before gyms existed — never make the gym a requirement.
+- Only LOADED machine and cable exercises are tied to a gym (`isGymScoped`: machine or
+  cable, weight × reps, not bodyweight): their "last time", next target and history
+  come from sessions at the workout's gym. Free weights, bodyweight, holds and cardio
+  keep one history everywhere. A workout with no gym behaves exactly as before gyms
+  existed — never make the gym a requirement.
+- A session that names NO gym is "unknown", not "elsewhere": it counts at whatever gym
+  the workout is at (the repository's `{ gym }` lookup and the history pane's "This
+  gym" both include it). Only a session naming a DIFFERENT gym is another gym's.
+  Treating untagged as elsewhere made targets stale the moment one template was tagged.
 - Always get "last time" through `lastTimeFor` (gyms.ts), not by calling
   `repo.lastSessionForExercise` directly: it applies the per-gym rule and reports
-  `elsewhere` (never trained here; the numbers are another gym's and nothing is added).
+  `elsewhere` (only ever done at another gym: its numbers are where to START and
+  nothing is added).
 - A template's planned WEIGHTS belong to the template's own gym. At another gym they
   are not a floor for the suggestion and are never overwritten by a sync
   (`planWeightsApply`, `weightsAreForeign` in templateSync.ts). Reps, holds and rest are
   the routine and apply everywhere.
-- `workout.setGym()` re-reads and re-fills only gym-scoped exercises, and only their
-  unlogged sets. Giving a template a gym tags its untagged past sessions
-  (`tagTemplateSessions`) so "this gym" has history from the first workout.
+- `workout.setGym()` re-reads only gym-scoped exercises and re-fills their rows the way
+  the workout was STARTED: no step after a plain Start (the step is only offered), the
+  step after "Accept all & Start". It never touches a logged set, an exercise that
+  already has one, a cell the user typed in (`autoWeight` tracks what the store wrote),
+  or the same exercise appearing twice (the plan pairing is not certain). A quick log
+  starts with no gym — an inherited one silently mis-files a session.
+- A template's FIRST gym tags its untagged past sessions (`tagTemplateSessions`). Moving
+  a template from one gym to another does not, and by default clears its gym-scoped
+  planned weights and re-primes them from the new gym (`editor.resetGymWeights`).
 
 ## Layout (phones, iPad, and the iPhone Duo)
 - `.app` has two width bands, split at 700px (`src/app.css`): at or below it the
