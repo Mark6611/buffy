@@ -106,7 +106,7 @@
 							{#if adhoc}<span class="chip" style="font-size:calc(var(--dt-base)*10/17);padding:2px 7px">ad-hoc</span>{/if}
 						</div>
 						<div class="txt-sm mono" style="margin-top:3px">
-							{dayWithYear(s.startedAt)} · {hhmm(s.startedAt)} · {durationLabel(sessionDurationSec(s) ?? 0)}
+							{dayWithYear(s.startedAt)} · {hhmm(s.startedAt)} · {durationLabel(sessionDurationSec(s) ?? 0)}{#if s.gym} · {s.gym}{/if}
 						</div>
 						<div style="display:flex;gap:12px;margin-top:7px;align-items:center">
 							<span class="txt-sm"><span class="num" style="color:var(--ink)">{sessionSetCount(s)}</span> sets</span>

@@ -35,7 +35,7 @@
 <div class="preview">
 	<h2 class="h-card pane-title" tabindex="-1" style="font-size:calc(var(--dt-base)*21/17);margin:0 0 4px">{session.title ?? 'Workout'}</h2>
 	<div class="txt-sm mono" style="margin-bottom:2px">
-		{dayWithYear(session.startedAt)} · {hhmm(session.startedAt)} · {durationLabel(sessionDurationSec(session) ?? 0)}
+		{dayWithYear(session.startedAt)} · {hhmm(session.startedAt)} · {durationLabel(sessionDurationSec(session) ?? 0)}{#if session.gym} · {session.gym}{/if}
 	</div>
 	<div class="txt-sm" style="margin-bottom:14px">
 		{sessionSetCount(session)} sets · {volK(sessionVolume(session))} kg volume

@@ -47,7 +47,8 @@ export const ICONS = {
 	swap: 'M7 8h13M7 8l3-3M7 8l3 3M17 16H4M17 16l-3-3M17 16l-3 3',
 	fire: 'M12 3c1 3-2 4-2 7a4 4 0 0 0 8 0c0-3-3-4-2-7M12 21a5 5 0 0 0 5-5',
 	alert: 'M12 8v5M12 16v.5M10.3 4l-7 12a1.5 1.5 0 0 0 1.3 2.3h14.8a1.5 1.5 0 0 0 1.3-2.3l-7-12a1.5 1.5 0 0 0-2.6 0z',
-	doc: 'M6 3h8l4 4v14H6zM14 3v4h4'
+	doc: 'M6 3h8l4 4v14H6zM14 3v4h4',
+	pin: 'M12 21s-6-5.4-6-10.2a6 6 0 0 1 12 0C18 15.6 12 21 12 21zM12 8.6a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4z'
 } as const;
 
 export type IconName = keyof typeof ICONS;

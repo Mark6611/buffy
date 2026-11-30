@@ -2,7 +2,7 @@
 	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { workout } from '$lib/stores/workout.svelte';
-	import { suggestionTargetLabel } from '$lib/progression';
+	import { suggestionLastLabel, suggestionTargetLabel, suggestionVerdict } from '$lib/progression';
 	import { mmss, parseMmss } from '$lib/format';
 	import { cardioSplit500Sec } from '$lib/compute';
 	import Button from '$lib/components/Button.svelte';
@@ -21,7 +21,8 @@
 		forkTemplateFromSession,
 		suggestForkName,
 		templateNameTaken,
-		loggedSetAt
+		templateDiff,
+		type TemplateDiff
 	} from '$lib/templateSync';
 	import type { LoggedExercise, LoggedSet, Template, WorkoutSession } from '$lib/types';
 	import type { SpreadField } from '$lib/stores/workout.svelte';
@@ -31,6 +32,9 @@
 	import RestBanner from '$lib/components/RestBanner.svelte';
 	import SwipeActions from '$lib/components/SwipeActions.svelte';
 	import ExerciseHistory from '$lib/components/ExerciseHistory.svelte';
+	import GymPicker from '$lib/components/GymPicker.svelte';
+	import { loadKnownGyms } from '$lib/gymList';
+	import type { KnownGym } from '$lib/gyms';
 	import WorkoutNow from '$lib/components/WorkoutNow.svelte';
 	import { isShown } from '$lib/split';
 	import { nextTargetLabel, type HistoryScope } from '$lib/exerciseHistory';
@@ -89,7 +93,43 @@
 		void tick().then(() => opener?.focus());
 	}
 
+	// ── Gym: where this workout is happening (see $lib/gyms). The row appears once the
+	// workout names a gym or the user has ever used one — someone who never sets a gym
+	// sees nothing new. Changing it re-reads "last time" for machine and cable exercises.
+	let gyms = $state<KnownGym[]>([]);
+	let gymSheet = $state(false);
+	let gymDraft = $state('');
+	let gymBusy = $state(false);
+	let gymOpener: HTMLElement | null = null;
+	const showGymRow = $derived(workout.session?.gym ? true : gyms.length > 0);
+	function openGymSheet(e: MouseEvent) {
+		gymOpener = e.currentTarget as HTMLElement;
+		gymDraft = workout.session?.gym ?? '';
+		gymSheet = true;
+	}
+	function closeGymSheet() {
+		gymSheet = false;
+		const opener = gymOpener;
+		gymOpener = null;
+		void tick().then(() => opener?.focus());
+	}
+	async function applyGym() {
+		if (gymBusy) return;
+		gymBusy = true;
+		try {
+			await workout.setGym(gymDraft);
+		} finally {
+			gymBusy = false;
+			closeGymSheet();
+		}
+	}
+
 	onMount(() => {
+		loadKnownGyms()
+			.then((g) => (gyms = g))
+			.catch(() => {
+				/* no list: a gym can still be typed once the workout names one */
+			});
 		getRepository()
 			.listSessions()
 			.then((all) => (pastSessions = all))
@@ -134,51 +174,6 @@
 	let finishError = $state('');
 	let finishing = $state(false);
 
-	// What "Update whole template" would actually do to the template, counted against
-	// what was logged. Pairs by occurrence order for the same reason applyWeightsOnlySync
-	// does — the same exercise can legitimately appear twice in one session.
-	type TemplateDiff = { droppedExercises: number; droppedSets: number; changed: boolean };
-	function templateDiff(tpl: Template, s: WorkoutSession): TemplateDiff {
-		const queues = new Map<string, LoggedExercise[]>();
-		for (const le of s.exercises) {
-			const q = queues.get(le.exerciseId);
-			if (q) q.push(le);
-			else queues.set(le.exerciseId, [le]);
-		}
-		let droppedExercises = 0;
-		let droppedSets = 0;
-		let changed = false;
-		for (const tex of tpl.exercises) {
-			const le = queues.get(tex.exerciseId)?.shift();
-			if (!le) {
-				droppedExercises++;
-				droppedSets += tex.plannedSets.length;
-				changed = true;
-				continue;
-			}
-			if (le.sets.length !== tex.plannedSets.length) {
-				droppedSets += Math.max(0, tex.plannedSets.length - le.sets.length);
-				changed = true;
-			}
-			tex.plannedSets.forEach((ps, i) => {
-				const set = loggedSetAt(le, i);
-				if (!set) return;
-				if (
-					(set.reps ?? ps.targetReps) !== ps.targetReps ||
-					(set.weight ?? ps.targetWeight) !== ps.targetWeight ||
-					(set.durationSec ?? ps.targetDurationSec) !== ps.targetDurationSec ||
-					(set.timeSec ?? ps.targetTimeSec) !== ps.targetTimeSec ||
-					(set.incline ?? ps.targetIncline) !== ps.targetIncline ||
-					(set.speed ?? ps.targetSpeed) !== ps.targetSpeed ||
-					(set.distanceMeters ?? ps.targetDistanceMeters) !== ps.targetDistanceMeters
-				)
-					changed = true;
-			});
-		}
-		// anything logged that the template doesn't have (added mid-workout) is a change too
-		for (const q of queues.values()) if (q.length) changed = true;
-		return { droppedExercises, droppedSets, changed };
-	}
 	const fullSyncCost = $derived.by(() => {
 		const d = syncPrompt?.diff;
 		if (!d || (!d.droppedExercises && !d.droppedSets)) return '';
@@ -262,7 +257,8 @@
 					goto(`/history/${id}`); // source template was deleted mid-workout — nothing to sync
 					return;
 				}
-				const diff = templateDiff(tpl, saved);
+				const exById = new Map((await repo.listExercises()).map((e) => [e.id, e]));
+				const diff = templateDiff(tpl, saved, exById);
 				if (!diff.changed) {
 					// You did exactly what the template says — there is nothing to offer,
 					// and asking anyway is what turned this sheet into a nag.
@@ -321,10 +317,8 @@
 				// proxies — IndexedDB can't structured-clone those for upsertTemplate.
 				const template = $state.snapshot(syncPrompt.template);
 				const session = $state.snapshot(syncPrompt.session);
-				const updated =
-					mode === 'full'
-						? applyFullSync(template, session, new Map((await repo.listExercises()).map((e) => [e.id, e])))
-						: applyWeightsOnlySync(template, session);
+				const exById = new Map((await repo.listExercises()).map((e) => [e.id, e]));
+				const updated = mode === 'full' ? applyFullSync(template, session, exById) : applyWeightsOnlySync(template, session, exById);
 				await repo.upsertTemplate(updated);
 			} catch (e) {
 				syncError = e instanceof Error ? e.message : 'Could not update the template.';
@@ -624,6 +618,13 @@
 
 		<div class="screen-body">
 			<div class="pad" style="padding-bottom:40px">
+				{#if showGymRow}
+					<button class="gym-row" type="button" onclick={openGymSheet} aria-label={workout.session.gym ? `Gym: ${workout.session.gym}. Change gym` : 'Set the gym for this workout'}>
+						<Icon name="pin" size={15} color="var(--ink-3)" />
+						<span class="gym-row-name">{workout.session.gym ?? 'No gym set'}</span>
+						<span class="gym-row-act">Change</span>
+					</button>
+				{/if}
 				<!-- keyed by object identity: the store splices on delete, so an index key
 				     would hand row N's SwipeActions (open/drag state) to the row shifting
 				     into slot N; swapExercise replaces the object → correctly a fresh row -->
@@ -807,7 +808,7 @@
 						{#if sg}
 							<div style="display:flex;align-items:center;gap:8px;padding:10px 2px 2px;flex-wrap:wrap">
 								<Icon name="spark" size={14} color="var(--accent)" />
-								<span class="txt-sm" style="color:var(--ink-2)">Last {sg.last} · {sg.planChanged ? 'plan changed →' : sg.hit ? 'hit target →' : 'aim again'}</span>
+								<span class="txt-sm" style="color:var(--ink-2)">Last {suggestionLastLabel(sg)} · {suggestionVerdict(sg, 'workout')}</span>
 								<!-- "Last …" is history and always shown; only the suggested STEP is the
 								     auto-progression feature the Settings toggle governs -->
 								{#if settings.current.autoProgression}
@@ -857,6 +858,7 @@
 				sessions={pastSessions}
 				templateId={workout.session.sourceTemplateId}
 				templateName={workout.session.title ?? 'this template'}
+				gym={workout.session.gym}
 				nextTarget={historyNext}
 				bind:scope={historyScope}
 				titleId="exhist-pane-title"
@@ -877,11 +879,26 @@
 			sessions={pastSessions}
 			templateId={workout.session.sourceTemplateId}
 			templateName={workout.session.title ?? 'this template'}
+			gym={workout.session.gym}
 			nextTarget={historyNext}
 			bind:scope={historyScope}
 			titleId="exhist-sheet-title"
 			onclose={closeHistory}
 		/>
+	</div>
+{/if}
+
+{#if gymSheet && workout.session}
+	<button class="sheet-backdrop" aria-label="Close gym" onclick={closeGymSheet}></button>
+	<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="gym-sheet-title" tabindex="-1" use:autofocusNode>
+		<div class="sheet-grip" aria-hidden="true"></div>
+		<div class="h-card" id="gym-sheet-title" style="font-size:calc(var(--dt-base)*19/17);margin-bottom:6px">Where are you training?</div>
+		<div class="txt" style="margin-bottom:14px">Machine and cable exercises use your last numbers from this gym. Free weights are the same everywhere.</div>
+		<GymPicker label="Gym" id="workout-gym" {gyms} bind:value={gymDraft} />
+		<div style="display:flex;gap:10px;margin-top:18px">
+			<Button variant="bordered" full onclick={closeGymSheet} disabled={gymBusy}>Cancel</Button>
+			<Button full onclick={applyGym} disabled={gymBusy}>{gymBusy ? 'Updating…' : 'Done'}</Button>
+		</div>
 	</div>
 {/if}
 

@@ -91,6 +91,9 @@ export interface Template {
   name: string;
   coverImage?: string;
   notes?: string;
+  /** The gym this routine's machine and cable weights were set at (see gyms.ts).
+   *  A workout started from it begins there. Absent = no gym. */
+  gym?: string;
   exercises: TemplateExercise[];
   groups: SupersetGroup[];
   createdAt: string; // ISO
@@ -138,6 +141,10 @@ export interface WorkoutSession {
   /** source template, or null for an ad-hoc (quick-log) session */
   sourceTemplateId?: ID | null;
   title?: string;
+  /** Where it was done — a NAME, not an id (gyms.ts). Machine and cable exercises
+   *  read their "last time" from sessions at the same gym. Absent = not recorded.
+   *  Not health data: it syncs with the rest of the session. */
+  gym?: string;
   exercises: LoggedExercise[];
   note?: string;
   /** Measured heart-rate summary for this session (from Apple Health, e.g. a Whoop

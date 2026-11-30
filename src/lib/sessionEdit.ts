@@ -1,5 +1,6 @@
 import { newId } from '$lib/id';
 import { stripSessionHealth } from '$lib/healthPrivacy';
+import { normalizeGym } from '$lib/gyms';
 import type { Exercise, LoggedExercise, LoggedSet, WorkoutSession } from '$lib/types';
 
 export const SESSION_EDIT_NUMERIC_FIELDS = [
@@ -25,6 +26,8 @@ export interface DraftExercise {
 export interface SessionEditDraft {
 	title: string;
 	note: string;
+	/** where it was done — raw text, '' for none (normalized on save; see $lib/gyms) */
+	gym: string;
 	startedAtLocal: string;
 	endedAtLocal: string;
 	exercises: DraftExercise[];
@@ -67,6 +70,7 @@ export function createSessionEditDraft(session: WorkoutSession): SessionEditDraf
 	return {
 		title: session.title ?? '',
 		note: session.note ?? '',
+		gym: session.gym ?? '',
 		startedAtLocal: sessionTimeToLocal(session.startedAt),
 		endedAtLocal: sessionTimeToLocal(session.endedAt),
 		exercises: session.exercises.map((row, i) => ({
@@ -143,6 +147,11 @@ export function validateSessionEdit(
 			if (text) result[field] = text;
 			else delete result[field];
 		}
+	}
+	if (draft.gym !== baseline.gym) {
+		const gym = normalizeGym(draft.gym);
+		if (gym) result.gym = gym;
+		else delete result.gym;
 	}
 	let timeChanged = false;
 	for (const [local, field] of [['startedAtLocal', 'startedAt'], ['endedAtLocal', 'endedAt']] as const) {
@@ -296,7 +305,7 @@ export function resetDraftTimesForZone(
 export function isSessionEditDraft(value: unknown): value is SessionEditDraft {
 	if (!value || typeof value !== 'object') return false;
 	const draft = value as SessionEditDraft;
-	if (!['title', 'note', 'startedAtLocal', 'endedAtLocal'].every((field) => typeof (value as Record<string, unknown>)[field] === 'string')) return false;
+	if (!['title', 'note', 'gym', 'startedAtLocal', 'endedAtLocal'].every((field) => typeof (value as Record<string, unknown>)[field] === 'string')) return false;
 	if (!Array.isArray(draft.exercises)) return false;
 	return draft.exercises.every((row) => {
 		if (!row || typeof row !== 'object' || typeof row.key !== 'string' || typeof row.exerciseId !== 'string') return false;

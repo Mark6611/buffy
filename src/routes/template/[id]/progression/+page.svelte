@@ -5,8 +5,9 @@
 	import { getRepository } from '$lib/db';
 	import { settings } from '$lib/stores/settings.svelte';
 	import { workout } from '$lib/stores/workout.svelte';
-	import { computeSuggestion, suggestionTargetLabel, type Suggestion } from '$lib/progression';
+	import { computeSuggestion, suggestionLastLabel, suggestionTargetLabel, suggestionVerdict, type Suggestion } from '$lib/progression';
 	import { recovery } from '$lib/stores/recovery.svelte';
+	import { lastTimeFor } from '$lib/gyms';
 	import type { Template, Exercise } from '$lib/types';
 	import TopBar from '$lib/components/TopBar.svelte';
 	import Button from '$lib/components/Button.svelte';
@@ -29,10 +30,12 @@
 		for (const te of t?.exercises ?? []) {
 			const ex = byId.get(te.exerciseId);
 			if (!ex) continue;
-			const last = await repo.lastSessionForExercise(ex.id);
+			// A workout started from here begins at the template's gym, so this preview reads
+			// machine and cable exercises from that gym — the same lookup Start will make.
+			const { last, elsewhere } = await lastTimeFor((exId, opts) => repo.lastSessionForExercise(exId, opts), ex, t?.gym);
 			const occurrence = occurrences.get(ex.id) ?? 0;
 			occurrences.set(ex.id, occurrence + 1);
-			out.push({ ex, sg: computeSuggestion(ex, last, { readiness: recovery.current?.band, plannedSets: te.plannedSets, occurrence, planEditedAt: te.targetsEditedAt }) });
+			out.push({ ex, sg: computeSuggestion(ex, last, { readiness: recovery.current?.band, plannedSets: te.plannedSets, occurrence, planEditedAt: te.targetsEditedAt, elsewhere }) });
 		}
 		rows = out;
 	});
@@ -65,7 +68,7 @@
 							<div style="flex:1;min-width:0">
 								<div class="ex-name" style="font-size:calc(var(--dt-base)*14.5/17)">{r.ex.name}</div>
 								<div class="lasttime" style="margin-top:3px">
-									{r.sg ? `last: ${r.sg.last} · ${r.sg.planChanged ? 'plan changed since' : r.sg.hit ? 'hit target' : 'missed — aim again'}` : 'no history yet'}
+									{r.sg ? `last: ${suggestionLastLabel(r.sg)} · ${suggestionVerdict(r.sg, 'review')}` : 'no history yet'}
 								</div>
 							</div>
 							<span class="setcheck {r.sg?.hit ? 'done' : ''}" style="width:24px;height:24px">

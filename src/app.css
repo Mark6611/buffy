@@ -801,6 +801,41 @@ a.chip:active {
   color: var(--ink-3);
   margin-top: 2px;
 }
+/* The workout's gym: one quiet, full-width row above the first exercise. A real
+   44pt target — it is tapped mid-workout — but visually no heavier than a caption. */
+.gym-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  margin: 0 0 6px;
+  padding: 0 2px;
+  /* a bare <button>: the global reset covers font and colour only */
+  background: none;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+  font-size: calc(var(--dt-base) * 13 / 17);
+  color: var(--ink-2);
+}
+.gym-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+.gym-row-act {
+  flex-shrink: 0;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+/* Settings → Gyms: a card row that is a button. */
+button.gym-manage {
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
 .setup-note {
   display: inline-flex;
   align-items: center;

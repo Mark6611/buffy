@@ -1118,3 +1118,133 @@ describe('adding an exercise mid-workout primes blank cells from the last sessio
 		expect(workout.suggestions).toEqual([null]);
 	});
 });
+
+describe('gyms', () => {
+	const row: Exercise = {
+		id: 'row', name: 'Seated Cable Row', equipment: 'cable', primaryMuscles: ['Back'], secondaryMuscles: [],
+		trackingType: 'weight_reps', loadType: 'total', defaultTargetReps: 8, weightStep: 5, defaultRestSec: 60
+	};
+	const bench: Exercise = { ...row, id: 'bench', name: 'Bench Press', equipment: 'barbell', weightStep: 2.5 };
+	const done = (id: string, day: number, gym: string | undefined, exerciseId: string, weight: number): WorkoutSession => ({
+		id, gym, sourceTemplateId: 'tpl-1',
+		startedAt: `2026-06-${String(day).padStart(2, '0')}T08:00:00.000Z`,
+		endedAt: `2026-06-${String(day).padStart(2, '0')}T09:00:00.000Z`,
+		exercises: [{ exerciseId, sets: [0, 1].map((index) => ({ index, completed: true, weight, reps: 8 })) }]
+	});
+	const history = [
+		done('home-row', 1, 'Home', 'row', 40),
+		done('jetts-row', 5, 'Jetts', 'row', 25),
+		done('jetts-bench', 6, 'Jetts', 'bench', 60),
+		done('home-bench', 3, 'Home', 'bench', 55)
+	];
+	const template = (gym?: string): Template => ({
+		id: 'tpl-1', name: 'Pull', gym, groups: [], createdAt: '', updatedAt: '',
+		exercises: [
+			{ exerciseId: 'row', plannedSets: [0, 1].map(() => ({ targetWeight: 40, targetReps: 8 })) },
+			{ exerciseId: 'bench', plannedSets: [0, 1].map(() => ({ targetWeight: 55, targetReps: 8 })) }
+		]
+	});
+	const gymAware = () =>
+		vi.spyOn(h.repo, 'lastSessionForExercise').mockImplementation((async (id: string, opts: { gym?: string } = {}) =>
+			[...history]
+				.sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+				.find((s) => (opts.gym === undefined || s.gym?.toLowerCase() === opts.gym.toLowerCase()) && s.exercises.some((e) => e.exerciseId === id))) as never);
+	const weights = (i: number) => workout.session!.exercises[i].sets.map((set) => set.weight);
+
+	beforeEach(() => {
+		h.exercises.push(row, bench);
+	});
+	afterEach(() => {
+		h.settings.current.autoProgression = false;
+		vi.restoreAllMocks();
+	});
+
+	it('a workout starts at its template\'s gym and reads a cable exercise from that gym only', async () => {
+		const lookup = gymAware();
+		h.template.value = template('Home');
+		await workout.startFromTemplate('tpl-1');
+		expect(workout.session!.gym).toBe('Home');
+		// the cable row: Home's 40, not the more recent 25 from Jetts
+		expect(workout.suggestions[0]?.last).toBe('8×40kg');
+		expect(workout.suggestions[0]?.elsewhere).toBeUndefined();
+		// the barbell is the same bar everywhere: the latest session anywhere
+		expect(workout.suggestions[1]?.last).toBe('8×60kg');
+		expect(lookup.mock.calls.filter((c) => (c as unknown[])[0] === 'bench').every((c) => (c as unknown[])[1] === undefined)).toBe(true);
+	});
+
+	it('a template with no gym starts a workout with none, exactly as before', async () => {
+		gymAware();
+		h.template.value = template(undefined);
+		await workout.startFromTemplate('tpl-1');
+		expect(workout.session!.gym).toBeUndefined();
+		expect('gym' in workout.session!).toBe(false);
+		expect(workout.suggestions[0]?.last).toBe('8×25kg'); // most recent anywhere
+	});
+
+	it('moving the workout to another gym re-reads and re-fills the cable exercise, not the barbell', async () => {
+		gymAware();
+		h.template.value = template('Home');
+		h.settings.current.autoProgression = true;
+		await workout.startFromTemplate('tpl-1');
+		expect(weights(0)).toEqual([40, 40]); // Home's plan
+		workout.session!.exercises[1].sets[0].weight = 57.5; // typed on the bar
+		await workout.setGym('  jetts ');
+		expect(workout.session!.gym).toBe('jetts');
+		// history at Jetts is 25 for every rep; the plan's 40 was Home's and is no floor here
+		expect(workout.suggestions[0]?.last).toBe('8×25kg');
+		expect(weights(0)).toEqual([30, 30]);
+		expect(weights(1)).toEqual([57.5, 55]); // the barbell rows were not touched
+		// and back: Home's history, Home's plan as the floor
+		await workout.setGym('Home');
+		expect(workout.suggestions[0]?.last).toBe('8×40kg');
+		expect(weights(0)).toEqual([45, 45]);
+	});
+
+	it('fills without a step when auto-progression is off, and never rewrites a logged set', async () => {
+		gymAware();
+		h.template.value = template('Home');
+		await workout.startFromTemplate('tpl-1');
+		workout.toggleSet(0, 0); // set 1 of the row logged at 40
+		await workout.setGym('Jetts');
+		expect(workout.session!.exercises[0].sets[0]).toMatchObject({ completed: true, weight: 40 });
+		expect(workout.session!.exercises[0].sets[1].weight).toBe(25);
+	});
+
+	it('at a gym never trained at, shows the other gym\'s numbers as a start and leaves the rows alone', async () => {
+		gymAware();
+		h.template.value = template('Home');
+		h.settings.current.autoProgression = true;
+		await workout.startFromTemplate('tpl-1');
+		await workout.setGym('Hotel Gym');
+		const sg = workout.suggestions[0]!;
+		expect(sg.elsewhere).toBe('Jetts'); // the latest session anywhere
+		expect(sg.stepLabel).toBe('first time here');
+		expect(sg.nextSets?.map((s) => s.weight)).toEqual([25, 25]);
+		expect(weights(0)).toEqual([40, 40]); // not overwritten with a guess
+		// clearing the gym goes back to "most recent anywhere"
+		await workout.setGym(undefined);
+		expect('gym' in workout.session!).toBe(false);
+		expect(workout.suggestions[0]?.elsewhere).toBeUndefined();
+		expect(workout.suggestions[0]?.last).toBe('8×25kg');
+	});
+
+	it('re-spelling the same gym changes the name and nothing else', async () => {
+		const lookup = gymAware();
+		h.template.value = template('Home');
+		await workout.startFromTemplate('tpl-1');
+		const calls = lookup.mock.calls.length;
+		await workout.setGym('HOME');
+		expect(workout.session!.gym).toBe('HOME');
+		expect(lookup.mock.calls.length).toBe(calls);
+	});
+
+	it('the gym is saved with the finished workout', async () => {
+		gymAware();
+		h.template.value = template('Home');
+		await workout.startFromTemplate('tpl-1');
+		workout.toggleSet(0, 0);
+		await workout.finish();
+		expect((h.upserted.at(-1) as WorkoutSession).gym).toBe('Home');
+	});
+});
+

@@ -369,6 +369,29 @@ middle). Nothing you can tap should sit on the fold.
   workout ("new plan"), then builds again. *Check:* the **Next target** tile in an
   exercise's history shows a value for template exercises.
 
+## Next build — gyms (not on TestFlight yet)
+- **Give a template its gym.** Template → Edit → **GYM**: type a name, or tap one you
+  have used. Its past workouts that name no gym are tagged with it. The gym shows on the
+  home card, the template page and in History.
+- **Machines and cables remember each gym.** Start that template: the workout shows its
+  gym in a row at the top, and a machine or cable exercise says "Last …" from THAT gym.
+  Barbells, dumbbells and bodyweight are unchanged — one history everywhere.
+- **Same routine, another gym.** Tap the gym row → pick or type the other gym → Done.
+  Machine and cable rows you have not logged yet switch to your last numbers there
+  (plus the step, if auto-progression is on); logged sets and free-weight rows do not
+  move. *Check:* at a gym you have never trained at it says "first time at this gym" and
+  leaves the numbers for you to type.
+- **Finishing at the other gym does not touch the template's weights.** If only the
+  weights differ, no "update template?" sheet appears. "Save as a new template" makes a
+  template that belongs to the gym you were at.
+- **History for an exercise** on a machine or cable offers **This gym / All gyms**.
+- **Settings → Gyms** (appears once you have one): rename, merge two spellings, or
+  remove a gym from everything that names it.
+- A workout's gym can be corrected afterwards: History → the workout → **Edit workout**.
+- If you never set a gym, nothing changes anywhere.
+- *One thing to decide on the phone:* a quick log starts at the gym you last trained
+  at. Say if you would rather it started with no gym.
+
 ## Open questions for you
 - iCloud toggle in build 6: does it now show "unavailable" instead of crashing? (It should.)
 - Anything off in the Live Activity styling (color, layout, what it shows, button placement)?

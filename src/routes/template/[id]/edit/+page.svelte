@@ -7,9 +7,15 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import Thumb from '$lib/components/Thumb.svelte';
+	import GymPicker from '$lib/components/GymPicker.svelte';
+	import { loadKnownGyms } from '$lib/gymList';
+	import type { KnownGym } from '$lib/gyms';
 
 	const id = $derived($page.params.id ?? '');
 	onMount(() => editor.load(id));
+	// Gyms already in use, offered as one-tap choices. A failed read just means typing it.
+	let gyms = $state<KnownGym[]>([]);
+	onMount(() => { loadKnownGyms().then((g) => (gyms = g)).catch(() => {}); });
 	const draft = $derived(editor.draft);
 
 	function numOrUndef(v: string): number | undefined {
@@ -74,6 +80,16 @@
 					placeholder="Template name"
 					bind:value={draft.name}
 				/>
+
+				<div style="margin-bottom:20px">
+					<GymPicker
+						label="GYM"
+						id="template-gym"
+						{gyms}
+						hint="Machine and cable weights are kept per gym. Past workouts from this template that name no gym are tagged with it too."
+						bind:value={() => draft.gym ?? '', (v) => (draft.gym = v)}
+					/>
+				</div>
 
 				<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
 					<span class="h-sec">Exercises · {draft.exercises.length}</span>

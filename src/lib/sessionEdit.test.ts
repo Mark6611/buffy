@@ -319,3 +319,25 @@ describe('a draft recovered in another time zone', () => {
 		expect(resetDraftTimesForZone(recovered, original, undefined, 'Asia/Bangkok')).toBe(true);
 	});
 });
+
+describe('the gym a workout was done at', () => {
+	it('sets, re-spells and clears it, and leaves it alone when untouched', () => {
+		const original = session();
+		expect('gym' in edit(original, (draft) => { draft.note = 'x'; })).toBe(false);
+		const tagged = edit(original, (draft) => { draft.gym = '  Jetts   Asok '; });
+		expect(tagged.gym).toBe('Jetts Asok');
+		expect(tagged.calories).toEqual(original.calories); // not a time change: health kept
+		const cleared = edit({ ...original, gym: 'Jetts Asok' }, (draft) => { draft.gym = '   '; });
+		expect('gym' in cleared).toBe(false);
+		expect(edit({ ...original, gym: 'Jetts Asok' }, (draft) => { draft.note = 'x'; }).gym).toBe('Jetts Asok');
+	});
+	it('is part of the conflict fingerprint and of a valid cached draft', () => {
+		const original = session();
+		expect(sessionEditFingerprint({ ...original, gym: 'Home' })).not.toBe(sessionEditFingerprint(original));
+		const draft = createSessionEditDraft(original);
+		expect(isSessionEditDraft(draft)).toBe(true);
+		const { gym: _gym, ...withoutGym } = draft;
+		expect(isSessionEditDraft(withoutGym)).toBe(false); // an older cached draft is rebuilt, not trusted
+	});
+});
+

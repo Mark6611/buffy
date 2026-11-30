@@ -66,7 +66,27 @@ export interface Repository {
     patch: (fresh: WorkoutSession) => WorkoutSession | null
   ): Promise<WorkoutSession | null>;
   /** most recent session that logged this exercise — powers auto-progression "last time" anchors */
-  lastSessionForExercise(exerciseId: ID): Promise<WorkoutSession | undefined>;
+  /**
+   * The most recent FINISHED session that logged this exercise. With `gym`, only
+   * sessions at that gym count (names compare by gymKey) and there is NO fallback —
+   * the caller decides what "never trained here" means (gyms.ts lastTimeFor).
+   */
+  lastSessionForExercise(exerciseId: ID, opts?: { gym?: string }): Promise<WorkoutSession | undefined>;
+
+  // --- gyms (a name carried by templates and sessions; there is no gym table) ---
+  /**
+   * Give every live session and template at `from` the name `to` — a rename, a merge
+   * into an existing gym, or (with `to` undefined) removing the tag. Returns how many
+   * records changed. Each one is restamped, so the change syncs like any other edit;
+   * health fields on a session are left exactly as they are.
+   */
+  renameGym(from: string, to: string | undefined): Promise<{ sessions: number; templates: number }>;
+  /**
+   * Tag the finished sessions that were started from this template and name NO gym
+   * yet. Called when a template is given a gym, so its history is "at this gym" from
+   * day one. Sessions that already name a gym are never changed. Returns the count.
+   */
+  tagTemplateSessions(templateId: ID, gym: string): Promise<number>;
 
   // --- body weight (Trends chart) ---
   // LOCAL-ONLY: body weight is health data, so it never syncs to iCloud (5.1.3(ii)).

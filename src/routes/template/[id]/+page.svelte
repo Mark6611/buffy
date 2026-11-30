@@ -143,6 +143,7 @@
 				<div style="margin-bottom:8px">
 					<MetaStat icon="clock">{durationLabel(td.estDurationSec)}</MetaStat>
 					<MetaStat icon="body">{td.muscles.join(', ')}</MetaStat>
+					{#if tpl.gym}<MetaStat icon="pin">{tpl.gym}</MetaStat>{/if}
 				</div>
 
 				<div style="display:flex;gap:7px;flex-wrap:wrap;margin:6px 0 22px">

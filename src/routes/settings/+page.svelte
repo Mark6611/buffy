@@ -13,12 +13,79 @@
 	import TopBar from '$lib/components/TopBar.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import Icon from '$lib/components/Icon.svelte';
+	import { loadKnownGyms } from '$lib/gymList';
+	import { GYM_NAME_MAX, normalizeGym, sameGym, type KnownGym } from '$lib/gyms';
 	let syncing = $state(false);
 	let syncMessage = $state('');
 	let lastSync = $state<string | null>(null);
 
+	// ── Gyms: rename, merge or remove one. A gym is only a name on templates and
+	// workouts ($lib/gyms), so each of these rewrites the records that carry it.
+	let gyms = $state<KnownGym[]>([]);
+	let gymEdit = $state<KnownGym | null>(null);
+	let gymName = $state('');
+	let gymBusy = $state(false);
+	let gymError = $state('');
+	async function refreshGyms() {
+		try {
+			gyms = await loadKnownGyms();
+		} catch {
+			/* the section simply stays as it was */
+		}
+	}
+	function openGym(gym: KnownGym) {
+		gymEdit = gym;
+		gymName = gym.name;
+		gymError = '';
+	}
+	/** Another gym the typed name already belongs to — saving would merge into it. */
+	const gymMergeTarget = $derived.by(() => {
+		const editing = gymEdit;
+		if (!editing) return null;
+		for (const gym of gyms) {
+			if (sameGym(gym.name, editing.name)) continue;
+			if (sameGym(gym.name, gymName)) return gym;
+		}
+		return null;
+	});
+	function gymUse(gym: KnownGym): string {
+		const parts: string[] = [];
+		if (gym.sessions) parts.push(`${gym.sessions} ${gym.sessions === 1 ? 'workout' : 'workouts'}`);
+		if (gym.templates) parts.push(`${gym.templates} ${gym.templates === 1 ? 'template' : 'templates'}`);
+		return parts.join(' · ');
+	}
+	async function changeGym(to: string | undefined) {
+		const editing = gymEdit;
+		if (!editing || gymBusy) return;
+		gymBusy = true;
+		gymError = '';
+		try {
+			await getRepository().renameGym(editing.name, to);
+			gymEdit = null;
+			await refreshGyms();
+		} catch (e) {
+			gymError = e instanceof Error ? e.message : 'Could not update this gym. Try again.';
+		} finally {
+			gymBusy = false;
+		}
+	}
+	function saveGymName() {
+		const next = normalizeGym(gymName);
+		if (!next) {
+			gymError = 'Give the gym a name, or remove it below.';
+			return;
+		}
+		void changeGym(next);
+	}
+	function removeGym() {
+		const editing = gymEdit;
+		if (!editing) return;
+		if (confirm(`Remove "${editing.name}" from ${gymUse(editing)}? The workouts and templates stay; they just no longer name a gym.`)) void changeGym(undefined);
+	}
+
 	onMount(() => {
 		settings.load();
+		void refreshGyms();
 		lastSync = localStorage.getItem(LAST_CLOUD_SYNC_KEY);
 		void countSampleSessions();
 	});
@@ -394,6 +461,22 @@
 				</div>
 			{/if}
 
+			{#if gyms.length}
+				<div>
+					<h2 class="h-sec" style="margin-bottom:8px">Gyms</h2>
+					<div class="card">
+						{#each gyms as gym, i (gym.name)}
+							{#if i > 0}<div class="divider"></div>{/if}
+							<button class="row gym-manage" type="button" style="justify-content:space-between;width:100%;text-align:left;gap:12px" onclick={() => openGym(gym)} aria-label={`${gym.name}, ${gymUse(gym)}. Rename or remove`}>
+								<span style="min-width:0"><span style="display:block;font-weight:500;overflow-wrap:anywhere">{gym.name}</span><span class="txt-sm">{gymUse(gym)}</span></span>
+								<Icon name="chevR" size={18} color="var(--ink-3)" />
+							</button>
+						{/each}
+					</div>
+					<p class="txt-sm" style="margin:8px 4px 0">Machine and cable exercises keep a separate history at each gym. Set a gym on a template, or from the workout screen.</p>
+				</div>
+			{/if}
+
 			<div>
 				<h2 class="h-sec" style="margin-bottom:8px">Data</h2>
 				<div class="card">
@@ -432,6 +515,28 @@
 			</div>
 		</div>
 	</div>
+
+	{#if gymEdit}
+		<button class="sheet-backdrop" aria-label="Cancel" onclick={() => (gymEdit = null)} disabled={gymBusy}></button>
+		<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="gym-edit-title" tabindex="-1" use:autofocusNode>
+			<div class="sheet-grip" aria-hidden="true"></div>
+			<div class="h-card" id="gym-edit-title" style="font-size:calc(var(--dt-base)*19/17);margin-bottom:6px">Edit gym</div>
+			<div class="txt" style="margin-bottom:14px">Used by {gymUse(gymEdit)}. Renaming updates all of them.</div>
+			<label for="gym-edit-name" class="txt-sm" style="display:block;margin-bottom:6px">Name</label>
+			<input id="gym-edit-name" class="inp" type="text" maxlength={GYM_NAME_MAX} autocapitalize="words" autocomplete="off" enterkeyhint="done" style="width:100%;min-height:46px;padding:10px 12px;text-align:left;font-family:var(--font-ui);font-size:max(16px,var(--dt-base))" bind:value={gymName} />
+			{#if gymMergeTarget}
+				<div class="txt-sm" role="status" style="margin-top:8px">You already have “{gymMergeTarget.name}”. Saving merges this gym into it.</div>
+			{/if}
+			{#if gymError}
+				<div class="txt-sm" role="alert" style="margin-top:8px;color:var(--warn)">{gymError}</div>
+			{/if}
+			<div style="display:flex;gap:10px;margin-top:16px">
+				<Button variant="bordered" style="flex:1" onclick={() => (gymEdit = null)} disabled={gymBusy}>Cancel</Button>
+				<Button style="flex:1.3" onclick={saveGymName} disabled={gymBusy}>{gymBusy ? 'Saving…' : gymMergeTarget ? 'Merge' : 'Save'}</Button>
+			</div>
+			<Button variant="plain" full style="margin-top:10px;color:var(--warn)" onclick={removeGym} disabled={gymBusy}>Remove this gym</Button>
+		</div>
+	{/if}
 
 	{#if confirmSample}
 		<button class="sheet-backdrop" aria-label="Cancel" onclick={() => (confirmSample = false)}></button>

@@ -7,6 +7,7 @@ import type { Exercise, LoggedExercise, LoggedSet, PlannedSet, WorkoutSession } 
 import { settings } from './settings.svelte';
 import { applySuggestion, computeSuggestion, topCompletedLoad, type Suggestion } from '$lib/progression';
 import { recovery } from './recovery.svelte';
+import { isGymScoped, lastTimeFor, lastUsedGym, normalizeGym, planWeightsApply, sameGym } from '$lib/gyms';
 import {
 	haptic,
 	keepAwake,
@@ -63,6 +64,35 @@ export type StartResult =
 /** Outcome of finish(). `nothing-logged` does NOT discard: cancel() wipes the
  *  resume snapshot and the session note, so the caller has to confirm first. */
 export type FinishResult = { status: 'saved'; id: string } | { status: 'nothing-logged' } | { status: 'empty' };
+
+/**
+ * "Last time" and the suggestion for one exercise in a workout at `gym`. A machine or
+ * cable exercise reads the latest session AT THAT GYM (gyms.ts); when the workout is
+ * at a different gym than the template's own, the template's weights are another
+ * gym's and are left out — its reps, holds and rest still apply.
+ */
+async function suggestAtGym(
+	ex: Exercise,
+	gym: string | undefined,
+	plan: { plannedSets?: readonly PlannedSet[]; planEditedAt?: string; templateGym?: string; occurrence: number; hold?: boolean }
+): Promise<{ last: WorkoutSession | undefined; suggestion: Suggestion | null }> {
+	const repo = getRepository();
+	const { last, elsewhere } = await lastTimeFor((id, opts) => repo.lastSessionForExercise(id, opts), ex, gym);
+	const weightsApply = planWeightsApply(ex, plan.templateGym, gym);
+	const plannedSets = plan.plannedSets && !weightsApply
+		? plan.plannedSets.map((ps) => ({ ...ps, targetWeight: undefined }))
+		: plan.plannedSets;
+	const suggestion = computeSuggestion(ex, last, {
+		readiness: recovery.current?.band,
+		plannedSets,
+		occurrence: plan.occurrence,
+		// a hand edit of the template's targets is about ITS gym's numbers
+		planEditedAt: weightsApply ? plan.planEditedAt : undefined,
+		elsewhere,
+		hold: plan.hold
+	});
+	return { last, suggestion };
+}
 
 class WorkoutStore {
 	session = $state<WorkoutSession | null>(null);
@@ -237,12 +267,13 @@ class WorkoutStore {
 		// so turning the setting off doesn't also blank the last-session readout.
 		const sugg: (Suggestion | null)[] = [];
 		const occurrences = new Map<string, number>();
+		// A workout starts at its template's gym; the gym row on the workout screen moves it.
+		const gym = normalizeGym(tpl.gym);
 		if (settings.current.autoProgression) await recovery.refresh(); // suggestions must see today's band, not last view's
 		for (const [i, ex] of meta.entries()) {
-			const last = await repo.lastSessionForExercise(ex.id);
 			const occurrence = occurrences.get(ex.id) ?? 0;
 			occurrences.set(ex.id, occurrence + 1);
-			const sg = computeSuggestion(ex, last, { readiness: recovery.current?.band, plannedSets: plans[i], occurrence, planEditedAt: planEdits[i] });
+			const { suggestion: sg } = await suggestAtGym(ex, gym, { plannedSets: plans[i], planEditedAt: planEdits[i], templateGym: gym, occurrence });
 			sugg.push(sg);
 			if (sg && applySuggestions && settings.current.autoProgression) applySuggestion(exercises[i].sets, sg);
 		}
@@ -257,6 +288,7 @@ class WorkoutStore {
 			title: tpl.name,
 			exercises
 		};
+		if (gym) this.session.gym = gym;
 		this.resetTimerState();
 		this.setActiveToFirstIncomplete();
 		this.nowMs = Date.now();
@@ -291,6 +323,16 @@ class WorkoutStore {
 			await settings.load();
 		} catch {
 			/* keep DEFAULT_SETTINGS — the workout is already live */
+		}
+		// A quick log has no template to say where it is: start at the gym last trained
+		// at (the gym row on the workout screen changes it). Best-effort, and only while
+		// this is still the same workout and nothing has set a gym in the meantime.
+		const started = this.session;
+		try {
+			const gym = lastUsedGym(await getRepository().listSessions());
+			if (gym && this.session === started && !this.session.gym) this.session.gym = gym;
+		} catch {
+			/* no gym is a perfectly good workout */
 		}
 		return { ok: true, skippedExerciseIds: [] };
 	}
@@ -376,11 +418,11 @@ class WorkoutStore {
 				sugg.set(le, null);
 				continue;
 			}
-			const last = await repo.lastSessionForExercise(ex.id);
 			const occurrence = occurrences.get(ex.id) ?? 0;
 			occurrences.set(ex.id, occurrence + 1);
-			const plan = plans[occurrence]?.plannedSets;
-			sugg.set(le, computeSuggestion(ex, last, { readiness: recovery.current?.band, plannedSets: plan, occurrence, planEditedAt: plans[occurrence]?.targetsEditedAt }));
+			const te = plans[occurrence];
+			const { suggestion } = await suggestAtGym(ex, s.gym, { plannedSets: te?.plannedSets, planEditedAt: te?.targetsEditedAt, templateGym: tpl?.gym, occurrence });
+			sugg.set(le, suggestion);
 		}
 		if (this.session !== s) return;
 		// The user can reorder, swap or remove rows while repository reads await.
@@ -489,15 +531,19 @@ class WorkoutStore {
 	 *  With `prime` (the LoggedExercise the add/swap just created), its blank cells
 	 *  are filled from that same last session. */
 	private async hydrateSuggestionFor(ex: Exercise, prime?: LoggedExercise) {
-		const last = await getRepository().lastSessionForExercise(ex.id);
+		const gym = this.session?.gym;
+		const before = this.session?.exercises.indexOf(prime as LoggedExercise) ?? -1;
+		const occurrenceBefore = before < 0 ? 0 : this.session!.exercises.slice(0, before).filter((le) => le.exerciseId === ex.id).length;
+		const { last, suggestion } = await suggestAtGym(ex, gym, { occurrence: occurrenceBefore });
 		// Removed or swapped away while the lookup was in flight: leave no trace.
 		// removeExercise/swapExercise deleted this entry on purpose; re-creating it
 		// here would resurrect a readout for an exercise no longer on screen.
 		if (!prime) return;
 		const index = this.session?.exercises.indexOf(prime) ?? -1;
 		if (index < 0) return;
-		const occurrence = this.session!.exercises.slice(0, index).filter((le) => le.exerciseId === ex.id).length;
-		this.suggestions[index] = computeSuggestion(ex, last, { readiness: recovery.current?.band, occurrence });
+		// the gym was changed while the lookup was in flight: setGym's own pass owns the row
+		if (!sameGym(this.session?.gym, gym)) return;
+		this.suggestions[index] = suggestion;
 		if (prime && last) this.primeFromLast(ex, prime, last);
 	}
 
@@ -522,6 +568,71 @@ class WorkoutStore {
 			if (s.completed) continue;
 			if (top.weight != null && s.weight == null) s.weight = top.weight;
 			if (top.durationSec != null && s.durationSec == null) s.durationSec = top.durationSec;
+		}
+	}
+
+	/**
+	 * Say where this workout is happening. Machine and cable exercises then take their
+	 * "last time" and next target from THAT gym, and their unlogged sets are re-filled
+	 * to match — the numbers already in those rows were another gym's:
+	 *  - trained here before → what was lifted here (plus the step, with auto-progression);
+	 *  - never here, but it is the template's own gym → the template's weights;
+	 *  - never here and not the template's gym → left as they are, to be typed.
+	 * A logged set is a record and is never touched. Free weights are the same
+	 * everywhere and are not touched either.
+	 */
+	async setGym(name: string | undefined) {
+		const s = this.session;
+		if (!s) return;
+		const next = normalizeGym(name);
+		if (s.gym === next) return;
+		const moved = !sameGym(s.gym, next);
+		if (next) s.gym = next;
+		else delete s.gym;
+		if (!moved) return; // a re-spelling of the same gym: nothing to recompute
+		const rows = [...s.exercises];
+		const metaOf = new Map(rows.map((le, i) => [le, this.meta[i]]));
+		const repo = getRepository();
+		let tpl: Awaited<ReturnType<typeof repo.getTemplate>>;
+		try {
+			await settings.load();
+			tpl = s.sourceTemplateId ? await repo.getTemplate(s.sourceTemplateId) : undefined;
+		} catch {
+			return; // the gym is set; the readouts catch up on the next hydrate
+		}
+		const occurrences = new Map<string, number>();
+		for (const le of rows) {
+			const ex = metaOf.get(le);
+			const occurrence = occurrences.get(le.exerciseId) ?? 0;
+			occurrences.set(le.exerciseId, occurrence + 1);
+			if (!ex || !isGymScoped(ex)) continue;
+			const plans = tpl?.exercises.filter((te) => te.exerciseId === ex.id) ?? [];
+			// Only pair a row with a plan when the pairing is certain (see hydrateMeta).
+			const paired = plans.length === rows.filter((row) => row.exerciseId === ex.id).length;
+			const te = paired ? plans[occurrence] : undefined;
+			const plan = { plannedSets: te?.plannedSets, planEditedAt: te?.targetsEditedAt, templateGym: tpl?.gym, occurrence };
+			let shown: Suggestion | null;
+			let fill: Suggestion | null;
+			try {
+				shown = (await suggestAtGym(ex, next, plan)).suggestion;
+				// With auto-progression off the rows start where last time ended, with no step.
+				fill = settings.current.autoProgression ? shown : (await suggestAtGym(ex, next, { ...plan, hold: true })).suggestion;
+			} catch {
+				continue;
+			}
+			// Finished, cancelled, or moved to yet another gym while reading: that pass owns it.
+			if (this.session !== s || s.gym !== next) return;
+			const index = s.exercises.indexOf(le);
+			if (index < 0) continue; // removed or swapped away meanwhile
+			this.suggestions[index] = shown;
+			if (fill && fill.elsewhere === undefined) {
+				applySuggestion(le.sets, fill);
+			} else if (te && planWeightsApply(ex, tpl?.gym, next)) {
+				for (const set of le.sets) {
+					const planned = te.plannedSets[set.index]?.targetWeight;
+					if (!set.completed && planned != null) set.weight = planned;
+				}
+			}
 		}
 	}
 

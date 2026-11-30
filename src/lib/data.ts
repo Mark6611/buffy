@@ -104,7 +104,9 @@ export async function exportCSV() {
 	const [sessions, exAll] = await Promise.all([repo.listSessions(), repo.listExercises()]);
 	const byId = new Map(exAll.map((e) => [e.id, e]));
 	const rows: string[] = [
-		'date,workout,exercise,equipment,set,reps,weight_kg,per_side,duration_s,rest_s,volume_kg'
+		// `gym` is LAST on purpose: a new column at the end does not shift the ones a
+		// spreadsheet already reads by position.
+		'date,workout,exercise,equipment,set,reps,weight_kg,per_side,duration_s,rest_s,volume_kg,gym'
 	];
 	for (const s of sessions) {
 		for (const le of s.exercises) {
@@ -122,7 +124,8 @@ export async function exportCSV() {
 						set.perSide ? 'y' : '',
 						n(set.durationSec),
 						n(set.restTakenSec),
-						String(Math.round(setVolume(set)))
+						String(Math.round(setVolume(set))),
+						csv(s.gym ?? '')
 					].join(',')
 				);
 			});

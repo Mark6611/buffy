@@ -28,20 +28,23 @@ const server = await new Promise((res) => {
 
 const NOW = Date.now(), day = 86_400_000;
 const EX = 'b1', TPL = 't1';
+// A long gym name everywhere a gym shows: the workout's gym row, the picker's chips in
+// the template and workout editors, the Settings section and each "· gym" line.
+const GYM = 'Fitness First Platinum Asok Tower';
 const SEED = {
 	exercises: [
 		{ id: EX, name: 'Barbell Bench Press', equipment: 'barbell', primaryMuscles: ['Chest'], secondaryMuscles: [], trackingType: 'weight_reps', loadType: 'total', defaultRestSec: 120, weightStep: 2.5, updatedAt: new Date(NOW - 30 * day).toISOString() },
 		{ id: 'row1', name: 'Rowing Machine', equipment: 'cardio', primaryMuscles: ['Full Body'], secondaryMuscles: [], trackingType: 'cardio', loadType: 'total', cardioMetric: 'distance', defaultRestSec: 120, updatedAt: new Date(NOW - 30 * day).toISOString() }
 	],
-	templates: [{ id: TPL, name: 'Push Day', exercises: [
+	templates: [{ id: TPL, name: 'Push Day', gym: GYM, exercises: [
 		{ exerciseId: EX, plannedSets: [{ targetReps: 8, targetWeight: 82.5, targetRestSec: 120 }, { targetReps: 8, targetWeight: 82.5, targetRestSec: 120 }] },
 		{ exerciseId: 'row1', plannedSets: [{ targetTimeSec: 480, targetDistanceMeters: 2000, targetRestSec: 120 }] }
 	], groups: [], createdAt: new Date(NOW - 30 * day).toISOString(), updatedAt: new Date(NOW - 5 * day).toISOString() }],
-	sessions: [{ id: 's1', startedAt: new Date(NOW - 2 * day).toISOString(), endedAt: new Date(NOW - 2 * day + 3600e3).toISOString(), sourceTemplateId: TPL, title: 'Push Day', exercises: [{ exerciseId: EX, sets: [{ index: 0, completed: true, weight: 82.5, reps: 8, rpe: 8 }] }], updatedAt: new Date(NOW - 2 * day).toISOString() }],
+	sessions: [{ id: 's1', startedAt: new Date(NOW - 2 * day).toISOString(), endedAt: new Date(NOW - 2 * day + 3600e3).toISOString(), sourceTemplateId: TPL, title: 'Push Day', gym: GYM, exercises: [{ exerciseId: EX, sets: [{ index: 0, completed: true, weight: 82.5, reps: 8, rpe: 8 }] }], updatedAt: new Date(NOW - 2 * day).toISOString() }],
 	bodyweights: [{ id: 'bw1', at: new Date(NOW - day).toISOString(), kg: 81.4 }],
 	settings: { id: 'singleton', defaultRestSec: 120, autoProgression: true, increments: { barbell: 2.5, dumbbellPerSide: 1, machinePin: 5 }, hapticAtRestEnd: true, trackRpe: true, writeToHealth: false, readRecoveryFromHealth: false, cloudSyncEnabled: false }
 };
-const ACTIVE = { session: { id: 'e1', startedAt: new Date(NOW - 18 * 60e3).toISOString(), sourceTemplateId: TPL, title: 'Push Day', exercises: [{ exerciseId: EX, sets: [{ index: 0, completed: true, weight: 82.5, reps: 8, rpe: 8 }, { index: 1, completed: false, weight: 82.5, reps: 8 }] }] }, plannedRest: [[120, 120]], activeEx: 0, activeSet: 1, restRunning: true, restSeedSec: 120, restForSet: { ex: 0, set: 0 }, restStartedAtMs: NOW - 33e3, restAccumSec: 0 };
+const ACTIVE = { session: { id: 'e1', startedAt: new Date(NOW - 18 * 60e3).toISOString(), sourceTemplateId: TPL, title: 'Push Day', gym: GYM, exercises: [{ exerciseId: EX, sets: [{ index: 0, completed: true, weight: 82.5, reps: 8, rpe: 8 }, { index: 1, completed: false, weight: 82.5, reps: 8 }] }] }, plannedRest: [[120, 120]], activeEx: 0, activeSet: 1, restRunning: true, restSeedSec: 120, restForSet: { ex: 0, set: 0 }, restStartedAtMs: NOW - 33e3, restAccumSec: 0 };
 
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 414, height: 896 }, deviceScaleFactor: 2, colorScheme: 'light', serviceWorkers: 'block' });

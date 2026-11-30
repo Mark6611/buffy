@@ -17,6 +17,13 @@ export interface Suggestion {
 	/** The plan's targets were edited after the last session, so `nextSets` is the
 	 *  plan exactly as written: that session was not an attempt at it. */
 	planChanged?: boolean;
+	/**
+	 * Set when "last time" was at ANOTHER gym: this exercise is tied to its gym's
+	 * equipment and has never been logged at the workout's gym (gyms.ts lastTimeFor).
+	 * Holds that gym's name, '' when the session names none. The numbers are a place to
+	 * start, lifted on different equipment — nothing is added to them.
+	 */
+	elsewhere?: string;
 }
 
 export interface SuggestionOpts {
@@ -33,6 +40,11 @@ export interface SuggestionOpts {
 	/** When this exercise's targets were last edited by hand in the template editor
 	 *  (TemplateExercise.targetsEditedAt). Later than the last session ⇒ the plan wins. */
 	planEditedAt?: string;
+	/** See Suggestion.elsewhere — pass LastTime.elsewhere straight through. */
+	elsewhere?: string;
+	/** Never add a step: return where to START (the plan as written, filled from what
+	 *  was lifted where it is blank). For filling rows when auto-progression is off. */
+	hold?: boolean;
 }
 
 /**
@@ -55,14 +67,34 @@ export function computeSuggestion(
 	const working = le.sets.filter((s) => s.completed);
 	if (!working.length) return null;
 
-	const strained = opts.readiness === 'strained';
-
 	if (ex.trackingType === 'cardio') return null;
+	if (opts.elsewhere !== undefined) return firstTimeHere(suggestFrom(ex, last, working, opts, true), opts.elsewhere);
+	return suggestFrom(ex, last, working, opts, opts.hold === true);
+}
+
+/** Another gym's numbers are shown as where to start; they earn and lose nothing here. */
+function firstTimeHere(sg: Suggestion | null, elsewhere: string): Suggestion | null {
+	if (!sg) return null;
+	return { ...sg, hit: false, heldForRecovery: false, planChanged: undefined, stepLabel: 'first time here', elsewhere };
+}
+
+function suggestFrom(
+	ex: Exercise,
+	last: WorkoutSession,
+	working: LoggedSet[],
+	opts: SuggestionOpts,
+	/** never add a step, whatever was hit (see firstTimeHere) */
+	frozen: boolean
+): Suggestion | null {
+	// Low recovery and a first time at this gym both mean "do not add load today".
+	const strained = opts.readiness === 'strained' || frozen;
 	if (opts.plannedSets) {
 		// ISO strings from toISOString() order lexically. No finish time ⇒ compare the start.
 		const lastAt = last.endedAt ?? last.startedAt;
 		const planWins = !!opts.planEditedAt && !!lastAt && opts.planEditedAt > lastAt;
-		return plannedSuggestion(ex, working, opts.plannedSets, strained, planWins);
+		// Frozen: the plan as written (it is this gym's plan, or its weights were already
+		// taken out by the caller), filled from the other gym only where it is blank.
+		return plannedSuggestion(ex, working, opts.plannedSets, strained, planWins || frozen);
 	}
 	if (ex.trackingType === 'time_hold') {
 		const lastDur = Math.max(...working.map((s) => s.durationSec ?? 0));
@@ -210,6 +242,20 @@ function meetsTarget(actual: number | undefined, target: number | undefined): bo
 function increased(value: number | undefined, step: number): number | undefined {
 	if (value == null || !Number.isFinite(value)) return undefined;
 	return Math.round((value + step) * 1000) / 1000;
+}
+
+/** "8×40kg", plus where it was lifted when that was another gym. */
+export function suggestionLastLabel(sg: Suggestion): string {
+	if (sg.elsewhere === undefined) return sg.last;
+	return sg.elsewhere === '' ? `${sg.last} elsewhere` : `${sg.last} at ${sg.elsewhere}`;
+}
+
+/** How last time went against its target, in the words the two screens use. */
+export function suggestionVerdict(sg: Suggestion, form: 'workout' | 'review'): string {
+	if (sg.elsewhere !== undefined) return form === 'workout' ? 'first time at this gym →' : 'first time at this gym';
+	if (sg.planChanged) return form === 'workout' ? 'plan changed →' : 'plan changed since';
+	if (sg.hit) return form === 'workout' ? 'hit target →' : 'hit target';
+	return form === 'workout' ? 'aim again' : 'missed — aim again';
 }
 
 /** The hand-set numbers auto-progression compares against, per planned set. */

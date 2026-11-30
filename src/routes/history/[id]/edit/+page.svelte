@@ -15,6 +15,9 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import Thumb from '$lib/components/Thumb.svelte';
 	import SessionEditSet from '$lib/components/SessionEditSet.svelte';
+	import GymPicker from '$lib/components/GymPicker.svelte';
+	import { loadKnownGyms } from '$lib/gymList';
+	import type { KnownGym } from '$lib/gyms';
 
 	const id = $derived($page.params.id ?? '');
 	const cacheKey = $derived(`buffy:historyEdit:${id}`);
@@ -112,6 +115,9 @@
 		}
 	}
 	onMount(() => { void load(); });
+	// Gyms already in use, as one-tap choices; a failed read just means typing the name.
+	let gyms = $state<KnownGym[]>([]);
+	onMount(() => { loadKnownGyms().then((g) => (gyms = g)).catch(() => {}); });
 	$effect(() => {
 		if (!loaded || leaving || !draft || !original) return;
 		if (!dirty) { clearCache(); return; }
@@ -309,6 +315,7 @@
 						<div class="card card-pad session-fields">
 							<label class="field"><span>Workout name</span><input class="inp title-input" type="text" placeholder="Workout" bind:value={draft.title} /></label>
 							<label class="field"><span>Workout notes</span><textarea class="inp" rows="2" placeholder="What would you like to remember?" bind:value={draft.note}></textarea></label>
+								<GymPicker label="Gym" id="session-gym" {gyms} bind:value={draft.gym} />
 							<details class="timing" bind:open={timingOpen}>
 								<summary><span>Date & duration</span><span class="mono">{duration}</span></summary>
 								<div class="time-fields">

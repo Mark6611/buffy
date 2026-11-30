@@ -8,12 +8,19 @@
 // So by default the history is THIS TEMPLATE's sessions only, where the numbers are
 // comparable; all workouts are the fallback (a template never run with this exercise
 // yet, a quick-log session) and an explicit choice otherwise.
+//
+// Since gyms exist (gyms.ts) the calibration question has a real answer: when the
+// caller passes `gym` — it does so for a machine or cable exercise in a workout that
+// names one — the comparable sessions are the ones AT THAT GYM, whichever template
+// they came from, and the narrow scope is 'gym' instead of 'template'. That is also
+// exactly the set of sessions the next target is computed from.
 import type { Exercise, ID, LoggedSet, WorkoutSession } from '$lib/types';
+import { gymKey, normalizeGym } from '$lib/gyms';
 import { est1RM } from '$lib/analytics';
 import { kg, mmss } from '$lib/format';
 import type { Suggestion } from '$lib/progression';
 
-export type HistoryScope = 'template' | 'all';
+export type HistoryScope = 'template' | 'gym' | 'all';
 
 export interface HistoryEntry {
 	sessionId: ID;
@@ -27,6 +34,10 @@ export interface ExerciseHistory {
 	scope: HistoryScope;
 	/** oldest → newest, at most `limit` */
 	entries: HistoryEntry[];
+	/** which narrow scope applies here: 'gym' when a gym was passed, else 'template' */
+	narrow: 'template' | 'gym';
+	/** sessions in the narrow scope that logged the exercise (0 when it has none) */
+	narrowCount: number;
 	/** sessions of this template that logged the exercise (0 without a template) */
 	templateCount: number;
 	/** every session that logged the exercise */
@@ -35,7 +46,9 @@ export interface ExerciseHistory {
 
 export interface HistoryOpts {
 	templateId?: ID | null;
-	/** the user's explicit choice; omitted = template when it has any history, else all */
+	/** the workout's gym, passed ONLY for an exercise that is tied to its gym */
+	gym?: string;
+	/** the user's explicit choice; omitted = the narrow scope when it has any history, else all */
 	scope?: HistoryScope;
 	limit?: number;
 	/** the workout in progress, if it is already persisted */
@@ -55,7 +68,10 @@ export function exerciseHistory(
 	const limit = opts.limit ?? DEFAULT_LIMIT;
 	const templateId = opts.templateId ?? null;
 
-	const rows: { entry: HistoryEntry; templateId: ID | null }[] = [];
+	const gym = normalizeGym(opts.gym);
+	const narrow: 'template' | 'gym' = gym ? 'gym' : 'template';
+
+	const rows: { entry: HistoryEntry; templateId: ID | null; gym: string }[] = [];
 	for (const s of sessions) {
 		if (s.id === opts.excludeSessionId) continue;
 		const sets = s.exercises
@@ -64,24 +80,29 @@ export function exerciseHistory(
 		if (!sets.length) continue;
 		rows.push({
 			entry: { sessionId: s.id, startedAt: s.startedAt, sets },
-			templateId: s.sourceTemplateId ?? null
+			templateId: s.sourceTemplateId ?? null,
+			gym: gymKey(s.gym)
 		});
 	}
 	rows.sort((a, b) => a.entry.startedAt.localeCompare(b.entry.startedAt));
 
 	const inTemplate = templateId ? rows.filter((r) => r.templateId === templateId) : [];
-	// 'template' is only ever shown when it has something to show: an explicit
-	// "This template" carried over from the previous exercise must not blank the pane
-	// for one this template has never logged.
+	const atGym = gym ? rows.filter((r) => r.gym === gymKey(gym)) : [];
+	const inNarrow = narrow === 'gym' ? atGym : inTemplate;
+	// The narrow scope is only ever shown when it has something to show: an explicit
+	// "This template" / "This gym" carried over from the previous exercise must not
+	// blank the pane for one that has never been logged there.
 	let scope: HistoryScope = 'all';
-	if (inTemplate.length > 0) {
-		if (opts.scope !== 'all') scope = 'template';
+	if (inNarrow.length > 0) {
+		if (opts.scope !== 'all') scope = narrow;
 	}
-	const shown = scope === 'template' ? inTemplate : rows;
+	const shown = scope === 'all' ? rows : inNarrow;
 
 	return {
 		scope,
 		entries: shown.slice(-limit).map((r) => r.entry),
+		narrow,
+		narrowCount: inNarrow.length,
 		templateCount: inTemplate.length,
 		allCount: rows.length
 	};

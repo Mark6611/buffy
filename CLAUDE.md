@@ -42,6 +42,26 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   prunes, the history editor drops what was unticked). Pair logged sets to planned
   sets by index (`loggedSetAt`), never by array position.
 
+## Gyms
+- A gym is a NAME on a template and on a session (`gym?: string`) — no gym table, no
+  id, nothing new in iCloud sync. `$lib/gyms.ts` is the whole model: `gymKey` compares
+  names without regard to case or spacing, `knownGyms` derives the list at read time,
+  and a rename is a rewrite of the records that carry the name (`repository.renameGym`).
+- Only MACHINE and CABLE exercises are tied to a gym (`isGymScoped`): their "last time",
+  next target and history come from sessions at the workout's gym. Free weights,
+  bodyweight and cardio keep one history everywhere. A workout with no gym behaves
+  exactly as before gyms existed — never make the gym a requirement.
+- Always get "last time" through `lastTimeFor` (gyms.ts), not by calling
+  `repo.lastSessionForExercise` directly: it applies the per-gym rule and reports
+  `elsewhere` (never trained here; the numbers are another gym's and nothing is added).
+- A template's planned WEIGHTS belong to the template's own gym. At another gym they
+  are not a floor for the suggestion and are never overwritten by a sync
+  (`planWeightsApply`, `weightsAreForeign` in templateSync.ts). Reps, holds and rest are
+  the routine and apply everywhere.
+- `workout.setGym()` re-reads and re-fills only gym-scoped exercises, and only their
+  unlogged sets. Giving a template a gym tags its untagged past sessions
+  (`tagTemplateSessions`) so "this gym" has history from the first workout.
+
 ## Layout (phones, iPad, and the iPhone Duo)
 - `.app` has two width bands, split at 700px (`src/app.css`): at or below it the
   column FILLS the viewport — every iPhone portrait, and the smallest iPhones in

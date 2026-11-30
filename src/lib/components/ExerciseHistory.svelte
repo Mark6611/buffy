@@ -12,6 +12,7 @@
 		trendCaption,
 		type HistoryScope
 	} from '$lib/exerciseHistory';
+	import { isGymScoped, normalizeGym } from '$lib/gyms';
 	import DotTrend from '$lib/components/charts/DotTrend.svelte';
 	import Button from '$lib/components/Button.svelte';
 
@@ -20,6 +21,7 @@
 		sessions,
 		templateId = null,
 		templateName = '',
+		gym = undefined,
 		nextTarget = '',
 		scope = $bindable(null),
 		titleId = 'exhist-title',
@@ -29,6 +31,9 @@
 		sessions: WorkoutSession[];
 		templateId?: ID | null;
 		templateName?: string;
+		/** the workout's gym. Used only for an exercise tied to its gym (machine, cable):
+		 *  its comparable sessions are the ones there, whichever template they came from */
+		gym?: string;
 		/** auto-progression's next target, already formatted; '' hides the tile */
 		nextTarget?: string;
 		/** the user's explicit choice, shared by the pane and the sheet; null = automatic */
@@ -38,16 +43,19 @@
 		onclose?: () => void;
 	} = $props();
 
+	const histGym = $derived(isGymScoped(exercise) ? normalizeGym(gym) : undefined);
 	const hist = $derived(
-		exercise ? exerciseHistory(sessions, exercise.id, { templateId, scope: scope ?? undefined }) : null
+		exercise ? exerciseHistory(sessions, exercise.id, { templateId, gym: histGym, scope: scope ?? undefined }) : null
 	);
 	const entries = $derived(hist?.entries ?? []);
 	const rowCount = $derived(Math.max(0, ...entries.map((e) => e.sets.length)));
 	const trend = $derived(exercise ? entries.map((e) => entryTrendValue(e, exercise)) : []);
 	const best = $derived(exercise ? bestSet(entries, exercise) : null);
 	// The switch only earns its place when the two views differ.
-	const canSwitch = $derived(hist ? hist.templateCount > 0 && hist.allCount > hist.templateCount : false);
-	const scopeLabel = $derived(hist?.scope === 'template' ? templateName : 'all workouts');
+	const canSwitch = $derived(hist ? hist.narrowCount > 0 && hist.allCount > hist.narrowCount : false);
+	const scopeLabel = $derived(hist?.scope === 'template' ? templateName : hist?.scope === 'gym' ? (histGym ?? '') : histGym ? 'all gyms' : 'all workouts');
+	const narrowLabel = $derived(hist?.narrow === 'gym' ? 'This gym' : 'This template');
+	const allLabel = $derived(hist?.narrow === 'gym' ? 'All gyms' : 'All workouts');
 </script>
 
 {#if exercise && hist}
@@ -64,8 +72,8 @@
 
 		{#if canSwitch}
 			<div class="seg" style="margin-bottom:14px" role="group" aria-label="Which sessions to show">
-				<button class={hist.scope === 'template' ? 'on' : ''} aria-pressed={hist.scope === 'template'} onclick={() => (scope = 'template')}>This template</button>
-				<button class={hist.scope === 'all' ? 'on' : ''} aria-pressed={hist.scope === 'all'} onclick={() => (scope = 'all')}>All workouts</button>
+				<button class={hist.scope === 'all' ? '' : 'on'} aria-pressed={hist.scope !== 'all'} onclick={() => (scope = hist.narrow)}>{narrowLabel}</button>
+				<button class={hist.scope === 'all' ? 'on' : ''} aria-pressed={hist.scope === 'all'} onclick={() => (scope = 'all')}>{allLabel}</button>
 			</div>
 		{/if}
 

@@ -199,7 +199,7 @@
 				{#if showUpdated}<p class="txt-sm" role="status" style="color:var(--accent-ink);margin-bottom:12px">Workout updated.</p>{/if}
 				<h1 class="h-app" style="font-size:calc(var(--dt-base)*26/17)">{s.title ?? 'Workout'}</h1>
 				<div class="txt-sm mono" style="margin-top:4px;margin-bottom:12px">
-					{dayWithYear(s.startedAt)} · {hhmm(s.startedAt)} · {mmss(sessionDurationSec(s) ?? 0)}
+					{dayWithYear(s.startedAt)} · {hhmm(s.startedAt)} · {mmss(sessionDurationSec(s) ?? 0)}{#if s.gym} · {s.gym}{/if}
 				</div>
 				<div class="card card-pad" style="display:flex;justify-content:space-between;margin-bottom:16px">
 					<Kpi v={String(sessionSetCount(s))} l="sets" />

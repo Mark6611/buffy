@@ -162,3 +162,39 @@ describe('history formatting', () => {
 		expect(shortDay('nonsense', now)).toBe('');
 	});
 });
+
+describe('history at a gym', () => {
+	const at = (id: string, tplId: string | null, day: number, gym: string | undefined): WorkoutSession => ({
+		...sess(id, tplId, day, [{ exerciseId: 'row', sets: [set(40, 8)] }]),
+		gym
+	});
+	const all = [at('h1', 'tpl-a', 1, 'Home'), at('j1', 'tpl-a', 2, 'Jetts'), at('h2', 'tpl-b', 3, 'home'), at('u1', 'tpl-a', 4, undefined), at('j2', null, 5, 'Jetts')];
+
+	it('with a gym, the narrow scope is that gym across every template', () => {
+		const h = exerciseHistory(all, 'row', { templateId: 'tpl-a', gym: 'Home' });
+		expect(h.narrow).toBe('gym');
+		expect(h.scope).toBe('gym');
+		expect(h.entries.map((e) => e.sessionId)).toEqual(['h1', 'h2']); // tpl-b counts: same gym
+		expect(h.narrowCount).toBe(2);
+		expect(h.allCount).toBe(5);
+		expect(exerciseHistory(all, 'row', { templateId: 'tpl-a', gym: 'Home', scope: 'all' }).entries).toHaveLength(5);
+		// a choice made on a template-scoped exercise carries over as "the narrow one"
+		expect(exerciseHistory(all, 'row', { templateId: 'tpl-a', gym: 'Jetts', scope: 'template' }).scope).toBe('gym');
+	});
+
+	it('falls back to all gyms when this one has no history, and says so', () => {
+		const h = exerciseHistory(all, 'row', { templateId: 'tpl-a', gym: 'Hotel Gym', scope: 'gym' });
+		expect(h.scope).toBe('all');
+		expect(h.narrowCount).toBe(0);
+		expect(h.entries).toHaveLength(5);
+	});
+
+	it('without a gym nothing changes: the narrow scope is the template', () => {
+		const h = exerciseHistory(all, 'row', { templateId: 'tpl-a' });
+		expect(h.narrow).toBe('template');
+		expect(h.scope).toBe('template');
+		expect(h.entries.map((e) => e.sessionId)).toEqual(['h1', 'j1', 'u1']);
+		expect(h.narrowCount).toBe(h.templateCount);
+	});
+});
+

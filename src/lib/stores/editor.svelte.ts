@@ -2,6 +2,7 @@
 import { getRepository } from "$lib/db";
 import { stampEditedTargets, topCompletedLoad } from "$lib/progression";
 import { newId } from "$lib/id";
+import { lastTimeFor, normalizeGym, sameGym } from "$lib/gyms";
 import type {
   Exercise,
   PlannedSet,
@@ -167,7 +168,16 @@ class EditorStore {
     draft: Template
   ) {
     if (ex.trackingType !== "weight_reps" && ex.trackingType !== "time_hold") return;
-    const last = await getRepository().lastSessionForExercise(ex.id);
+    const repo = getRepository();
+    // A machine or cable exercise is primed from THIS template's gym only: another
+    // gym's stack is calibrated differently, and a weight copied from it would become
+    // this plan's floor (gyms.ts). Never trained here yet → the column stays blank.
+    const { last, elsewhere } = await lastTimeFor(
+      (id, opts) => repo.lastSessionForExercise(id, opts),
+      ex,
+      draft.gym
+    );
+    if (elsewhere !== undefined) return;
     const top = topCompletedLoad(ex, last);
     if (!top) return;
     if (this.draft !== draft) return; // a different template was loaded meanwhile
@@ -326,11 +336,26 @@ class EditorStore {
     this.pruneGroups();
     const now = new Date().toISOString();
     this.draft.updatedAt = now;
+    // Stored tidied, and not at all when blank (an empty string is not a gym).
+    const gym = normalizeGym(this.draft.gym);
+    if (gym) this.draft.gym = gym;
+    else delete this.draft.gym;
+    const gymSet = !!gym && !sameGym(gym, this.baseline?.gym);
     // Targets changed by hand outrank what was lifted last time (progression.ts).
     stampEditedTargets(this.draft, this.baseline, now);
     await getRepository().upsertTemplate($state.snapshot(this.draft));
     // A second save of the same draft must compare against what is now stored.
     this.baseline = $state.snapshot(this.draft);
+    // Giving a routine a gym says where its past workouts were done too: tag the ones
+    // that name no gym yet, so "last time at this gym" works from the first workout
+    // instead of starting from nothing. Best-effort — the template is already saved.
+    if (gymSet && gym) {
+      try {
+        await getRepository().tagTemplateSessions(this.draft.id, gym);
+      } catch {
+        /* the sessions stay untagged; the history editor can set a gym by hand */
+      }
+    }
     return this.draft.id;
   }
 }

@@ -38,7 +38,7 @@
 	<h2 class="h-card pane-title" tabindex="-1" style="font-size:calc(var(--dt-base)*21/17);margin:0 0 4px">{template.name}</h2>
 	<div class="txt-sm" style="margin-bottom:2px">
 		{template.exercises.length}
-		{template.exercises.length === 1 ? 'exercise' : 'exercises'} · {d.setCount} sets · about {durationLabel(d.estDurationSec)}
+		{template.exercises.length === 1 ? 'exercise' : 'exercises'} · {d.setCount} sets · about {durationLabel(d.estDurationSec)}{#if template.gym} · {template.gym}{/if}
 	</div>
 	<div class="txt-sm" style="margin-bottom:14px">
 		{#if stat?.lastPerformedAt}

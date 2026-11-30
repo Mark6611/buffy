@@ -3,6 +3,7 @@
 // repo.upsertTemplate; nothing here touches storage directly.
 import type { Exercise, LoggedExercise, PlannedSet, SupersetGroup, Template, TemplateExercise, WorkoutSession } from '$lib/types';
 import { newId } from '$lib/id';
+import { normalizeGym, planWeightsApply } from '$lib/gyms';
 
 /** Map a finished session's logged (completed-only) sets into template shape.
  *  Rest target prefers what was actually taken; falls back to the exercise's
@@ -36,21 +37,102 @@ export function loggedSetAt(le: LoggedExercise, i: number): LoggedExercise['sets
 	return unique ? le.sets.find((s) => s.index === i) : le.sets[i];
 }
 
+/**
+ * Was this exercise lifted on ANOTHER gym's equipment than the template's own? Then
+ * its logged weights say nothing about the template's plan (gyms.ts): a 25 on the
+ * other gym's cable stack must never overwrite the 40 planned for this one. Its reps,
+ * times and structure are still the routine and sync as usual. An exercise the catalog
+ * no longer has is treated as not gym-bound, as it always was.
+ */
+function weightsAreForeign(exerciseId: string, template: Template, session: WorkoutSession, exById?: Map<string, Exercise>): boolean {
+	const ex = exById?.get(exerciseId);
+	if (!ex) return false;
+	return !planWeightsApply(ex, template.gym, session.gym);
+}
+
+function byOccurrence<T extends { exerciseId: string }>(rows: readonly T[]): Map<string, T[]> {
+	const queues = new Map<string, T[]>();
+	for (const row of rows) {
+		const q = queues.get(row.exerciseId);
+		if (q) q.push(row);
+		else queues.set(row.exerciseId, [row]);
+	}
+	return queues;
+}
+
 /** "Update whole template" — replace the exercise/set structure with exactly what was
  *  done this session. Superset groupings are preserved via the template's existing
- *  `groups` (workouts can only drop group members mid-session, never invent new ones). */
+ *  `groups` (workouts can only drop group members mid-session, never invent new ones).
+ *  A machine or cable exercise done at another gym keeps the template's own planned
+ *  weights (see weightsAreForeign); a set the template never planned gets none. */
 export function applyFullSync(template: Template, session: WorkoutSession, exById: Map<string, Exercise>): Template {
+	const planned = byOccurrence(template.exercises);
 	return {
 		...template,
-		exercises: session.exercises.map((le) => loggedExerciseToTemplateExercise(le, exById)),
+		exercises: session.exercises.map((le) => {
+			const mapped = loggedExerciseToTemplateExercise(le, exById);
+			const plan = planned.get(le.exerciseId)?.shift();
+			if (!weightsAreForeign(le.exerciseId, template, session, exById)) return mapped;
+			return {
+				...mapped,
+				plannedSets: mapped.plannedSets.map((ps, i) => ({ ...ps, targetWeight: plan?.plannedSets[le.sets[i].index]?.targetWeight }))
+			};
+		}),
 		updatedAt: new Date().toISOString()
 	};
+}
+
+/** What "Update whole template" would do to the template, counted against what was
+ *  logged. Pairs by occurrence order for the same reason applyWeightsOnlySync does —
+ *  the same exercise can legitimately appear twice in one session. Weights lifted on
+ *  another gym's machines are not a difference: no sync would write them. */
+export interface TemplateDiff {
+	droppedExercises: number;
+	droppedSets: number;
+	changed: boolean;
+}
+export function templateDiff(tpl: Template, s: WorkoutSession, exById?: Map<string, Exercise>): TemplateDiff {
+	const queues = byOccurrence(s.exercises);
+	let droppedExercises = 0;
+	let droppedSets = 0;
+	let changed = false;
+	for (const tex of tpl.exercises) {
+		const le = queues.get(tex.exerciseId)?.shift();
+		if (!le) {
+			droppedExercises++;
+			droppedSets += tex.plannedSets.length;
+			changed = true;
+			continue;
+		}
+		if (le.sets.length !== tex.plannedSets.length) {
+			droppedSets += Math.max(0, tex.plannedSets.length - le.sets.length);
+			changed = true;
+		}
+		const foreign = weightsAreForeign(tex.exerciseId, tpl, s, exById);
+		tex.plannedSets.forEach((ps, i) => {
+			const set = loggedSetAt(le, i);
+			if (!set) return;
+			const differs = [
+				(set.reps ?? ps.targetReps) !== ps.targetReps,
+				!foreign && (set.weight ?? ps.targetWeight) !== ps.targetWeight,
+				(set.durationSec ?? ps.targetDurationSec) !== ps.targetDurationSec,
+				(set.timeSec ?? ps.targetTimeSec) !== ps.targetTimeSec,
+				(set.incline ?? ps.targetIncline) !== ps.targetIncline,
+				(set.speed ?? ps.targetSpeed) !== ps.targetSpeed,
+				(set.distanceMeters ?? ps.targetDistanceMeters) !== ps.targetDistanceMeters
+			];
+			if (differs.includes(true)) changed = true;
+		});
+	}
+	// anything logged that the template doesn't have (added mid-workout) is a change too
+	for (const q of queues.values()) if (q.length) changed = true;
+	return { droppedExercises, droppedSets, changed };
 }
 
 /** "Update weights only" — touch numeric targets on sets that still exist in the
  *  template, matched by exercise + set index. Never changes the exercise list, set
  *  counts, rest targets, or grouping — those stay exactly as the template had them. */
-export function applyWeightsOnlySync(template: Template, session: WorkoutSession): Template {
+export function applyWeightsOnlySync(template: Template, session: WorkoutSession, exById?: Map<string, Exercise>): Template {
 	// The same exercise can appear twice in a session (the workout store allows
 	// it), so pair by occurrence order — 1st template occurrence takes the 1st
 	// session occurrence's numbers, 2nd takes the 2nd — never collapse by id.
@@ -63,13 +145,15 @@ export function applyWeightsOnlySync(template: Template, session: WorkoutSession
 	const exercises = template.exercises.map((tex) => {
 		const le = queues.get(tex.exerciseId)?.shift();
 		if (!le) return tex;
+		// another gym's stack: take the reps, leave this gym's planned weights alone
+		const foreign = weightsAreForeign(tex.exerciseId, template, session, exById);
 		const plannedSets = tex.plannedSets.map((ps, i) => {
 			const set = loggedSetAt(le, i);
 			if (!set) return ps;
 			return {
 				...ps,
 				targetReps: set.reps ?? ps.targetReps,
-				targetWeight: set.weight ?? ps.targetWeight,
+				targetWeight: foreign ? ps.targetWeight : (set.weight ?? ps.targetWeight),
 				targetDurationSec: set.durationSec ?? ps.targetDurationSec,
 				targetTimeSec: set.timeSec ?? ps.targetTimeSec,
 				targetIncline: set.incline ?? ps.targetIncline,
@@ -85,7 +169,7 @@ export function applyWeightsOnlySync(template: Template, session: WorkoutSession
 /** Build a brand-new template from a finished quick-log session. */
 export function buildTemplateFromSession(session: WorkoutSession, exById: Map<string, Exercise>, name: string): Template {
 	const now = new Date().toISOString();
-	return {
+	const built: Template = {
 		id: newId(),
 		name,
 		exercises: session.exercises.map((le) => loggedExerciseToTemplateExercise(le, exById)),
@@ -93,6 +177,10 @@ export function buildTemplateFromSession(session: WorkoutSession, exById: Map<st
 		createdAt: now,
 		updatedAt: now
 	};
+	// the numbers were lifted there, so that is the gym this routine belongs to
+	const gym = normalizeGym(session.gym);
+	if (gym) built.gym = gym;
+	return built;
 }
 
 /**
@@ -158,6 +246,10 @@ export function forkTemplateFromSession(
 	const fork: Template = { id: newId(), name, exercises, groups, createdAt: now, updatedAt: now };
 	if (source.coverImage) fork.coverImage = source.coverImage;
 	if (source.notes) fork.notes = source.notes;
+	// A fork is "this routine, at this gym": it belongs where the workout was done,
+	// falling back to the source's gym for a workout that names none.
+	const gym = normalizeGym(session.gym) ?? normalizeGym(source.gym);
+	if (gym) fork.gym = gym;
 	return fork;
 }
 

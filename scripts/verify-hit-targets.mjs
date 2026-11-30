@@ -109,8 +109,9 @@ await target('segmented control', '.seg > button', 44, 44, { geometryOnly: true 
 await target('SecHead link', '.tap-link', 44, 40);
 
 console.log('— live workout —');
-await page.evaluate((n) => localStorage.setItem('buffy:activeWorkout', JSON.stringify({ session: { id: 'e1', startedAt: new Date(n - 18 * 60000).toISOString(), title: 'Push Day', exercises: [{ exerciseId: 'b1', sets: [{ index: 0, completed: true, weight: 82.5, reps: 8, rpe: 8 }, { index: 1, completed: false, weight: 82.5, reps: 8 }] }] }, plannedRest: [[120, 120]], activeEx: 0, activeSet: 1, restRunning: true, restSeedSec: 120, restForSet: { ex: 0, set: 0 }, restStartedAtMs: n - 33000, restAccumSec: 0 })), NOW);
+await page.evaluate((n) => localStorage.setItem('buffy:activeWorkout', JSON.stringify({ session: { id: 'e1', startedAt: new Date(n - 18 * 60000).toISOString(), title: 'Push Day', gym: 'Fitness First', exercises: [{ exerciseId: 'b1', sets: [{ index: 0, completed: true, weight: 82.5, reps: 8, rpe: 8 }, { index: 1, completed: false, weight: 82.5, reps: 8 }] }] }, plannedRest: [[120, 120]], activeEx: 0, activeSet: 1, restRunning: true, restSeedSec: 120, restForSet: { ex: 0, set: 0 }, restStartedAtMs: n - 33000, restAccumSec: 0 })), NOW);
 await page.goto(base + '/workout', { waitUntil: 'networkidle' }); await page.waitForTimeout(1000);
+await target('gym row', '.gym-row', 44, 44);
 await target('set-complete circle', 'button.setcheck', 44, 44);
 await target('set field (.inp)', 'table.settable.editable .inp', 44, 42);
 await target('rest -15 / +15 ctrl', '.rest-ctrl', 44, 44);

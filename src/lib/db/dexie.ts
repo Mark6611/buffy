@@ -13,6 +13,7 @@ import type { Repository, SaveSessionEditResult } from "./repository";
 import { DEFAULT_SETTINGS } from "./seed";
 import { stripSessionHealth, preserveLocalHealth } from "$lib/healthPrivacy";
 import { sessionEditFingerprint } from "$lib/sessionEdit";
+import { gymKey, normalizeGym } from "$lib/gyms";
 
 type SettingsRow = Settings & { id: string };
 const SETTINGS_KEY = "singleton";
@@ -74,6 +75,13 @@ class BuffyDB extends Dexie {
     // means "never hand-edited", which is how every existing template must read. The
     // version marks the shape change; the upgrade is deliberately empty.
     this.version(5)
+      .stores({})
+      .upgrade(() => {});
+    // v6: Template and WorkoutSession gain the optional `gym` (a name — see gyms.ts).
+    // Not indexed: the per-gym lookup filters the same startedAt-ordered scan the
+    // un-scoped one already does. Absent means "no gym recorded", which is true of
+    // every existing record, so the upgrade is deliberately empty.
+    this.version(6)
       .stores({})
       .upgrade(() => {});
     // If another tab upgrades the schema, close this connection rather than block it.
@@ -216,14 +224,58 @@ export class DexieRepository implements Repository {
       return updated;
     });
   }
-  async lastSessionForExercise(exerciseId: ID) {
+  async lastSessionForExercise(exerciseId: ID, opts: { gym?: string } = {}) {
     const all = await this.db.sessions.orderBy("startedAt").reverse().toArray();
-    return all.find(
-      (s) =>
-        !s.deletedAt &&
-        !!s.endedAt &&
-        s.exercises.some((e) => e.exerciseId === exerciseId)
-    );
+    const want = opts.gym === undefined ? null : gymKey(opts.gym);
+    return all.find((s) => {
+      if (s.deletedAt || !s.endedAt) return false;
+      if (want !== null && gymKey(s.gym) !== want) return false;
+      return s.exercises.some((e) => e.exerciseId === exerciseId);
+    });
+  }
+
+  // --- gyms ---
+  async renameGym(from: string, to: string | undefined) {
+    const fromKey = gymKey(from);
+    const next = normalizeGym(to);
+    const changed = { sessions: 0, templates: 0 };
+    if (!fromKey) return changed;
+    await this.db.transaction("rw", this.db.sessions, this.db.templates, async () => {
+      const retag = <T extends { gym?: string; updatedAt?: string; deletedAt?: string }>(rec: T): T | null => {
+        if (rec.deletedAt || gymKey(rec.gym) !== fromKey || rec.gym === next) return null;
+        const out = { ...rec, updatedAt: this.monotonicStamp(rec.updatedAt) };
+        if (next) out.gym = next;
+        else delete out.gym;
+        return out;
+      };
+      for (const s of await this.db.sessions.toArray()) {
+        const out = retag(s);
+        if (!out) continue;
+        await this.db.sessions.put(out);
+        changed.sessions++;
+      }
+      for (const t of await this.db.templates.toArray()) {
+        const out = retag(t);
+        if (!out) continue;
+        await this.db.templates.put(out);
+        changed.templates++;
+      }
+    });
+    return changed;
+  }
+  async tagTemplateSessions(templateId: ID, gym: string) {
+    const name = normalizeGym(gym);
+    if (!name) return 0;
+    return this.db.transaction("rw", this.db.sessions, async () => {
+      let count = 0;
+      const rows = await this.db.sessions.where("sourceTemplateId").equals(templateId).toArray();
+      for (const s of rows) {
+        if (s.deletedAt || !s.endedAt || normalizeGym(s.gym)) continue;
+        await this.db.sessions.put({ ...s, gym: name, updatedAt: this.monotonicStamp(s.updatedAt) });
+        count++;
+      }
+      return count;
+    });
   }
 
   // --- body weight (LOCAL-ONLY health data; never synced, hard-deleted) ---

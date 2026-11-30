@@ -5,6 +5,7 @@ import {
 	buildTemplateFromSession,
 	forkTemplateFromSession,
 	suggestForkName,
+	templateDiff,
 	templateNameTaken
 } from '$lib/templateSync';
 import type { Exercise, Template, WorkoutSession } from '$lib/types';
@@ -383,3 +384,65 @@ describe('fork naming', () => {
 		expect(templateNameTaken('Push Day — Gym B', ['Push Day'])).toBe(false);
 	});
 });
+
+describe('a workout done at another gym than its template', () => {
+	const cable: Exercise = { id: 'row', name: 'Cable Row', equipment: 'cable', primaryMuscles: [], secondaryMuscles: [], trackingType: 'weight_reps', loadType: 'total' };
+	const bar: Exercise = { ...cable, id: 'bench', name: 'Bench', equipment: 'barbell' };
+	const catalog = new Map([[cable.id, cable], [bar.id, bar]]);
+	const home: Template = {
+		id: 't', name: 'Pull', gym: 'Home', groups: [], createdAt: '', updatedAt: '',
+		exercises: [
+			{ exerciseId: 'row', groupId: null, plannedSets: [{ targetWeight: 40, targetReps: 8, targetRestSec: 90 }, { targetWeight: 45, targetReps: 8, targetRestSec: 90 }] },
+			{ exerciseId: 'bench', groupId: null, plannedSets: [{ targetWeight: 60, targetReps: 5, targetRestSec: 120 }] }
+		]
+	};
+	const at = (gym: string | undefined): WorkoutSession => ({
+		id: 's', startedAt: '2026-11-01T10:00:00.000Z', endedAt: '2026-11-01T11:00:00.000Z', sourceTemplateId: 't', gym,
+		exercises: [
+			{ exerciseId: 'row', groupId: null, sets: [{ index: 0, completed: true, weight: 25, reps: 10 }, { index: 1, completed: true, weight: 27.5, reps: 9 }] },
+			{ exerciseId: 'bench', groupId: null, sets: [{ index: 0, completed: true, weight: 62.5, reps: 5 }] }
+		]
+	});
+	const weights = (t: Template, i: number) => t.exercises[i].plannedSets.map((ps) => ps.targetWeight);
+	const reps = (t: Template, i: number) => t.exercises[i].plannedSets.map((ps) => ps.targetReps);
+
+	it('"weights only" keeps this gym\'s cable weights, still takes the reps and the barbell', () => {
+		const away = applyWeightsOnlySync(home, at('Jetts'), catalog);
+		expect(weights(away, 0)).toEqual([40, 45]); // 25 on Jetts' stack is not this plan's number
+		expect(reps(away, 0)).toEqual([10, 9]);
+		expect(weights(away, 1)).toEqual([62.5]); // a bar is a bar
+		const here = applyWeightsOnlySync(home, at('home'), catalog);
+		expect(weights(here, 0)).toEqual([25, 27.5]);
+		// no gym recorded on the workout, or no catalog to say what is a cable: as before
+		expect(weights(applyWeightsOnlySync(home, at(undefined), catalog), 0)).toEqual([25, 27.5]);
+		expect(weights(applyWeightsOnlySync(home, at('Jetts')), 0)).toEqual([25, 27.5]);
+	});
+
+	it('"update whole template" does the same, and a set the plan never had gets no weight', () => {
+		const session = at('Jetts');
+		session.exercises[0].sets.push({ index: 2, completed: true, weight: 30, reps: 6 });
+		const away = applyFullSync(home, session, catalog);
+		expect(weights(away, 0)).toEqual([40, 45, undefined]);
+		expect(reps(away, 0)).toEqual([10, 9, 6]);
+		expect(weights(away, 1)).toEqual([62.5]);
+		expect(away.gym).toBe('Home'); // the template stays where it is
+	});
+
+	it('the diff does not count the other gym\'s weights as a change', () => {
+		const exact = at('Jetts');
+		exact.exercises[0].sets.forEach((set) => (set.reps = 8));
+		exact.exercises[1].sets[0].weight = 60;
+		expect(templateDiff(home, exact, catalog).changed).toBe(false);
+		expect(templateDiff(home, { ...exact, gym: 'Home' }, catalog).changed).toBe(true); // here, 25 vs 40 is a change
+		expect(templateDiff(home, at('Jetts'), catalog).changed).toBe(true); // reps and the bar moved
+	});
+
+	it('a fork or a new template belongs to the gym the workout was done at', () => {
+		expect(forkTemplateFromSession(home, at('Jetts'), catalog, 'Pull at Jetts').gym).toBe('Jetts');
+		expect(forkTemplateFromSession(home, at(undefined), catalog, 'Pull copy').gym).toBe('Home');
+		expect(weights(forkTemplateFromSession(home, at('Jetts'), catalog, 'x'), 0)).toEqual([25, 27.5]); // its own numbers
+		expect(buildTemplateFromSession(at(' Jetts '), catalog, 'New').gym).toBe('Jetts');
+		expect('gym' in buildTemplateFromSession(at(undefined), catalog, 'New')).toBe(false);
+	});
+});
+

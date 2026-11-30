@@ -310,6 +310,11 @@
 								<span style="display:inline-flex;align-items:center;gap:4px">
 									<Icon name="clock" size={13} color="var(--ink-3)" />{durationLabel(d.estDurationSec)}
 								</span>
+								{#if t.gym}
+									<span style="display:inline-flex;align-items:center;gap:4px;min-width:0;overflow-wrap:anywhere">
+										<Icon name="pin" size={13} color="var(--ink-3)" />{t.gym}
+									</span>
+								{/if}
 							</div>
 							<!-- Usage, not contents: everything above this line is template-static
 							     and identical whether you have run it 50 times or never. -->
