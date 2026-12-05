@@ -157,5 +157,20 @@ describe('parseLiveEvents', () => {
 		expect(parseLiveEvents(undefined)).toEqual([]);
 		expect(parseLiveEvents('nope')).toEqual([]);
 	});
+
+	it('keeps the exercise a Done was tapped for, and only a real one', async () => {
+		const { parseLiveEvents } = await import('$lib/native');
+		expect(
+			parseLiveEvents([
+				{ type: 'done', sessionId: 's', ex: 0, set: 0, exerciseId: 'press', atMs: 1 },
+				{ type: 'done', sessionId: 's', ex: 0, set: 1, exerciseId: '', atMs: 2 },
+				{ type: 'done', sessionId: 's', ex: 0, set: 2, exerciseId: 7, atMs: 3 }
+			])
+		).toEqual([
+			{ type: 'done', sessionId: 's', ex: 0, set: 0, exerciseId: 'press', atMs: 1 },
+			{ type: 'done', sessionId: 's', ex: 0, set: 1, atMs: 2 },
+			{ type: 'done', sessionId: 's', ex: 0, set: 2, atMs: 3 }
+		]);
+	});
 });
 

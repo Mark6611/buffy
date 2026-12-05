@@ -90,7 +90,9 @@ describe('upcomingSets', () => {
 		exercises[0].sets[0].completed = true;
 		exercises[0].sets[1].completed = true;
 		const queue = upcomingSets(exercises, [undefined, meta[1], meta[2]], [[], [90, 0], [30]], 75, 0, 2);
-		expect(queue[0]).toEqual({ ex: 0, set: 2, title: 'Exercise', detail: 'set 2/2', restSec: 75 });
+		expect(queue[0]).toEqual({ ex: 0, set: 2, exerciseId: exercises[0].exerciseId, title: 'Exercise', detail: 'set 2/2', restSec: 75 });
+		// every item says which exercise it was listed for, so a tap can be checked on replay
+		expect(queue.every((q) => q.exerciseId === exercises[q.ex].exerciseId)).toBe(true);
 		expect(queue).toHaveLength(4);
 		expect(upcomingSets([], [], [], 75, 0, 0)).toEqual([]);
 		expect(upcomingSets(rows(), meta, rest, 75, 0, 0, 2)).toHaveLength(2);

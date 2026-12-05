@@ -65,7 +65,8 @@ vi.mock('$lib/native', () => ({
 		const v = h.pendingEvents.value;
 		h.pendingEvents.value = []; // consumed, same contract as the native side
 		return v;
-	}
+	},
+	onWorkoutLiveEvents: async () => {}
 }));
 
 import { workout } from '$lib/stores/workout.svelte';
@@ -1451,7 +1452,7 @@ describe('warm-up sets', () => {
 });
 
 describe('the Lock Screen activity', () => {
-	type Sync = { sessionId: string; resting: boolean; startTime: number; endTime: number; label: string; queue: { ex: number; set: number; title: string; detail: string; restSec: number }[] };
+	type Sync = { sessionId: string; resting: boolean; startTime: number; endTime: number; label: string; queue: { ex: number; set: number; exerciseId: string; title: string; detail: string; restSec: number }[] };
 	const last = () => h.liveSyncs.at(-1) as Sync;
 	const row: Exercise = { ...press, id: 'row', name: 'Cable Row', loadType: 'total', defaultRestSec: 90 };
 	const tpl: Template = {
@@ -1476,6 +1477,7 @@ describe('the Lock Screen activity', () => {
 		expect(sync.sessionId).toBe(workout.session!.id);
 		expect(sync.resting).toBe(false);
 		expect(sync.label).toBe('');
+		expect(sync.queue.map((q) => q.exerciseId)).toEqual(['press', 'press', 'row', 'press', 'row']);
 		expect(sync.queue.map((q) => `${q.title} · ${q.detail} · ${q.restSec}`)).toEqual([
 			'Dumbbell Shoulder Press · warm-up 1 · 6×12 · 45',
 			'Dumbbell Shoulder Press · set 1/2 · 12×10 · 60',
@@ -1573,13 +1575,93 @@ describe('the Lock Screen activity', () => {
 			await start();
 			workout.toggleSet(0, 0);
 			const before = JSON.stringify(workout.session);
+			const rest = () => [workout.restForSet, workout.restStartedAtMs, workout.restSeedSec, workout.restRunning];
+			const restBefore = JSON.stringify(rest());
 			workout.applyLiveEvents([
 				done(0, 0, BASE + 1_000), // already logged in the app
 				done(0, 9, BASE + 2_000), // no such set
 				done(7, 0, BASE + 3_000), // no such exercise
-				done(0, 1, BASE + 4_000, 'some-other-workout')
+				done(0, 1, BASE + 4_000, 'some-other-workout'),
+				{ type: 'addRest', sessionId: 'some-other-workout', endTimeMs: BASE + 900_000, atMs: BASE + 5_000 },
+				{ type: 'skipRest', sessionId: 'some-other-workout', atMs: BASE + 6_000 }
 			]);
 			expect(JSON.stringify(workout.session)).toBe(before);
+			expect(JSON.stringify(rest())).toBe(restBefore);
+		});
+
+		it('drops a Done whose place in the workout now holds another exercise', async () => {
+			await start();
+			const before = JSON.stringify(workout.session);
+			// tapped for the row at position 0 — but position 0 is the press now
+			workout.applyLiveEvents([{ ...done(0, 0, BASE + 1_000), exerciseId: 'row' }]);
+			expect(JSON.stringify(workout.session)).toBe(before);
+			workout.applyLiveEvents([{ ...done(0, 0, BASE + 2_000), exerciseId: 'press' }]);
+			expect(workout.session!.exercises[0].sets[0].completed).toBe(true);
+		});
+
+		it('a Done older than what the app did since logs the set but leaves the newer rest alone', async () => {
+			await start();
+			jumpClock(30);
+			workout.toggleSet(0, 0); // in the app, 30 s in: a 45 s rest from then
+			const id = workout.session!.id;
+			const sets = workout.session!.exercises[0].sets;
+			workout.applyLiveEvents([
+				done(0, 1, BASE + 10_000), // tapped on the Lock Screen 20 s BEFORE that
+				{ type: 'addRest', sessionId: id, endTimeMs: BASE + 200_000, atMs: BASE + 12_000 }
+			]);
+			expect(sets[1].completed).toBe(true);
+			expect(workout.restForSet).toEqual({ ex: 0, set: 0 });
+			expect(workout.restStartedAtMs).toBe(BASE + 30_000);
+			expect(workout.restSeedSec).toBe(45);
+			expect(sets[0].restTakenSec).toBeUndefined();
+		});
+
+		it('+30 s and Skip that followed a dropped Done are dropped with it', async () => {
+			await start();
+			workout.toggleSet(0, 0); // in the app: a 45 s rest from BASE
+			jumpClock(20);
+			const id = workout.session!.id;
+			workout.applyLiveEvents([
+				done(0, 0, BASE + 10_000), // already logged in the app: its rest only ever ran on the card
+				{ type: 'addRest', sessionId: id, endTimeMs: BASE + 100_000, atMs: BASE + 15_000 },
+				{ type: 'skipRest', sessionId: id, atMs: BASE + 18_000 }
+			]);
+			expect(workout.restForSet).toEqual({ ex: 0, set: 0 });
+			expect(workout.restSeedSec).toBe(45);
+			expect(workout.restRunning).toBe(true);
+		});
+
+		it('a rest replayed hours after its tap is dropped, as on resume', async () => {
+			await start();
+			jumpClock(3 * 3600);
+			workout.applyLiveEvents([done(0, 0, BASE + 150_000)]);
+			expect(workout.session!.exercises[0].sets[0].completed).toBe(true);
+			expect(workout.restForSet).toBeNull(); // no three-hour rest for finish() to record
+		});
+
+		it('storage that cannot be read is not "no workout": the card and its taps are left alone', () => {
+			h.liveEnds.count = 0;
+			globalThis.localStorage.getItem = () => {
+				throw new Error('unavailable');
+			};
+			workout.restore();
+			expect(h.liveEnds.count).toBe(0);
+		});
+
+		it('before restore() has run, nothing ends the card or takes its taps', async () => {
+			vi.resetModules();
+			const { workout: fresh } = await import('$lib/stores/workout.svelte');
+			const internals = fresh as unknown as { reconcileLiveEvents(): Promise<void>; restLiveSync(): void };
+			h.pendingEvents.value = [{ type: 'done', sessionId: 'sess-1', ex: 0, set: 0, atMs: BASE }];
+			h.liveEnds.count = 0;
+			// what the visibility handler does on its way in, and on its way out
+			await internals.reconcileLiveEvents();
+			internals.restLiveSync();
+			expect(h.liveEnds.count).toBe(0);
+			expect(h.pendingEvents.value).toHaveLength(1);
+			// once it has run and found nothing, the card does come down
+			fresh.restore();
+			expect(h.liveEnds.count).toBe(1);
 		});
 
 		it('on return to the app: replays, cancels the alert native set, and re-syncs the Lock Screen', async () => {

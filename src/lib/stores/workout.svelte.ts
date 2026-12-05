@@ -20,6 +20,7 @@ import {
 	syncWorkoutLiveActivity,
 	endWorkoutLiveActivity,
 	consumeWorkoutLiveEvents,
+	onWorkoutLiveEvents,
 	type WorkoutLiveEvent
 } from '$lib/native';
 import { newId } from '$lib/id';
@@ -127,6 +128,10 @@ class WorkoutStore {
 	restStartedAtMs = $state(0); // when the current running rest segment began
 	restAccumSec = $state(0); // rest banked from earlier segments (before pauses)
 	private restHapticFired = false;
+	/** restore() has run. Until it has, "no session" means "not read yet", not "no
+	 *  workout": nothing may end the Lock Screen activity or take its taps. */
+	private restored = false;
+	private liveSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
 	nowMs = $state(Date.now());
 	private interval: ReturnType<typeof setInterval> | null = null;
@@ -155,6 +160,9 @@ class WorkoutStore {
 			});
 		}
 		if (typeof window !== 'undefined') {
+			// A tap was just logged natively (the intents run in this process): replay it
+			// now. With the app in front nothing else would — see onWorkoutLiveEvents.
+			void onWorkoutLiveEvents(() => void this.reconcileLiveEvents());
 			// Auto-persist on any change — including direct set edits (reps/weight
 			// inputs mutate the set object, not via a method). The deep snapshot read
 			// tracks every nested field; nowMs is deliberately NOT read here so we
@@ -181,6 +189,15 @@ class WorkoutStore {
 					} catch {
 						/* storage unavailable — resume is best-effort */
 					}
+					// …and the Lock Screen, a moment later. The methods sync it themselves when
+					// what comes next changes; this catches the rest — a typed weight or reps, a
+					// target filled in by an async read — so Done never logs a set whose target
+					// the card is not showing. Debounced: typing must not cross the bridge per key.
+					if (this.liveSyncTimer) clearTimeout(this.liveSyncTimer);
+					this.liveSyncTimer = setTimeout(() => {
+						this.liveSyncTimer = null;
+						this.restLiveSync();
+					}, 400);
 				});
 			});
 		}
@@ -359,17 +376,22 @@ class WorkoutStore {
 	/** Resume an in-progress workout after an app restart / WebView purge. */
 	restore() {
 		if (this.session) return;
+		this.restored = true;
 		let snap: ResumeSnapshot | null = null;
+		let readable = true;
 		try {
 			const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(RESUME_KEY) : null;
 			snap = raw ? (JSON.parse(raw) as ResumeSnapshot) : null;
 		} catch {
 			snap = null;
+			readable = false;
 		}
 		if (!snap?.session?.exercises?.length) {
 			// No workout to come back to. If one was abandoned by killing the app, its Lock
-			// Screen activity and its taps are still out there — clear both.
-			endWorkoutLiveActivity();
+			// Screen activity and its taps are still out there — clear both. But only on a
+			// read that WORKED: storage that could not be read says nothing about whether a
+			// workout is running, and clearing would throw away the user's taps.
+			if (readable) endWorkoutLiveActivity();
 			return;
 		}
 
@@ -387,14 +409,7 @@ class WorkoutStore {
 		this.session = snap.session;
 		this.nowMs = Date.now();
 
-		// Left mid-rest for hours? Drop the stale rest so the banner doesn't show a
-		// nonsense overage on resume.
-		if (this.restForSet && this.restElapsedSec > this.restSeedSec + 3600) {
-			this.restRunning = false;
-			this.restForSet = null;
-			this.restSeedSec = 0;
-			this.restAccumSec = 0;
-		}
+		this.dropStaleRest();
 		this.restHapticFired = this.restElapsedSec >= this.restSeedSec;
 
 		this.ensureInterval();
@@ -889,6 +904,21 @@ class WorkoutStore {
 		this.setActiveToFirstIncomplete();
 	}
 
+	/**
+	 * Left mid-rest for hours? Drop the stale rest, so the banner doesn't show a nonsense
+	 * overage and finish() doesn't record a three-hour rest on the last set. Run on resume
+	 * and again after a Lock Screen replay, which can start a rest that began long ago.
+	 */
+	private dropStaleRest() {
+		if (this.restForSet && this.restElapsedAt(Date.now()) > this.restSeedSec + 3600) {
+			this.restRunning = false;
+			this.restForSet = null;
+			this.restSeedSec = 0;
+			this.restAccumSec = 0;
+			this.restStartedAtMs = 0;
+		}
+	}
+
 	/** Rest elapsed as of `atMs` — the wall-clock getter, at a moment that may be past. */
 	private restElapsedAt(atMs: number): number {
 		if (this.restForSet == null) return 0;
@@ -1025,7 +1055,8 @@ class WorkoutStore {
 	private restLiveSync() {
 		const s = this.session;
 		if (!s) {
-			endWorkoutLiveActivity();
+			// before restore() "no session" only means "not read yet"
+			if (this.restored) endWorkoutLiveActivity();
 			return;
 		}
 		const now = Date.now();
@@ -1061,21 +1092,39 @@ class WorkoutStore {
 	applyLiveEvents(events: readonly WorkoutLiveEvent[]) {
 		const s = this.session;
 		if (!s) return;
+		// Whether the rest a +30 s or Skip refers to is the one running here. A Done that
+		// is dropped started a rest only on the Lock Screen; what follows it belongs to
+		// that rest, and stretching or ending this one with it would be wrong.
+		let sameRest = true;
 		for (const event of events) {
 			if (event.sessionId !== s.id) continue;
+			// Something already happened in the app AFTER this tap (a set ticked, so a rest
+			// started later): replaying the tap as of its time would rewind that.
+			const late = this.restForSet != null && event.atMs < this.restStartedAtMs;
 			if (event.type === 'done') {
-				const set = s.exercises[event.ex]?.sets[event.set];
-				if (!set) continue;
-				if (set.completed) continue;
+				const ex = s.exercises[event.ex];
+				const set = ex?.sets[event.set];
+				// the exercises moved since the tap: that position is another exercise now
+				const moved = event.exerciseId != null && ex?.exerciseId !== event.exerciseId;
+				if (!set || moved || set.completed) {
+					sameRest = false;
+					continue;
+				}
+				if (late) {
+					// log it, but leave the rest the app has since started alone
+					set.completed = true;
+					this.setActiveToFirstIncomplete();
+					continue;
+				}
 				this.completeSetAt(event.ex, event.set, event.atMs);
+				sameRest = true;
 			} else if (event.type === 'addRest') {
-				if (!this.restForSet) continue;
-				if (!this.restRunning) continue;
+				if (!sameRest || late || !this.restForSet || !this.restRunning) continue;
 				// the rest now ends at endTimeMs: the seed that makes that true
 				const seed = this.restAccumSec + (event.endTimeMs - this.restStartedAtMs) / 1000;
 				this.restSeedSec = Math.max(5, Math.round(seed));
 			} else {
-				if (!this.restForSet) continue;
+				if (!sameRest || late || !this.restForSet) continue;
 				// Stamp the rest that had elapsed AT THE TAP, not at replay time — the wall-clock
 				// elapsed includes every minute the app stayed away after it and would inflate
 				// the previous set's recorded rest.
@@ -1088,6 +1137,7 @@ class WorkoutStore {
 				this.restForSet = null;
 			}
 		}
+		this.dropStaleRest();
 		this.nowMs = Date.now();
 		// A rest that ran out while away already had its alert from the OS: no second buzz.
 		this.restHapticFired = this.restForSet != null && this.restElapsedSec >= this.restSeedSec;
@@ -1095,6 +1145,12 @@ class WorkoutStore {
 
 	/** Take the Lock Screen's events, replay them, and hand it the workout as it now stands. */
 	private async reconcileLiveEvents() {
+		// No workout in memory: either restore() has not run yet, or there is none. Either
+		// way the taps are not ours to take — leave them for the restore, or for end().
+		if (!this.session) {
+			this.restLiveSync();
+			return;
+		}
 		const events = await consumeWorkoutLiveEvents();
 		if (events.length) {
 			this.applyLiveEvents(events);

@@ -433,6 +433,8 @@ after the app had been killed. None of it has run on a real phone.*
   in the app, the same as today.
 - Supersets alternate the way the app does, and warm-ups come first ("warm-up 1").
 - A double tap is one set (two taps within 2 seconds count once).
+- With Buffy open, pull down Notification Centre: the card is there too, and Done works
+  — the set ticks in the app straight away (checked in the simulator).
 - When nothing is left: "All sets logged — Open Buffy to finish". Finishing or cancelling
   takes the card down.
 - Dynamic Island: the countdown, or how many sets are left; press and hold for the same

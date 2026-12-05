@@ -154,10 +154,22 @@ export async function requestNotificationPermission(): Promise<void> {
 	}
 }
 
+// Every schedule / cancel goes through ONE chain, in the order they were asked for.
+// Each is two bridge round trips (cancel, then schedule), so run side by side a cancel
+// issued mid-schedule landed first and the schedule after it: "Rest complete" on screen
+// while the app was in front.
+let alertChain: Promise<void> = Promise.resolve();
+function inTurn(op: () => Promise<void>): Promise<void> {
+	alertChain = alertChain.then(op).catch(() => {
+		/* best-effort */
+	});
+	return alertChain;
+}
+
 /** Schedule the rest-over alert for `atMs` (native only). */
-export async function scheduleRestEndAlert(atMs: number, label?: string): Promise<void> {
-	if (!isNative) return;
-	try {
+export function scheduleRestEndAlert(atMs: number, label?: string): Promise<void> {
+	if (!isNative) return Promise.resolve();
+	return inTurn(async () => {
 		const { LocalNotifications } = await import('@capacitor/local-notifications');
 		await LocalNotifications.cancel({ notifications: [{ id: REST_NOTIF_ID }] });
 		if (atMs <= Date.now() + 750) return; // already over / too soon to matter
@@ -172,20 +184,16 @@ export async function scheduleRestEndAlert(atMs: number, label?: string): Promis
 				}
 			]
 		});
-	} catch {
-		/* best-effort */
-	}
+	});
 }
 
 /** Cancel any pending rest-over alert. */
-export async function cancelRestEndAlert(): Promise<void> {
-	if (!isNative) return;
-	try {
+export function cancelRestEndAlert(): Promise<void> {
+	if (!isNative) return Promise.resolve();
+	return inTurn(async () => {
 		const { LocalNotifications } = await import('@capacitor/local-notifications');
 		await LocalNotifications.cancel({ notifications: [{ id: REST_NOTIF_ID }] });
-	} catch {
-		/* best-effort */
-	}
+	});
 }
 
 // ─────────────────────────────────────────────────────────── keep-awake
@@ -273,6 +281,8 @@ export async function hideSplash(): Promise<void> {
 export interface LiveQueueItem {
 	ex: number;
 	set: number;
+	/** which exercise sits at `ex` — a tap is dropped if that has changed by replay */
+	exerciseId: string;
 	title: string;
 	detail: string;
 	restSec: number;
@@ -294,7 +304,7 @@ export interface WorkoutLiveState {
 
 /** Something done from the Lock Screen while the app was not in front. */
 export type WorkoutLiveEvent =
-	| { type: 'done'; sessionId: string; ex: number; set: number; atMs: number }
+	| { type: 'done'; sessionId: string; ex: number; set: number; exerciseId?: string; atMs: number }
 	| { type: 'addRest'; sessionId: string; endTimeMs: number; atMs: number }
 	| { type: 'skipRest'; sessionId: string; atMs: number };
 
@@ -303,6 +313,7 @@ interface RawLiveEvent {
 	sessionId?: string;
 	ex?: number;
 	set?: number;
+	exerciseId?: string;
 	atMs?: number;
 	endTimeMs?: number;
 }
@@ -310,6 +321,7 @@ interface RestActivityBridge {
 	sync(state: WorkoutLiveState): Promise<void>;
 	end(): Promise<void>;
 	consumeEvents(): Promise<{ events?: RawLiveEvent[] }>;
+	addListener(event: 'liveEvents', cb: () => void): Promise<PluginListenerHandle>;
 }
 const RestActivity = registerPlugin<RestActivityBridge>('RestActivity');
 
@@ -342,7 +354,10 @@ export function parseLiveEvents(raw: unknown): WorkoutLiveEvent[] {
 	for (const e of raw as RawLiveEvent[]) {
 		if (!e || typeof e.sessionId !== 'string' || !finite(e.atMs)) continue;
 		if (e.type === 'done') {
-			if (whole(e.ex) && whole(e.set)) out.push({ type: 'done', sessionId: e.sessionId, ex: e.ex, set: e.set, atMs: e.atMs });
+			if (!whole(e.ex) || !whole(e.set)) continue;
+			const done: WorkoutLiveEvent = { type: 'done', sessionId: e.sessionId, ex: e.ex, set: e.set, atMs: e.atMs };
+			if (typeof e.exerciseId === 'string' && e.exerciseId) done.exerciseId = e.exerciseId;
+			out.push(done);
 		} else if (e.type === 'addRest') {
 			if (finite(e.endTimeMs)) out.push({ type: 'addRest', sessionId: e.sessionId, endTimeMs: e.endTimeMs, atMs: e.atMs });
 		} else if (e.type === 'skipRest') {
@@ -351,6 +366,21 @@ export function parseLiveEvents(raw: unknown): WorkoutLiveEvent[] {
 	}
 	// the order they happened in; a stable sort keeps native's order for equal stamps
 	return out.sort((a, b) => a.atMs - b.atMs);
+}
+
+/**
+ * Call back whenever a tap has just been logged natively. The intents run in the app's
+ * own process, so this fires even with the app in front — a tap on the card in the
+ * pulled-down Notification Centre, or from a watch, never hides the page, and without
+ * it the tap waited for the next lock and unlock.
+ */
+export async function onWorkoutLiveEvents(cb: () => void): Promise<void> {
+	if (!isNative) return;
+	try {
+		await RestActivity.addListener('liveEvents', cb);
+	} catch {
+		/* best-effort: the visibility change still replays them */
+	}
 }
 
 /**

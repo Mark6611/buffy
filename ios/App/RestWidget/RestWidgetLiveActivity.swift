@@ -79,9 +79,12 @@ private struct WorkoutStatus: View {
 					.font(.caption)
 					.foregroundStyle(.secondary)
 					.lineLimit(1)
+				// beside Done there is room for about 20 characters of headline: a longer name
+				// ("Dumbbell Shoulder Press") takes a second line rather than losing its end
 				Text(state.nextTitle)
 					.font(.headline)
-					.lineLimit(1)
+					.lineLimit(2)
+					.minimumScaleFactor(0.85)
 				if !state.nextDetail.isEmpty {
 					Text(state.nextDetail)
 						.font(.subheadline)

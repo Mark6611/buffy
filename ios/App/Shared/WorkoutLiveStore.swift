@@ -15,15 +15,19 @@ import UserNotifications
 //     (RestActivityPlugin.consumeEvents → workout.applyLiveEvents).
 //
 // One file per event, named by its timestamp: appending is an atomic create, so two
-// writers (an intent and the web layer's bridge call, on different threads) never
-// read-modify-write the same file. For the same reason the queue is only ever written
-// by the app; how far the taps have got is WORKED OUT from the log — the queue minus
-// the sets the pending events name (LogSetIntent) — never stored.
+// writers never read-modify-write the same file. The queue is written only by the app
+// (sync, and consume trimming what it has taken). Which set Done logs is WORKED OUT —
+// the queue minus the sets that pending events name (`openItems`) — never stored.
+//
+// Everything that reads or writes this state, or the activity, runs through
+// `LiveSerial.run`, one at a time: the intents, the plugin's sync / end / consume.
 
 struct WorkoutQueueItem: Codable {
 	/// position in the session's exercises / that exercise's sets
 	var ex: Int
 	var set: Int
+	/// the exercise at `ex` when this was listed (nil in a queue from an older build)
+	var exerciseId: String?
 	/// the exercise's name
 	var title: String
 	/// "set 2/3 · 82.5×8"
@@ -47,6 +51,35 @@ struct WorkoutLiveEvent: Codable {
 	var set: Int?
 	/// addRest: when the rest now ends
 	var endTimeMs: Double?
+	/// done: the exercise at `ex` when tapped — replay drops the tap if that has changed
+	var exerciseId: String? = nil
+}
+
+/// One thing at a time. Showing, updating and ending the activity are asynchronous, and
+/// they are asked for from several places at once: the web layer syncs twice within a
+/// tenth of a second as it starts up, an intent may be running at the same moment, and
+/// two taps queued while a killed app relaunches are performed together. Run side by
+/// side, two syncs each saw "no activity yet" and each started one, and a +30 s that
+/// read the card before a Done's update put the card back a set. Each piece of work
+/// runs only after the ones asked for before it have finished.
+///
+/// Never wait on `run(...).value` from INSIDE a piece of work: it would wait on itself.
+enum LiveSerial {
+	private static let lock = NSLock()
+	private static var tail: Task<Void, Never>?
+
+	@discardableResult
+	static func run(_ work: @escaping () async -> Void) -> Task<Void, Never> {
+		lock.lock()
+		defer { lock.unlock() }
+		let previous = tail
+		let task = Task {
+			await previous?.value
+			await work()
+		}
+		tail = task
+		return task
+	}
 }
 
 enum WorkoutLiveStore {
@@ -55,6 +88,14 @@ enum WorkoutLiveStore {
 	}
 	private static var queueURL: URL? { container?.appendingPathComponent("workout-queue.json") }
 	private static var eventsDir: URL? { container?.appendingPathComponent("workout-events", isDirectory: true) }
+	/// the rest-only activity's file (build 24 and before); nothing reads it any more
+	private static var legacyURL: URL? { container?.appendingPathComponent("rest-adjustment.json") }
+	private static let defaults = UserDefaults(suiteName: buffyAppGroupId)
+	private static let lastDoneKey = "workout.lastDoneAtMs"
+
+	/// Posted (Darwin, so across processes) whenever a tap has been logged: the app
+	/// replays it at once if its web layer is running (RestActivityPlugin.load).
+	static let tapNote = "com.mark.buffy.workout-tap" as CFString
 
 	// MARK: queue
 
@@ -68,6 +109,21 @@ enum WorkoutLiveStore {
 		return try? JSONDecoder().decode(WorkoutQueue.self, from: data)
 	}
 
+	/// Whether a "done" event names this queued set (same position, and the same exercise
+	/// when both say which).
+	private static func names(_ event: WorkoutLiveEvent, _ item: WorkoutQueueItem) -> Bool {
+		guard event.type == "done", event.ex == item.ex, event.set == item.set else { return false }
+		if let a = event.exerciseId, let b = item.exerciseId { return a == b }
+		return true
+	}
+
+	/// The sets still to do: the queue minus every set a tap has logged that the app has
+	/// not taken yet. What the card shows next, and what Done logs, both come from here.
+	static func openItems(_ queue: WorkoutQueue, pending: [WorkoutLiveEvent]) -> [WorkoutQueueItem] {
+		let done = pending.filter { $0.type == "done" && $0.sessionId == queue.sessionId }
+		return queue.items.filter { item in !done.contains { names($0, item) } }
+	}
+
 	// MARK: events
 
 	static func append(_ event: WorkoutLiveEvent) {
@@ -76,6 +132,20 @@ enum WorkoutLiveStore {
 		// zero-padded ms first, so the names sort in the order the taps happened
 		let name = String(format: "%015.0f-%@.json", event.atMs, UUID().uuidString)
 		try? data.write(to: dir.appendingPathComponent(name), options: .atomic)
+	}
+
+	/// Tell the app a tap was logged. Call last, when the card and the alert are done.
+	static func announce() {
+		CFNotificationCenterPostNotification(
+			CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(tapNote), nil, nil, true
+		)
+	}
+
+	/// When Done last logged a set. Kept apart from the log, which the app empties: a
+	/// double tap whose second half lands just after the app took the first is still one.
+	static var lastDoneAtMs: Double {
+		get { defaults?.double(forKey: lastDoneKey) ?? 0 }
+		set { defaults?.set(newValue, forKey: lastDoneKey) }
 	}
 
 	private static func eventFiles() -> [URL] {
@@ -93,14 +163,24 @@ enum WorkoutLiveStore {
 		}
 	}
 
-	/// Read + delete, file by file: only what was actually read is removed, so a tap
-	/// landing during the call is kept for the next one rather than lost.
+	/// Hand the app everything tapped so far, and forget it here. Run inside LiveSerial.
+	///
+	/// The queue is trimmed of the sets these taps logged BEFORE their files go: once
+	/// the files are gone nothing else says those sets are done, and until the app's next
+	/// sync a Done would read the old queue and log the same set again.
 	static func consume() -> [WorkoutLiveEvent] {
+		let files = eventFiles()
 		var out: [WorkoutLiveEvent] = []
-		for url in eventFiles() {
+		for url in files {
 			if let data = try? Data(contentsOf: url), let event = try? JSONDecoder().decode(WorkoutLiveEvent.self, from: data) {
 				out.append(event)
 			}
+		}
+		if var queue = readQueue(), !out.isEmpty {
+			queue.items = openItems(queue, pending: out)
+			writeQueue(queue)
+		}
+		for url in files {
 			try? FileManager.default.removeItem(at: url)
 		}
 		return out
@@ -108,8 +188,11 @@ enum WorkoutLiveStore {
 
 	/// The workout is over (or there is none): nothing left to log, nothing to replay.
 	static func clear() {
-		if let url = queueURL { try? FileManager.default.removeItem(at: url) }
+		for url in [queueURL, legacyURL].compactMap({ $0 }) {
+			try? FileManager.default.removeItem(at: url)
+		}
 		if let dir = eventsDir { try? FileManager.default.removeItem(at: dir) }
+		defaults?.removeObject(forKey: lastDoneKey)
 	}
 }
 
@@ -124,39 +207,17 @@ enum WorkoutLiveActivity {
 		return ActivityContent(state: state, staleDate: quiet)
 	}
 
-	// MARK: one thing at a time
-
-	// Showing, updating and ending the activity are all asynchronous, and they are asked
-	// for from several places at once: the web layer syncs twice within a tenth of a
-	// second as it starts up, and an intent may be running at the same moment. Left to
-	// run side by side, two syncs each saw "no activity yet" and each started one — two
-	// cards on the Lock Screen. So every operation goes through `serially`, and runs
-	// only after the ones asked for before it have finished.
-	private static let lock = NSLock()
-	private static var tail: Task<Void, Never>?
 	/// The activity this process started. `Activity.activities` is not guaranteed to
 	/// list it the instant `request` returns, so it is remembered here as well.
+	/// Read and written only inside LiveSerial.
 	private static var started: Activity<RestActivityAttributes>?
-
-	@discardableResult
-	static func serially(_ work: @escaping () async -> Void) -> Task<Void, Never> {
-		lock.lock()
-		defer { lock.unlock() }
-		let previous = tail
-		let task = Task {
-			await previous?.value
-			await work()
-		}
-		tail = task
-		return task
-	}
 
 	private static func live(_ activity: Activity<RestActivityAttributes>) -> Bool {
 		activity.activityState != .ended && activity.activityState != .dismissed
 	}
 
 	/// Every activity of ours that is still up — one, unless something went wrong.
-	/// Call from inside `serially`.
+	/// Inside LiveSerial only, like everything below.
 	static var all: [Activity<RestActivityAttributes>] {
 		var list = Activity<RestActivityAttributes>.activities.filter(live)
 		if let mine = started, live(mine), !list.contains(where: { $0.id == mine.id }) {
@@ -165,7 +226,7 @@ enum WorkoutLiveActivity {
 		return list
 	}
 
-	/// Call from inside `serially`, with what `Activity.request` returned.
+	/// With what `Activity.request` returned.
 	static func adopt(_ activity: Activity<RestActivityAttributes>) {
 		started = activity
 	}
@@ -174,21 +235,17 @@ enum WorkoutLiveActivity {
 		all.first?.content.state
 	}
 
-	static func update(_ state: RestActivityAttributes.ContentState) async {
-		await serially {
-			for activity in all {
-				await activity.update(content(state))
-			}
-		}.value
+	static func apply(_ state: RestActivityAttributes.ContentState) async {
+		for activity in all {
+			await activity.update(content(state))
+		}
 	}
 
-	static func endAll() {
-		serially {
-			for activity in all {
-				await activity.end(nil, dismissalPolicy: .immediate)
-			}
-			started = nil
+	static func endAll() async {
+		for activity in all {
+			await activity.end(nil, dismissalPolicy: .immediate)
 		}
+		started = nil
 	}
 }
 

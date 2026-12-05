@@ -19,41 +19,77 @@ public class RestActivityPlugin: CAPPlugin, CAPBridgedPlugin {
 		CAPPluginMethod(name: "consumeEvents", returnType: CAPPluginReturnPromise)
 	]
 
+	/// A tap was logged (WorkoutLiveStore.announce, from an intent — in this process, or
+	/// another): tell JS, which replays it now rather than at the next lock and unlock.
+	override public func load() {
+		CFNotificationCenterAddObserver(
+			CFNotificationCenterGetDarwinNotifyCenter(),
+			Unmanaged.passUnretained(self).toOpaque(),
+			{ _, observer, _, _, _ in
+				guard let observer else { return }
+				let plugin = Unmanaged<RestActivityPlugin>.fromOpaque(observer).takeUnretainedValue()
+				plugin.notifyListeners("liveEvents", data: [:])
+			},
+			WorkoutLiveStore.tapNote,
+			nil,
+			.deliverImmediately
+		)
+	}
+
+	deinit {
+		CFNotificationCenterRemoveObserver(
+			CFNotificationCenterGetDarwinNotifyCenter(), Unmanaged.passUnretained(self).toOpaque(), nil, nil
+		)
+	}
+
 	@objc func sync(_ call: CAPPluginCall) {
 		guard #available(iOS 16.2, *) else { call.resolve(); return }
-		let now = Date()
-		let startMs = call.getDouble("startTime") ?? (now.timeIntervalSince1970 * 1000)
+		let startMs = call.getDouble("startTime") ?? (Date().timeIntervalSince1970 * 1000)
 		let endMs = call.getDouble("endTime") ?? startMs
-		let start = Date(timeIntervalSince1970: startMs / 1000.0)
-		let end = max(start, Date(timeIntervalSince1970: endMs / 1000.0))
-
-		let items: [WorkoutQueueItem] = (call.getArray("queue", JSObject.self) ?? []).compactMap { raw in
-			guard let ex = raw["ex"] as? Int, let set = raw["set"] as? Int else { return nil }
-			return WorkoutQueueItem(
-				ex: ex,
-				set: set,
-				title: raw["title"] as? String ?? "",
-				detail: raw["detail"] as? String ?? "",
-				restSec: (raw["restSec"] as? NSNumber)?.doubleValue ?? 0
-			)
-		}
-		// The queue is written BEFORE the activity shows it: a Done tap must never find a
-		// button on screen with nothing behind it.
-		WorkoutLiveStore.writeQueue(WorkoutQueue(sessionId: call.getString("sessionId") ?? "", items: items))
-
-		let state = RestActivityAttributes.ContentState(
-			startDate: start,
-			endDate: end,
-			label: call.getString("label") ?? "",
-			resting: (call.getBool("resting") ?? false) && end > now,
-			nextTitle: items.first?.title ?? "",
-			nextDetail: items.first?.detail ?? "",
-			remaining: items.count
+		let label = call.getString("label") ?? ""
+		let wantsRest = call.getBool("resting") ?? false
+		let queue = WorkoutQueue(
+			sessionId: call.getString("sessionId") ?? "",
+			items: (call.getArray("queue", JSObject.self) ?? []).compactMap { raw in
+				guard let ex = raw["ex"] as? Int, let set = raw["set"] as? Int else { return nil }
+				return WorkoutQueueItem(
+					ex: ex,
+					set: set,
+					exerciseId: raw["exerciseId"] as? String,
+					title: raw["title"] as? String ?? "",
+					detail: raw["detail"] as? String ?? "",
+					restSec: (raw["restSec"] as? NSNumber)?.doubleValue ?? 0
+				)
+			}
 		)
 
-		// In turn, after whatever was asked for before this (WorkoutLiveActivity.serially).
-		WorkoutLiveActivity.serially {
+		LiveSerial.run {
+			let now = Date()
+			// The queue is written BEFORE the activity shows it: a Done tap must never find
+			// a button on screen with nothing behind it.
+			WorkoutLiveStore.writeQueue(queue)
 			let existing = WorkoutLiveActivity.all
+
+			// Taps JS has not taken yet: what it sent was worked out without them. The card
+			// must not go back on them — the next set and the count come from the queue
+			// minus those taps, and the rest shown is the one the last tap started.
+			let open = WorkoutLiveStore.openItems(queue, pending: WorkoutLiveStore.pending())
+			let tapsAhead = open.count < queue.items.count
+			var state: RestActivityAttributes.ContentState
+			if tapsAhead, let shown = existing.first?.content.state {
+				state = shown
+			} else {
+				let start = Date(timeIntervalSince1970: startMs / 1000.0)
+				let end = max(start, Date(timeIntervalSince1970: endMs / 1000.0))
+				state = .init(
+					startDate: start, endDate: end, label: label, resting: wantsRest && end > now,
+					nextTitle: "", nextDetail: "", remaining: 0
+				)
+			}
+			state.nextTitle = open.first?.title ?? ""
+			state.nextDetail = open.first?.detail ?? ""
+			state.remaining = open.count
+
 			if let current = existing.first {
 				// One activity for the whole workout: update it in place. Requesting a new
 				// one each time (as the rest-only activity did) re-presents it with a flash.
@@ -80,27 +116,30 @@ public class RestActivityPlugin: CAPPlugin, CAPBridgedPlugin {
 	}
 
 	@objc func end(_ call: CAPPluginCall) {
-		// nothing left to log and nothing to replay: a tap that raced the end is dropped
-		WorkoutLiveStore.clear()
-		RestActivityPlugin.endAllActivities()
-		call.resolve()
+		// nothing left to log and nothing to replay
+		LiveSerial.run {
+			WorkoutLiveStore.clear()
+			if #available(iOS 16.2, *) {
+				await WorkoutLiveActivity.endAll()
+			}
+			call.resolve()
+		}
 	}
 
 	/// Takes (reads + clears) every tap made from the Live Activity since the last call,
-	/// oldest first, so the JS store can replay them.
+	/// oldest first, so the JS store can replay them. In turn with the intents: a tap
+	/// being performed right now finishes — card, alert and all — before it is handed over.
 	@objc func consumeEvents(_ call: CAPPluginCall) {
-		let events: [[String: Any]] = WorkoutLiveStore.consume().map { event in
-			var out: [String: Any] = ["type": event.type, "sessionId": event.sessionId, "atMs": event.atMs]
-			if let ex = event.ex { out["ex"] = ex }
-			if let set = event.set { out["set"] = set }
-			if let endTimeMs = event.endTimeMs { out["endTimeMs"] = endTimeMs }
-			return out
+		LiveSerial.run {
+			let events: [[String: Any]] = WorkoutLiveStore.consume().map { event in
+				var out: [String: Any] = ["type": event.type, "sessionId": event.sessionId, "atMs": event.atMs]
+				if let ex = event.ex { out["ex"] = ex }
+				if let set = event.set { out["set"] = set }
+				if let id = event.exerciseId { out["exerciseId"] = id }
+				if let endTimeMs = event.endTimeMs { out["endTimeMs"] = endTimeMs }
+				return out
+			}
+			call.resolve(["events": events])
 		}
-		call.resolve(["events": events])
-	}
-
-	static func endAllActivities() {
-		guard #available(iOS 16.2, *) else { return }
-		WorkoutLiveActivity.endAll()
 	}
 }

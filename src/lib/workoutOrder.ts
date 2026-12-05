@@ -87,6 +87,9 @@ export interface UpcomingSet {
 	/** position in session.exercises / its sets — what a "done" event names */
 	ex: number;
 	set: number;
+	/** the exercise at `ex` when this was listed: a tap replayed after the workout's
+	 *  exercises moved must not log whatever now sits at that position */
+	exerciseId: string;
 	/** the exercise's name */
 	title: string;
 	/** "set 2/3 · 82.5×8": which set, and its target when one is filled in */
@@ -107,7 +110,9 @@ export function upcomingSets(
 	defaultRestSec: number,
 	activeEx: number,
 	activeSet: number,
-	limit = 80
+	// a guard, not a cut: a workout runs out of sets long before this. A short queue
+	// would end the Lock Screen's workout early ("All sets logged" with sets to go).
+	limit = 1000
 ): UpcomingSet[] {
 	const listed = new Set<string>();
 	const isDone: IsDone = (set, ex, row) => set.completed || listed.has(`${ex}:${row}`);
@@ -122,6 +127,7 @@ export function upcomingSets(
 		out.push({
 			ex: at.ex,
 			set: at.set,
+			exerciseId: exercises[at.ex].exerciseId,
 			title: ex?.name ?? 'Exercise',
 			detail: target ? `${caption} · ${target}` : caption,
 			restSec: rest > 0 ? rest : 0
