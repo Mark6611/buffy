@@ -297,6 +297,39 @@ describe('a template and its gym', () => {
 	});
 });
 
+describe('a template with warm-ups moving to another gym', () => {
+	it('rebuilds the ladder from the new gym\'s working weight, and never primes a warm-up with the top load', async () => {
+		const cable = ex('cab', { equipment: 'cable', weightStep: 5 });
+		h.exercises.push(cable);
+		h.templates.set('stored', {
+			id: 'stored', name: 'Pull', gym: 'Home', groups: [], createdAt: '', updatedAt: '',
+			exercises: [{ exerciseId: 'cab', plannedSets: [
+				{ targetWeight: 20, targetReps: 8, kind: 'warmup' }, { targetWeight: 30, targetReps: 5, kind: 'warmup' },
+				{ targetWeight: 40, targetReps: 8 }, { targetWeight: 40, targetReps: 8 }
+			] }]
+		});
+		const at = (weight: number): WorkoutSession => ({ id: 'l', gym: 'Jetts', startedAt: '2026-01-01T10:00:00.000Z', endedAt: '2026-01-01T11:00:00.000Z', exercises: [{ exerciseId: 'cab', sets: [{ index: 0, completed: true, weight, reps: 8 }] }] });
+		const lookup = vi.spyOn(h.repo, 'lastSessionForExercise').mockImplementation(async () => at(60));
+		await editor.load('stored');
+		editor.draft!.gym = 'Jetts';
+		await editor.save();
+		let sets = h.templates.get('stored')!.exercises[0].plannedSets;
+		// working sets from what was lifted at Jetts; the ladder ramps to THAT, not 60/60/60
+		expect(sets.map((ps) => [ps.kind ?? 'work', ps.targetWeight])).toEqual([['warmup', 30], ['warmup', 40], ['warmup', 50], ['work', 60], ['work', 60]]);
+
+		// never trained there: working weights blank, and the warm-ups blank with them
+		h.templates.get('stored')!.gym = 'Home';
+		lookup.mockImplementation(async (_id, opts) => (opts?.gym ? undefined : { ...at(60), gym: 'Home' }));
+		await editor.load('stored');
+		editor.draft!.gym = 'Hotel';
+		await editor.save();
+		sets = h.templates.get('stored')!.exercises[0].plannedSets;
+		expect(sets.every((ps) => ps.targetWeight === undefined)).toBe(true);
+		expect(sets.filter((ps) => ps.kind === 'warmup')).toHaveLength(3);
+		lookup.mockRestore();
+	});
+});
+
 describe('warm-up sets in a template', () => {
 	const barbell = ex('bar', { equipment: 'barbell', weightStep: 2.5, defaultRestSec: 120 });
 	const stored = (): Template => ({

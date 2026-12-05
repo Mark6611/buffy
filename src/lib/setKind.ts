@@ -64,6 +64,53 @@ export function setNames(sets: readonly { kind?: SetKind }[]): SetName[] {
 	});
 }
 
+/**
+ * Which logged set belongs to which planned row. Returns one entry per PLAN row (the
+ * logged set, or undefined), and a logged set is only ever paired with a row of its
+ * own kind — a warm-up's numbers never stand in for a working set's, or the reverse.
+ *
+ * Two ways to pair, and the data says which applies:
+ *
+ *  - BY INDEX. finish() drops unticked rows but keeps each survivor's `set.index`, so a
+ *    workout run against this plan pairs exactly — and a skipped MIDDLE set leaves its
+ *    row empty instead of shifting the next set's numbers up into it.
+ *  - IN ORDER, within each kind: the k-th planned working row with the k-th logged
+ *    working set (likewise warm-ups). For a session that was NOT run against this
+ *    layout — the template gained a ladder since (its working rows moved from 0..2 to
+ *    3..5), a set was marked or removed mid-workout, the session came from another
+ *    template — the indices describe a different plan and pairing by them reads
+ *    warm-ups as working sets and "you did 85" as "you did nothing".
+ *
+ * By index is used unless it visibly fails: some logged set finds no row of its kind
+ * at its index WHILE a planned row of that kind is left empty. That set belongs in
+ * that row; nothing else explains both.
+ */
+export function pairWithPlan<L extends { index: number; kind?: SetKind }>(
+	plan: readonly { kind?: SetKind }[],
+	logged: readonly L[]
+): (L | undefined)[] {
+	const byIndex: (L | undefined)[] = plan.map(() => undefined);
+	const unique = new Set(logged.map((set) => set.index)).size === logged.length;
+	// A record whose indices are not unique says nothing by index: pair by position.
+	if (!unique) return plan.map((_, i) => logged[i]);
+	const stray = { warmup: false, work: false };
+	for (const set of logged) {
+		const row = plan[set.index];
+		if (row && isWarmup(row) === isWarmup(set)) byIndex[set.index] = set;
+		else if (isWarmup(set)) stray.warmup = true;
+		else stray.work = true;
+	}
+	const emptyRow = (warm: boolean) => plan.some((row, i) => isWarmup(row) === warm && !byIndex[i]);
+	const misfit = (stray.warmup && emptyRow(true)) || (stray.work && emptyRow(false));
+	if (!misfit) return byIndex;
+
+	const inOrder = [...logged].sort((a, b) => a.index - b.index);
+	const queues = { warmup: inOrder.filter((set) => isWarmup(set)), work: inOrder.filter((set) => !isWarmup(set)) };
+	let w = 0;
+	let k = 0;
+	return plan.map((row) => (isWarmup(row) ? queues.warmup[w++] : queues.work[k++]));
+}
+
 /** The lightest load that can be put on: an empty Olympic bar, or one increment. */
 const BAR_KG = 20;
 
@@ -92,7 +139,9 @@ export function warmupLadder(
 	for (const [fraction, reps] of [[0.5, 8], [0.7, 5], [0.85, 3]] as const) {
 		const rounded = Math.round((workWeight * fraction) / step) * step;
 		const weight = Math.round(Math.max(floor, rounded) * 1000) / 1000;
-		if (weight >= workWeight) continue;
+		// A light rung that the floor pushed UP to nearly the working weight is no warm-up:
+		// the empty bar is 89% of a 22.5 kg lift, and eight reps of it is a working set.
+		if (rounded < floor && weight > workWeight * 0.87) continue;
 		const previous = rungs[rungs.length - 1];
 		if (previous && weight <= previous.weight) continue;
 		rungs.push({ weight, reps });

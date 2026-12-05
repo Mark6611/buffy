@@ -57,9 +57,19 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   `primeFromLast`, typed-weight propagation) is never written onto a warm-up row.
 - `kind` is absent — not `undefined` — on a working set (`setWarmup` deletes the key),
   and it is a union so a drop set or a set to failure can join it later.
-- The ladder (`warmupLadder`) is offered in the TEMPLATE editor only, where inserting
-  rows ahead of the working sets is a plain reorder. Mid-workout a set can be marked, but
-  not inserted: logged sets are paired with the plan by `set.index`.
+- Pair logged sets with planned rows ONLY through `pairWithPlan` (setKind.ts): by
+  `set.index` for a workout run against this layout (so a skipped middle set leaves its
+  row empty instead of shifting the next one up), in order within each kind when it was
+  not — a template that has since gained a ladder, a row removed mid-workout, a session
+  from another template. A warm-up never pairs with a working row. Raw `sets[i]` or
+  `find(index === i)` against a plan reads warm-ups as working sets.
+- Adding or changing warm-ups is not "a new plan": `targetsEditedAt` is stamped from the
+  WORKING rows only, or a new ladder would throw away the step the last workout earned.
+- "Update weights only" never changes which sets are warm-ups; that is structure, and
+  "Update whole template" carries it. A planned warm-up that was skipped is not a
+  difference worth a sync sheet.
+- The ladder (`warmupLadder`) is offered in the TEMPLATE editor only. Mid-workout a set
+  can be marked, but not inserted.
 
 ## Gyms
 - A gym is a NAME on a template and on a session (`gym?: string`) — no gym table, no

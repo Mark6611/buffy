@@ -1389,5 +1389,49 @@ describe('warm-up sets', () => {
 		expect(rows().map((s) => s.weight)).toEqual([40, 82.5, 82.5]);
 		expect(workout.suggestions[0]).toMatchObject({ hit: true, last: '8×80kg' });
 	});
-});
 
+	it('"apply to more sets" stays within a kind', async () => {
+		h.template.value = { ...ramped, exercises: [{ exerciseId: 'bench', plannedSets: [
+			{ targetWeight: 40, targetReps: 8, kind: 'warmup' }, { targetWeight: 55, targetReps: 5, kind: 'warmup' },
+			{ targetWeight: 80, targetReps: 8 }, { targetWeight: 80, targetReps: 8 }, { targetWeight: 80, targetReps: 8 }
+		] }] };
+		await workout.startFromTemplate('tpl-1');
+		rows()[0].weight = 45; // a warm-up made heavier: one other warm-up could take it, no working set
+		expect(workout.spreadCount(0, 0, 'weight')).toBe(1);
+		rows()[2].weight = 82.5; // the first working set: the other two working sets, never the ladder
+		expect(workout.spreadCount(0, 2, 'weight')).toBe(2);
+		expect(workout.applyToUnlogged(0, 2, 'weight')).toBe(2);
+		expect(rows().map((s) => s.weight)).toEqual([45, 55, 82.5, 82.5, 82.5]);
+	});
+
+	it('"one more set" takes its rest from the working set it copies', async () => {
+		h.template.value = { ...ramped, exercises: [{ exerciseId: 'bench', plannedSets: [
+			{ targetWeight: 80, targetReps: 8, targetRestSec: 150 }, { targetWeight: 30, targetReps: 12, targetRestSec: 45, kind: 'warmup' }
+		] }] };
+		await workout.startFromTemplate('tpl-1');
+		workout.addSet(0);
+		expect(workout.plannedRest[0]).toEqual([150, 45, 150]);
+	});
+
+	it('in a superset, warm-ups come first and the rounds are of working sets', async () => {
+		const row: Exercise = { ...bench, id: 'row', name: 'Row' };
+		h.exercises.push(row);
+		h.template.value = { ...ramped, groups: [{ id: 'g', restSec: 60 }], exercises: [
+			{ exerciseId: 'bench', groupId: 'g', plannedSets: [
+				{ targetWeight: 40, targetReps: 8, kind: 'warmup' }, { targetWeight: 55, targetReps: 5, kind: 'warmup' },
+				{ targetWeight: 80, targetReps: 8 }, { targetWeight: 80, targetReps: 8 }
+			] },
+			{ exerciseId: 'row', groupId: 'g', plannedSets: [{ targetWeight: 60, targetReps: 8 }, { targetWeight: 60, targetReps: 8 }] }
+		] };
+		await workout.startFromTemplate('tpl-1');
+		const order: string[] = [];
+		for (let i = 0; i < 6; i++) {
+			const le = workout.session!.exercises[workout.activeEx];
+			const set = le.sets[workout.activeSet];
+			order.push(`${le.exerciseId}:${set.kind === 'warmup' ? 'W' : 'S'}${workout.activeSet}`);
+			workout.toggleSet(workout.activeEx, workout.activeSet);
+		}
+		// bench W, bench W, then round 1 (bench, row), round 2 (bench, row)
+		expect(order).toEqual(['bench:W0', 'bench:W1', 'bench:S2', 'row:S0', 'bench:S3', 'row:S1']);
+	});
+});

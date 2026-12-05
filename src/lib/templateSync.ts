@@ -4,7 +4,7 @@
 import type { Exercise, LoggedExercise, PlannedSet, SupersetGroup, Template, TemplateExercise, WorkoutSession } from '$lib/types';
 import { newId } from '$lib/id';
 import { normalizeGym, planWeightsApply } from '$lib/gyms';
-import { isWarmup } from '$lib/setKind';
+import { isWarmup, pairWithPlan } from '$lib/setKind';
 
 /** Map a finished session's logged (completed-only) sets into template shape.
  *  Rest target prefers what was actually taken; falls back to the exercise's
@@ -29,15 +29,15 @@ function loggedExerciseToTemplateExercise(le: LoggedExercise, exById: Map<string
 	return { exerciseId: le.exerciseId, groupId: le.groupId ?? null, setupNote: le.setupNote, plannedSets };
 }
 
-/**
- * The logged set that belongs to planned set `i`. finish() drops unticked rows but
- * keeps each survivor's set.index, so a skipped MIDDLE set leaves e.g. indices [0, 2]:
- * pairing by array position would hand set 3's numbers to planned set 2. Pair by
- * index; fall back to position only for a record whose indices are not unique.
- */
-export function loggedSetAt(le: LoggedExercise, i: number): LoggedExercise['sets'][number] | undefined {
-	const unique = new Set(le.sets.map((s) => s.index)).size === le.sets.length;
-	return unique ? le.sets.find((s) => s.index === i) : le.sets[i];
+/** For each logged set (by position), the planned row it belongs to — the inverse of
+ *  setKind.ts pairWithPlan, which decides the pairing. */
+function planRowOf(plan: TemplateExercise | undefined, le: LoggedExercise): (PlannedSet | undefined)[] {
+	if (!plan) return le.sets.map(() => undefined);
+	const paired = pairWithPlan(plan.plannedSets, le.sets);
+	return le.sets.map((set) => {
+		const row = paired.indexOf(set);
+		return row < 0 ? undefined : plan.plannedSets[row];
+	});
 }
 
 /**
@@ -76,9 +76,10 @@ export function applyFullSync(template: Template, session: WorkoutSession, exByI
 			const mapped = loggedExerciseToTemplateExercise(le, exById);
 			const plan = planned.get(le.exerciseId)?.shift();
 			if (!weightsAreForeign(le.exerciseId, template, session, exById)) return mapped;
+			const rows = planRowOf(plan, le);
 			return {
 				...mapped,
-				plannedSets: mapped.plannedSets.map((ps, i) => ({ ...ps, targetWeight: plan?.plannedSets[le.sets[i].index]?.targetWeight }))
+				plannedSets: mapped.plannedSets.map((ps, i) => ({ ...ps, targetWeight: rows[i]?.targetWeight }))
 			};
 		}),
 		updatedAt: new Date().toISOString()
@@ -107,16 +108,23 @@ export function templateDiff(tpl: Template, s: WorkoutSession, exById?: Map<stri
 			changed = true;
 			continue;
 		}
-		if (le.sets.length !== tex.plannedSets.length) {
-			droppedSets += Math.max(0, tex.plannedSets.length - le.sets.length);
-			changed = true;
-		}
+		// Counted by kind. A working set short or over is a difference; so is a warm-up the
+		// plan does not have (one was marked or added today). A planned warm-up that was
+		// SKIPPED is not: people skip ramp-ups, and offering to rewrite the template after
+		// every such workout is the nag this sheet was cut back to avoid. With no warm-ups
+		// on either side this is the plain length comparison it always was.
+		const planWarm = tex.plannedSets.filter((ps) => isWarmup(ps)).length;
+		const logWarm = le.sets.filter((set) => isWarmup(set)).length;
+		const planWork = tex.plannedSets.length - planWarm;
+		const logWork = le.sets.length - logWarm;
+		droppedSets += Math.max(0, tex.plannedSets.length - le.sets.length);
+		if (logWork !== planWork || logWarm > planWarm) changed = true;
 		const foreign = weightsAreForeign(tex.exerciseId, tpl, s, exById);
+		const paired = pairWithPlan(tex.plannedSets, le.sets);
 		tex.plannedSets.forEach((ps, i) => {
-			const set = loggedSetAt(le, i);
+			const set = paired[i];
 			if (!set) return;
 			const differs = [
-				isWarmup(set) !== isWarmup(ps), // re-marked as a warm-up, or as a working set
 				(set.reps ?? ps.targetReps) !== ps.targetReps,
 				!foreign && (set.weight ?? ps.targetWeight) !== ps.targetWeight,
 				(set.durationSec ?? ps.targetDurationSec) !== ps.targetDurationSec,
@@ -151,16 +159,15 @@ export function applyWeightsOnlySync(template: Template, session: WorkoutSession
 		if (!le) return tex;
 		// another gym's stack: take the reps, leave this gym's planned weights alone
 		const foreign = weightsAreForeign(tex.exerciseId, template, session, exById);
+		// Rows pair with logged sets of their OWN kind (setKind.ts pairWithPlan), so this
+		// never turns a warm-up into a working set or back: which sets are warm-ups is the
+		// routine's structure, and structure is "Update whole template"'s business.
+		const paired = pairWithPlan(tex.plannedSets, le.sets);
 		const plannedSets = tex.plannedSets.map((ps, i) => {
-			const set = loggedSetAt(le, i);
+			const set = paired[i];
 			if (!set) return ps;
-			// Whether a set is a warm-up is a property of that set, not of the routine's
-			// structure, so "weights only" carries it: a set re-marked mid-workout would
-			// otherwise be judged against a working target forever.
-			const { kind: _kind, ...rest } = ps;
 			return {
-				...rest,
-				...(isWarmup(set) ? { kind: 'warmup' as const } : {}),
+				...ps,
 				targetReps: set.reps ?? ps.targetReps,
 				targetWeight: foreign ? ps.targetWeight : (set.weight ?? ps.targetWeight),
 				targetDurationSec: set.durationSec ?? ps.targetDurationSec,
@@ -228,10 +235,13 @@ export function forkTemplateFromSession(
 		const m = loggedExerciseToTemplateExercise(le, exById);
 		const plan = planned.get(le.exerciseId)?.shift();
 		if (!plan) return m;
+		const rows = planRowOf(plan, le);
 		return {
 			...m,
 			plannedSets: m.plannedSets.map((ps, i) => {
-				const rest = plan.plannedSets[i]?.targetRestSec;
+				// the row this set was done for, not the row at its position: after skipped
+				// warm-ups, position 0 is the first WORKING set and must not get a warm-up's rest
+				const rest = rows[i]?.targetRestSec;
 				return rest == null ? ps : { ...ps, targetRestSec: rest };
 			})
 		};

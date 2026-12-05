@@ -3,7 +3,7 @@ import { getRepository } from "$lib/db";
 import { stampEditedTargets, topCompletedLoad } from "$lib/progression";
 import { newId } from "$lib/id";
 import { isGymScoped, lastTimeFor, normalizeGym, sameGym } from "$lib/gyms";
-import { lastWorkOrAny, setWarmup, withWarmupLadder } from "$lib/setKind";
+import { isWarmup, lastWorkOrAny, setWarmup, withWarmupLadder } from "$lib/setKind";
 import type {
   Exercise,
   PlannedSet,
@@ -205,6 +205,7 @@ class EditorStore {
     if (!top) return;
     if (this.draft !== draft) return; // a different template was loaded meanwhile
     for (const ps of te.plannedSets) {
+      if (isWarmup(ps)) continue; // the top working load is not a warm-up weight
       if (top.weight != null && ps.targetWeight == null) ps.targetWeight = top.weight;
       if (top.durationSec != null && ps.targetDurationSec == null)
         ps.targetDurationSec = top.durationSec;
@@ -401,6 +402,12 @@ class EditorStore {
         if (!ex || !isGymScoped(ex)) continue;
         for (const ps of te.plannedSets) delete ps.targetWeight;
         await this.primeWeightFrom(ex, te, draft);
+        // Its warm-ups ramped to the old gym's working weight. Rebuild them from the
+        // new one; with nothing lifted there yet they stay, blank, to be filled in.
+        if (te.plannedSets.some((ps) => isWarmup(ps))) {
+          const ladder = withWarmupLadder($state.snapshot(te.plannedSets), ex);
+          if (ladder) te.plannedSets = ladder;
+        }
       }
     }
     // Targets changed by hand outrank what was lifted last time (progression.ts).

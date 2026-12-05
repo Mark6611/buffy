@@ -14,6 +14,7 @@ import { DEFAULT_SETTINGS } from "./seed";
 import { stripSessionHealth, preserveLocalHealth } from "$lib/healthPrivacy";
 import { sessionEditFingerprint } from "$lib/sessionEdit";
 import { gymKey, normalizeGym } from "$lib/gyms";
+import { workSets } from "$lib/setKind";
 
 type SettingsRow = Settings & { id: string };
 const SETTINGS_KEY = "singleton";
@@ -240,7 +241,10 @@ export class DexieRepository implements Repository {
         const key = gymKey(s.gym);
         if (key !== want && key !== "") return false;
       }
-      return s.exercises.some((e) => e.exerciseId === exerciseId);
+      // ...with at least one completed TRAINING set of it. A session where only the
+      // warm-ups were done (or nothing was ticked) says nothing about the exercise, and
+      // as "last time" it would hide the session before it that does.
+      return s.exercises.some((e) => e.exerciseId === exerciseId && workSets(e.sets).length > 0);
     });
   }
 

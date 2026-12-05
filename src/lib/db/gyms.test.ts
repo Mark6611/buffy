@@ -118,3 +118,14 @@ describe('tagTemplateSessions', () => {
 		expect(await db.repo.tagTemplateSessions('tpl', '')).toBe(0);
 	});
 });
+
+describe('lastSessionForExercise needs a real working set', () => {
+	it('skips a session where only the warm-ups were done, or nothing was ticked', async () => {
+		const real = session('real', 1, undefined);
+		const warmupsOnly = session('warmups-only', 5, undefined, { exercises: [{ exerciseId: 'row', sets: [{ index: 0, completed: true, weight: 20, reps: 8, kind: 'warmup' }] }] });
+		const unticked = session('unticked', 9, undefined, { exercises: [{ exerciseId: 'row', sets: [{ index: 0, completed: false, weight: 40, reps: 8 }] }] });
+		const { repo } = repositoryWith([real, warmupsOnly, unticked]);
+		expect((await repo.lastSessionForExercise('row'))?.id).toBe('real');
+	});
+});
+

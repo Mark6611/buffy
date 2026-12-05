@@ -18,6 +18,7 @@
 	import GymPicker from '$lib/components/GymPicker.svelte';
 	import { loadKnownGyms } from '$lib/gymList';
 	import type { KnownGym } from '$lib/gyms';
+	import { setNames } from '$lib/setKind';
 
 	const id = $derived($page.params.id ?? '');
 	const cacheKey = $derived(`buffy:historyEdit:${id}`);
@@ -54,7 +55,7 @@
 	let timingOpen = $state(true);
 	const matches = $derived(filterCatalog(catalog, 'All', query));
 	const dirty = $derived(draft ? JSON.stringify(draft) !== baseline : false);
-	const setCount = $derived(draft?.exercises.reduce((count, row) => count + row.sets.filter((set) => set.completed).length, 0) ?? 0);
+	const setCount = $derived(draft?.exercises.reduce((count, row) => count + row.sets.filter((set) => set.completed && !set.warmup).length, 0) ?? 0);
 	const duration = $derived.by(() => {
 		if (!draft) return '';
 		const minutes = (Date.parse(draft.endedAtLocal) - Date.parse(draft.startedAtLocal)) / 60000;
@@ -191,8 +192,10 @@
 		errors = {};
 	}
 	function removeSet(row: DraftExercise, index: number) {
+		// named before it is taken out, as the screen named it
+		const was = setNames(row.sets.map((x) => (x.warmup ? { kind: 'warmup' as const } : {})))[index]?.name ?? `Set ${index + 1}`;
 		const [set] = row.sets.splice(index, 1);
-		undo = { kind: 'set', rowKey: row.key, set, index, label: `Set ${index + 1} removed` };
+		undo = { kind: 'set', rowKey: row.key, set, index, label: `${was} removed` };
 		errors = {};
 	}
 	function undoRemoval() {
@@ -335,7 +338,7 @@
 								<div class="exercise-head"><Thumb equip={exercise?.equipment ?? 'dumbbell'} size="sm" /><div class="exercise-name"><h3>{exercise?.name ?? 'Unavailable exercise'}</h3>{#if source?.groupId}<span class="txt-sm">Superset</span>{/if}{#if source?.setupNote}<p class="txt-sm">{source.setupNote}</p>{/if}</div><button class="icon-btn remove-exercise" type="button" aria-label={`Remove ${exercise?.name ?? 'exercise'}`} onclick={() => removeExercise(rowIndex)}><Icon name="trash" size={18} /></button></div>
 								{#if !exercise}<p class="txt-sm">This exercise is no longer in your library. Its logged measurements are preserved.</p>{/if}
 								{#if errors[`exercises/${row.key}`]}<p class="error">{errors[`exercises/${row.key}`]}</p>{/if}
-								<div class="set-list">{#each row.sets as set, setIndex (set.key)}<SessionEditSet bind:set={row.sets[setIndex]} {exercise} number={setIndex + 1} path={`exercises/${row.key}/${set.key}`} {errors} dropsWhenUnticked={source?.sets.find((old) => old.index === set.index)?.completed ?? true} onremove={() => removeSet(row, setIndex)} />{/each}</div>
+								<div class="set-list">{#each row.sets as set, setIndex (set.key)}<SessionEditSet bind:set={row.sets[setIndex]} {exercise} name={setNames(row.sets.map((x) => (x.warmup ? { kind: 'warmup' as const } : {})))[setIndex]?.name ?? `Set ${setIndex + 1}`} path={`exercises/${row.key}/${set.key}`} {errors} dropsWhenUnticked={source?.sets.find((old) => old.index === set.index)?.completed ?? true} onremove={() => removeSet(row, setIndex)} />{/each}</div>
 								{#if exercise}<Button variant="plain" size="medium" full onclick={() => { appendSessionEditSet(row, exercise); errors = {}; }}><Icon name="plus" size={16} />Add set</Button>{/if}
 							</section>
 						{/each}

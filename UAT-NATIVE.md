@@ -410,9 +410,12 @@ middle). Nothing you can tap should sit on the fold.
 - **Mark one mid-workout.** Under the sets: **W Warm-up** → flip the switch for a set,
   logged or not. Use this for a quick log, or when a template has no warm-ups planned.
 - **Fix one afterwards.** History → the workout → Edit workout → tick **Warm-up** on a set.
-- *Check:* a workout you did before this build, where the first sets were lighter — mark
-  them as warm-ups in Edit workout and the "missed — aim again" on that exercise should
-  turn into "hit target".
+- **Adding a ladder does not reset your progress.** The step your last workout earned is
+  kept: the working sets of that workout still count against the working sets of the
+  plan, even though they have moved down the list.
+- *Check:* skip the warm-ups one day (go straight to set 1) and finish. No "update
+  template?" sheet should appear for that alone, and the next target should still build
+  on what you lifted.
 
 ## Open questions for you
 - iCloud toggle in build 6: does it now show "unavailable" instead of crashing? (It should.)

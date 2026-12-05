@@ -2,7 +2,7 @@
 import type { Exercise, LoggedSet, PlannedSet, Template, TemplateExercise, WorkoutSession } from '$lib/types';
 import type { ReadinessBand } from '$lib/readiness';
 import { kg } from '$lib/format';
-import { isWarmup, workSets } from '$lib/setKind';
+import { isWarmup, pairWithPlan, workSets } from '$lib/setKind';
 
 export interface Suggestion {
 	last: string;
@@ -184,7 +184,12 @@ function plannedSuggestion(
 	// but they are not targets: they take no part in "hit" and never get the step.
 	// A plan of nothing but warm-ups has no target at all.
 	if (plan.every((ps) => isWarmup(ps))) return null;
-	const byIndex = new Map(done.map((set) => [set.index, set]));
+	// Row i of the plan ↔ the set that was done for it. Same kind on both sides, always
+	// (setKind.ts pairWithPlan): by index for a workout run against this layout, in
+	// order when it was not — a template that has since gained a ladder, most often.
+	const paired = pairWithPlan(plan, done);
+	const byIndex = { get: (i: number) => paired[i] };
+	const uniqueIndices = new Set(done.map((set) => set.index)).size === done.length;
 	const hold = ex.trackingType === 'time_hold';
 	const bodyweight = ex.loadType === 'bodyweight';
 	// A plan with no weight of its own inherits the lifted one. When that set was
@@ -227,12 +232,10 @@ function plannedSuggestion(
 		};
 	}
 
-	const hit = byIndex.size === done.length && targets.every((target, i) => {
+	const hit = uniqueIndices && targets.every((target, i) => {
 		if (isWarmup(plan[i])) return true; // not a target
 		const set = byIndex.get(i);
 		if (!set) return false;
-		// the planned working set was done as a warm-up: the target was not attempted
-		if (isWarmup(set)) return false;
 		if (hold) return meetsTarget(set.durationSec, target.durationSec);
 		if (!meetsTarget(set.reps, target.reps)) return false;
 		if (bodyweight) return true;
@@ -244,9 +247,7 @@ function plannedSuggestion(
 	const nextSets = targets.map((target, i) => {
 		if (isWarmup(plan[i])) return warmupTarget(i);
 		const planned = metric(target);
-		// a working row that was done as a warm-up last time has nothing to build on
-		const liftedSet = byIndex.get(i);
-		const lifted = isWarmup(liftedSet) ? undefined : metric(liftedSet);
+		const lifted = metric(byIndex.get(i));
 		const liftedOk = lifted != null && Number.isFinite(lifted);
 		const base = planned == null || !Number.isFinite(planned) ? (liftedOk ? lifted : undefined) : liftedOk ? Math.max(planned, lifted) : planned;
 		return asTarget(increased(base, advance ? step : 0));
@@ -283,9 +284,15 @@ export function suggestionVerdict(sg: Suggestion, form: 'workout' | 'review'): s
 	return form === 'workout' ? 'aim again' : 'missed — aim again';
 }
 
-/** The hand-set numbers auto-progression compares against, per planned set. */
+/** The hand-set numbers auto-progression compares against: the WORKING sets' targets,
+ *  in order. Warm-up rows are not targets, so adding a ladder, or changing a ramp-up
+ *  weight, is not "a new plan" — that would throw away the step the last workout
+ *  earned, once for every exercise given warm-ups. Turning a working set into a
+ *  warm-up does change it: there is one working set fewer. */
 function targetSignature(te: TemplateExercise): string {
-	return JSON.stringify(te.plannedSets.map((ps) => [ps.targetWeight ?? null, ps.targetReps ?? null, ps.targetDurationSec ?? null, ps.kind ?? null]));
+	return JSON.stringify(
+		te.plannedSets.filter((ps) => !isWarmup(ps)).map((ps) => [ps.targetWeight ?? null, ps.targetReps ?? null, ps.targetDurationSec ?? null])
+	);
 }
 
 /**

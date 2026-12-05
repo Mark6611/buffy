@@ -749,7 +749,10 @@ class WorkoutStore {
 			durationSec: last?.durationSec,
 			perSide: last?.perSide
 		});
-		this.plannedRest[exIndex]?.push(this.plannedRest[exIndex].at(-1) ?? settings.current.defaultRestSec);
+		// ...and its rest from that same row, not from whatever happens to be last
+		const from = last ? le.sets.indexOf(last) : -1;
+		const rests = this.plannedRest[exIndex];
+		rests?.push((from >= 0 ? rests[from] : undefined) ?? rests[rests.length - 1] ?? settings.current.defaultRestSec);
 		// if everything was complete, the new set is now the workout's next target
 		this.setActiveToFirstIncomplete();
 	}
@@ -884,7 +887,10 @@ class WorkoutStore {
 		if (!le || !src) return [];
 		const value = src[field];
 		if (value == null) return [];
-		return le.sets.filter((s, i) => i !== setIndex && !s.completed && s[field] !== value);
+		// Same kind only: "one number everywhere" means every WORKING set (or every warm-up).
+		// With a ladder above the working sets, an unfiltered spread offered the working
+		// weight to exactly the warm-ups, and a warm-up weight to every working set.
+		return le.sets.filter((s, i) => i !== setIndex && !s.completed && isWarmup(s) === isWarmup(src) && s[field] !== value);
 	}
 
 	/** How many sets the value would reach — drives the label, so the user sees the
@@ -1042,16 +1048,38 @@ class WorkoutStore {
 		let e = 0;
 		while (e < s.exercises.length) {
 			const { start, end } = this.groupBounds(e);
+			// A superset runs in ROUNDS: set 1 of each member, then set 2 of each. Rounds are
+			// of WORKING sets — with a ladder on one member, going by row position paired its
+			// warm-ups with the other member's working sets and left its real sets to be done
+			// alone at the end. So in a group, every member's warm-ups come first (member by
+			// member), then the rounds. A lone exercise simply runs top to bottom.
+			const rows: number[][] = [];
+			for (let g = start; g <= end; g++) {
+				const sets = s.exercises[g].sets;
+				const all = sets.map((_, r) => r);
+				if (start === end) {
+					rows.push(all);
+					continue;
+				}
+				for (const r of all) {
+					if (!isWarmup(sets[r])) continue;
+					if (sets[r].completed) continue;
+					this.activeEx = g;
+					this.activeSet = r;
+					return;
+				}
+				rows.push(all.filter((r) => !isWarmup(sets[r])));
+			}
 			let maxSets = 0;
-			for (let g = start; g <= end; g++) maxSets = Math.max(maxSets, s.exercises[g].sets.length);
-			for (let r = 0; r < maxSets; r++) {
+			for (const list of rows) maxSets = Math.max(maxSets, list.length);
+			for (let k = 0; k < maxSets; k++) {
 				for (let g = start; g <= end; g++) {
-					const set = s.exercises[g].sets[r];
-					if (set && !set.completed) {
-						this.activeEx = g;
-						this.activeSet = r;
-						return;
-					}
+					const r = rows[g - start][k];
+					if (r === undefined) continue;
+					if (s.exercises[g].sets[r].completed) continue;
+					this.activeEx = g;
+					this.activeSet = r;
+					return;
 				}
 			}
 			e = end + 1;

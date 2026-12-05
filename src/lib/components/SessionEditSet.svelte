@@ -2,8 +2,10 @@
 	import type { Exercise } from '$lib/types';
 	import type { DraftSet, SessionEditNumericField } from '$lib/sessionEdit';
 	import Icon from './Icon.svelte';
-	let { set = $bindable(), exercise, number, path, errors, dropsWhenUnticked = true, onremove }: {
-		set: DraftSet; exercise?: Exercise; number: number; path: string;
+	let { set = $bindable(), exercise, name, path, errors, dropsWhenUnticked = true, onremove }: {
+		set: DraftSet; exercise?: Exercise;
+		/** what this set is called here and on the workout's own page: "Set 2", "Warm-up 1" */
+		name: string; path: string;
 		errors: Record<string, string>;
 		/** Unticking this set removes it on save (true for every set except one the
 		 *  stored workout already held unticked — see validateSessionEdit). */
@@ -54,7 +56,7 @@
 	<label class="field">
 		<span>{field.label}{#if field.key === 'weight'}{#if set.perSide}<small> · each side</small>{/if}{/if}</span>
 		<input class="inp" type="text" inputmode={field.time ? 'text' : field.key === 'reps' ? 'numeric' : 'decimal'}
-			aria-label={`Set ${number} ${field.accessible}${field.key === 'weight' && set.perSide ? ', each side' : ''}`} aria-invalid={!!error}
+			aria-label={`${name} ${field.accessible}${field.key === 'weight' && set.perSide ? ', each side' : ''}`} aria-invalid={!!error}
 			aria-describedby={error ? `${path}/${field.key}/error` : undefined}
 			placeholder={field.time ? '0:00' : '—'} autocomplete="off" bind:value={set[field.key]} />
 		{#if error}<span class="error" id={`${path}/${field.key}/error`}>{error}</span>{/if}
@@ -63,10 +65,10 @@
 
 <div class="set-card" class:skipped={!set.completed}>
 	<div class="set-head">
-		<strong>Set {number}</strong>
-		<label class="completion"><input type="checkbox" aria-label={`Set ${number} completed`} bind:checked={set.completed} /> Completed</label>
-		{#if canWarmup}<label class="completion"><input type="checkbox" aria-label={`Set ${number} is a warm-up`} bind:checked={set.warmup} /> Warm-up</label>{/if}
-		<button class="icon-btn" type="button" aria-label={`Remove set ${number}`} onclick={onremove}><Icon name="minus" size={17} /></button>
+		<strong>{name}</strong>
+		<label class="completion"><input type="checkbox" aria-label={`${name} completed`} bind:checked={set.completed} /> Completed</label>
+		{#if canWarmup}<label class="completion"><input type="checkbox" aria-label={`${name} is a warm-up`} bind:checked={set.warmup} /> Warm-up</label>{/if}
+		<button class="icon-btn" type="button" aria-label={`Remove ${name.toLowerCase()}`} onclick={onremove}><Icon name="minus" size={17} /></button>
 	</div>
 	{#if errors[path]}<p class="error">{errors[path]}</p>{/if}
 	{#if !set.completed}{#if dropsWhenUnticked}<p class="hint drop-hint">Not completed — this set is removed when you save.</p>{/if}{/if}
@@ -74,14 +76,16 @@
 	<details bind:open={expanded}>
 		<summary>{showRpe ? 'Rest, effort & note' : 'Rest & note'}{#if !expanded}<span class="detail-preview" aria-hidden="true">{detailSummary}</span>{/if}</summary>
 		<div class="fields extras">{#each extra as field (field.key)}{@render input(field)}{/each}</div>
-		<label class="field note"><span>Set note</span><textarea class="inp" rows="2" aria-label={`Set ${number} note`} placeholder="How did this set feel?" bind:value={set.note}></textarea></label>
+		<label class="field note"><span>Set note</span><textarea class="inp" rows="2" aria-label={`${name} note`} placeholder="How did this set feel?" bind:value={set.note}></textarea></label>
 		<p class="hint">Times accept seconds or minutes:seconds.</p>
 	</details>
 </div>
 
 <style>
 	.set-card { padding: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 16px; }
-	.set-head { display:flex; gap: 10px; align-items:center; min-height: 36px; margin: -4px -4px 8px 0; }
+	/* wraps: with the Warm-up switch beside Completed the row no longer fits a narrow
+	   phone at the largest text size */
+	.set-head { display:flex; flex-wrap:wrap; gap: 4px 10px; align-items:center; min-height: 36px; margin: -4px -4px 8px 0; }
 	.set-head strong { font-size: calc(var(--dt-base)*13/17); margin-right:auto; }
 	.completion { display:flex; align-items:center; gap:6px; min-height:44px; font-size:calc(var(--dt-base)*11/17); color: var(--ink-2); }
 	.completion input { accent-color:var(--accent); width:17px; height:17px; }

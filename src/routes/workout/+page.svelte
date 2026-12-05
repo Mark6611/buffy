@@ -478,7 +478,9 @@
 		const le = workout.session?.exercises[exIndex];
 		const last = le?.sets.at(-1);
 		const name = workout.meta[exIndex]?.name ?? 'this exercise';
-		if (last?.completed && !confirm(`Delete the logged set ${le!.sets.length} of ${name}?`)) return;
+		// named as the screen names it: "Set 3", not its row number among the warm-ups
+		const which = (le ? setNames(le.sets).at(-1)?.name : undefined) ?? 'last set';
+		if (last?.completed && !confirm(`Delete the logged ${which.toLowerCase()} of ${name}?`)) return;
 		workout.removeSet(exIndex);
 	}
 	function removeExercise(exIndex: number) {
@@ -557,7 +559,9 @@
 			const { ex, set } = setDrag;
 			// same rule as the Remove button: a logged set is data, not a plan
 			const target = workout.session?.exercises[ex]?.sets[set];
-			if (!target?.completed || confirm(`Delete logged set ${set + 1}?`)) {
+			const sets = workout.session?.exercises[ex]?.sets ?? [];
+			const which = setNames(sets)[set]?.name ?? `Set ${set + 1}`;
+			if (!target?.completed || confirm(`Delete logged ${which.toLowerCase()}?`)) {
 				void haptic('light');
 				workout.removeSetAt(ex, set);
 			}
@@ -767,7 +771,7 @@
 												{#if set.completed}<Icon name="check" size={14} sw={2.6} color="#fff" />{/if}
 											</button>
 										</td>
-										<td class="l muted {set.kind === 'warmup' ? 'set-warm' : ''}" style="font-weight:600;{isActive ? 'color:var(--accent-ink)' : ''}">{names[s]?.mark ?? s + 1}</td>
+										<td class="l muted {set.kind === 'warmup' ? 'set-warm' : ''}" style="font-weight:600;{isActive ? 'color:var(--accent-ink)' : ''}" aria-label={names[s]?.name}>{names[s]?.mark ?? s + 1}</td>
 
 										{#if tt === 'cardio'}
 											{#if cardioDist}
@@ -818,7 +822,7 @@
 						<!-- Remove mirrors the Add/Remove pair in the template editor: the swipe
 						     gesture on a set row stays the sighted shortcut, but it is unreachable
 						     by VoiceOver/keyboard/Switch Control, so the action needs a real button. -->
-						<div style="display:flex;align-items:center;gap:16px">
+						<div style="display:flex;align-items:center;gap:0 16px;flex-wrap:wrap">
 							<button
 								class="txt-sm tap-row"
 								style="display:flex;align-items:center;gap:6px;padding:9px 2px 0;color:var(--ink-2);background:none;border:none"

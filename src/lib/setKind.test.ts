@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { isWarmup, lastWorkOrAny, setNames, setWarmup, warmupLadder, withWarmupLadder, workSets } from '$lib/setKind';
+import { isWarmup, lastWorkOrAny, pairWithPlan, setNames, setWarmup, warmupLadder, withWarmupLadder, workSets } from '$lib/setKind';
 import { exerciseVolume, sessionSetCount, sessionVolume, templateDerived } from '$lib/compute';
 import { applySuggestion, computeSuggestion, stampEditedTargets, suggestionTargetLabel, topCompletedLoad } from '$lib/progression';
 import { exerciseHistory, nextTargetLabel } from '$lib/exerciseHistory';
-import { applyFullSync, applyWeightsOnlySync, templateDiff } from '$lib/templateSync';
+import { applyFullSync, applyWeightsOnlySync, forkTemplateFromSession, templateDiff } from '$lib/templateSync';
 import type { Exercise, LoggedSet, PlannedSet, Template, WorkoutSession } from '$lib/types';
 
 const bench: Exercise = {
@@ -110,12 +110,46 @@ describe('progression with warm-ups', () => {
 		missed.exercises[0].sets[4].reps = 6;
 		expect(computeSuggestion(bench, missed, { plannedSets: plan })!.hit).toBe(false);
 	});
-	it('a planned working set that was done as a warm-up was not attempted', () => {
+	it('a planned working set that was done as a warm-up: two of three working sets were done', () => {
 		const flat: PlannedSet[] = [0, 1, 2].map(() => ({ targetWeight: 80, targetReps: 8 }));
-		const last = session([W(0, 40, 8), S(1, 80, 8), S(2, 80, 8)]); // set 1 re-marked mid-workout
+		const last = session([W(0, 40, 8), S(1, 82.5, 8), S(2, 82.5, 8)]); // set 1 re-marked mid-workout
 		const sg = computeSuggestion(bench, last, { plannedSets: flat })!;
-		expect(sg.hit).toBe(false);
-		expect(sg.nextSets?.map((x) => x.weight)).toEqual([80, 80, 80]); // 40 is not a load to build on
+		expect(sg.hit).toBe(false); // the plan asks for three
+		// sets 2 and 3 are still sets 2 and 3; row 1 was not done as a working set and holds
+		// the plan — 40 is never a load to build on
+		expect(sg.nextSets?.map((x) => x.weight)).toEqual([80, 82.5, 82.5]);
+	});
+	it('a template that has just gained a ladder keeps the step the last workout earned', () => {
+		// last workout, before the ladder: 3 × 8 at 85 against a plan of 80 — rows 0..2
+		const before = session([S(0, 85, 8), S(1, 85, 8), S(2, 85, 8)]);
+		const sg = computeSuggestion(bench, before, { plannedSets: plan })!; // working rows are now 2..4
+		expect(sg.hit).toBe(true);
+		expect(sg.nextSets).toEqual([
+			{ weight: 40, warmup: true }, { weight: 60, warmup: true },
+			{ weight: 87.5 }, { weight: 87.5 }, { weight: 87.5 }
+		]);
+		// and adding the ladder is not "a new plan": the working targets did not change
+		const flat: Template = { id: 't', name: 'T', groups: [], createdAt: '', updatedAt: '', exercises: [{ exerciseId: 'bench', plannedSets: plan.slice(2) }] };
+		const laddered = structuredClone(flat);
+		laddered.exercises[0].plannedSets = structuredClone(plan);
+		laddered.exercises[0].plannedSets[0].targetWeight = 45; // ...nor is changing a ramp-up weight
+		stampEditedTargets(laddered, flat, 'NOW');
+		expect(laddered.exercises[0].targetsEditedAt).toBeUndefined();
+	});
+	it('the same exercise in a template with a ladder and one without still progresses', () => {
+		const flat: PlannedSet[] = [0, 1, 2].map(() => ({ targetWeight: 80, targetReps: 8 }));
+		// last done WITH the ladder, now the flat template
+		expect(computeSuggestion(bench, ramped(), { plannedSets: flat })!.nextSets?.map((x) => x.weight)).toEqual([82.5, 82.5, 82.5]);
+		expect(computeSuggestion(bench, ramped(), { plannedSets: flat })!.hit).toBe(true);
+	});
+	it('a blank plan takes each row\'s weight from a set of its own kind', () => {
+		const blank: PlannedSet[] = [{ targetReps: 8, kind: 'warmup' }, { targetReps: 8 }, { targetReps: 8 }];
+		// last session was flat (no warm-ups): the warm-up row has nothing to copy — not 85
+		const flatLast = session([S(0, 85, 8), S(1, 85, 8)]);
+		expect(computeSuggestion(bench, flatLast, { plannedSets: blank, hold: true })!.nextSets).toEqual([{ weight: undefined, warmup: true }, { weight: 85 }, { weight: 85 }]);
+		// last session had a ladder, the plan is flat and blank: working rows take 80, never 40 / 60
+		const flatBlank: PlannedSet[] = [0, 1, 2].map(() => ({ targetReps: 8 }));
+		expect(computeSuggestion(bench, ramped(), { plannedSets: flatBlank, hold: true })!.nextSets?.map((x) => x.weight)).toEqual([80, 80, 80]);
 	});
 	it('a plan of nothing but warm-ups has no target', () => {
 		expect(computeSuggestion(bench, ramped(), { plannedSets: plan.slice(0, 2) })).toBeNull();
@@ -127,7 +161,20 @@ describe('progression with warm-ups', () => {
 		applySuggestion(rows, { last: '', stepLabel: '', hit: true, nextSets: [{ weight: 42.5, warmup: true }, { weight: 85 }] });
 		expect(rows.map((x) => x.weight)).toEqual([42.5, 85]);
 	});
-	it('marking a planned set as a warm-up is a hand edit of the plan', () => {
+	it('pairs by index when the layout matches, and in order within a kind when it does not', () => {
+		const ids = (rows: ({ index: number } | undefined)[]) => rows.map((r) => r?.index);
+		// run against this plan, middle working set skipped: its row stays empty
+		expect(ids(pairWithPlan(plan, [W(0, 40, 8), W(1, 60, 5), S(2, 80, 8), S(4, 80, 8)]))).toEqual([0, 1, 2, undefined, 4]);
+		// an extra set added at the end is nobody's row
+		expect(ids(pairWithPlan(plan.slice(2), [S(0, 80, 8), S(1, 80, 8), S(2, 80, 8), S(3, 80, 8)]))).toEqual([0, 1, 2]);
+		// logged before the ladder existed
+		expect(ids(pairWithPlan(plan, [S(0, 85, 8), S(1, 85, 8), S(2, 85, 8)]))).toEqual([undefined, undefined, 0, 1, 2]);
+		// warm-ups skipped, then the template was rebuilt from that workout
+		expect(ids(pairWithPlan(plan.slice(2), [S(2, 80, 8), S(3, 80, 8), S(4, 80, 8)]))).toEqual([2, 3, 4]);
+		// indices that are not unique say nothing: by position
+		expect(ids(pairWithPlan(plan.slice(2), [S(0, 80, 8), S(0, 81, 8)]))).toEqual([0, 0, undefined]);
+	});
+	it('marking a working set as a warm-up IS a change of plan — there is one working set fewer', () => {
 		const before: Template = { id: 't', name: 'T', groups: [], createdAt: '', updatedAt: '', exercises: [{ exerciseId: 'bench', plannedSets: [{ targetWeight: 40, targetReps: 8 }, { targetWeight: 80, targetReps: 8 }] }] };
 		const draft = structuredClone(before);
 		draft.exercises[0].plannedSets[0].kind = 'warmup';
@@ -143,7 +190,9 @@ describe('the warm-up ladder', () => {
 	});
 	it('never goes under the bar, repeats a rung, or reaches the working weight', () => {
 		expect(warmupLadder(30, bench)).toEqual([{ weight: 20, reps: 8 }, { weight: 25, reps: 3 }]);
-		expect(warmupLadder(22.5, bench)).toEqual([{ weight: 20, reps: 8 }]);
+		// the bar is 89% of 22.5: not eight reps of it — only the 85% rung, which IS the bar
+		expect(warmupLadder(22.5, bench)).toEqual([{ weight: 20, reps: 3 }]);
+		expect(warmupLadder(25, bench)).toEqual([{ weight: 20, reps: 8 }, { weight: 22.5, reps: 3 }]);
 		expect(warmupLadder(20, bench)).toEqual([]);
 		// a dumbbell has no bar: it steps from one increment
 		expect(warmupLadder(10, { ...bench, equipment: 'dumbbell', loadType: 'per_side', weightStep: 1 })).toEqual([{ weight: 5, reps: 8 }, { weight: 7, reps: 5 }, { weight: 9, reps: 3 }]);
@@ -179,12 +228,29 @@ describe('template sync keeps the mark', () => {
 		expect(out.exercises[0].plannedSets.map((ps) => ps.kind ?? 'work')).toEqual(['warmup', 'warmup', 'work', 'work', 'work']);
 		expect('kind' in out.exercises[0].plannedSets[2]).toBe(false);
 	});
-	it('"weights only" carries a re-marked set, in both directions', () => {
+	it('"weights only" never changes which sets are warm-ups, or how many there are', () => {
+		// set 1 was re-marked as a warm-up mid-workout: rows 2 and 3 take their own sets'
+		// numbers, row 1 keeps the plan's, and the 40 goes nowhere
 		const last = session([W(0, 40, 8), S(1, 80, 8), S(2, 82.5, 8)]);
 		const out = applyWeightsOnlySync(tpl(flat), last, catalog).exercises[0].plannedSets;
-		expect(out.map((ps) => [ps.kind ?? 'work', ps.targetWeight])).toEqual([['warmup', 40], ['work', 80], ['work', 82.5]]);
-		const back = applyWeightsOnlySync(tpl(out), session([S(0, 80, 8), S(1, 80, 8), S(2, 82.5, 8)]), catalog).exercises[0].plannedSets;
-		expect('kind' in back[0]).toBe(false);
+		expect(out.map((ps) => [ps.kind ?? 'work', ps.targetWeight])).toEqual([['work', 80], ['work', 80], ['work', 82.5]]);
+		// a warm-up row swiped away mid-workout renumbers the rest; nothing changes kind
+		const laddered: PlannedSet[] = [{ targetWeight: 40, targetReps: 8, kind: 'warmup' }, { targetWeight: 55, targetReps: 5, kind: 'warmup' }, ...flat];
+		const removed = session([W(0, 57.5, 5), S(1, 82.5, 8), S(2, 82.5, 8), S(3, 82.5, 8)]);
+		const kept = applyWeightsOnlySync(tpl(laddered), removed, catalog).exercises[0].plannedSets;
+		expect(kept.map((ps) => [ps.kind ?? 'work', ps.targetWeight])).toEqual([['warmup', 57.5], ['warmup', 55], ['work', 82.5], ['work', 82.5], ['work', 82.5]]);
+	});
+	it('a skipped warm-up is not a difference; a missing working set or an added warm-up is', () => {
+		const laddered: PlannedSet[] = [{ targetWeight: 40, targetReps: 8, kind: 'warmup' }, ...flat];
+		const skippedWarmup = session([S(1, 80, 8), S(2, 80, 8), S(3, 80, 8)]); // went straight in
+		expect(templateDiff(tpl(laddered), skippedWarmup, catalog).changed).toBe(false);
+		expect(templateDiff(tpl(laddered), session([W(0, 40, 8), S(1, 80, 8), S(2, 80, 8)]), catalog).changed).toBe(true);
+		expect(templateDiff(tpl(flat), session([W(0, 40, 8), S(1, 80, 8), S(2, 80, 8), S(3, 80, 8)]), catalog).changed).toBe(true);
+	});
+	it('a fork after skipped warm-ups keeps each working set\'s own rest', () => {
+		const laddered: PlannedSet[] = [{ targetWeight: 40, targetReps: 8, targetRestSec: 60, kind: 'warmup' }, ...flat.map((ps) => ({ ...ps, targetRestSec: 180 }))];
+		const fork = forkTemplateFromSession(tpl(laddered), session([S(1, 82.5, 8), S(2, 82.5, 8), S(3, 82.5, 8)]), catalog, 'Fork');
+		expect(fork.exercises[0].plannedSets.map((ps) => ps.targetRestSec)).toEqual([180, 180, 180]);
 	});
 	it('re-marking a set is a difference worth offering to sync', () => {
 		const same = session([S(0, 80, 8), S(1, 80, 8), S(2, 80, 8)]);

@@ -198,7 +198,7 @@
 								<tbody>
 									{#each te.plannedSets as ps, s (s)}
 										<tr>
-											<td class="l muted {ps.kind === 'warmup' ? 'set-warm' : ''}">{names[s]?.mark ?? s + 1}</td>
+											<td class="l muted {ps.kind === 'warmup' ? 'set-warm' : ''}" aria-label={names[s]?.name}>{names[s]?.mark ?? s + 1}</td>
 											{#if tt === 'cardio'}
 												{#if cardioDist}
 													<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target time" value={mmss(ps.targetTimeSec ?? 0)} onchange={(e) => (ps.targetTimeSec = parseMmss(e.currentTarget.value))} /></td>

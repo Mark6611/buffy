@@ -67,7 +67,8 @@ export interface Repository {
   ): Promise<WorkoutSession | null>;
   /** most recent session that logged this exercise — powers auto-progression "last time" anchors */
   /**
-   * The most recent FINISHED session that logged this exercise. With `gym`, only
+   * The most recent FINISHED session with a completed working (non-warm-up) set of
+   * this exercise. With `gym`, only
    * sessions at that gym (names compare by gymKey) OR naming no gym count — a session
    * that names a different gym never does, and there is no fallback to one: the
    * caller decides what "only ever trained elsewhere" means (gyms.ts lastTimeFor).
