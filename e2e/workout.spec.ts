@@ -265,3 +265,22 @@ test('the rest timer starts even when logging out of the superset round order', 
 	await firstBlock.getByRole('checkbox').nth(1).click();
 	await expect(page.locator('.rest-banner')).toBeVisible();
 });
+
+test('a superset rests after each round, not between its exercises', async ({ page }) => {
+	// Shoulder Core: lateral raise + face pull are a superset; the round's rest is the
+	// face pull's 0:45, and the lateral raise's rest cells show "—"
+	await page.getByRole('button', { name: /Shoulder Core/ }).first().click();
+	await page.getByRole('button', { name: 'Start', exact: true }).click();
+	await expect(page).toHaveURL(/\/workout/);
+	const block = (name: string) => page.locator('.ex-block').filter({ hasText: name });
+	await expect(block('Cable Lateral Raise').getByRole('textbox', { name: /planned rest/ })).toHaveCount(0);
+	await expect(block('Cable Face Pull').getByRole('textbox', { name: /planned rest/ })).toHaveCount(4);
+
+	await page.getByRole('checkbox', { name: 'Set 1 of Cable Lateral Raise complete' }).click();
+	await expect(page.locator('tr.row-done')).toHaveCount(1);
+	await expect(page.locator('.rest-banner')).toHaveCount(0); // straight on to the face pull
+
+	await page.getByRole('checkbox', { name: 'Set 1 of Cable Face Pull complete' }).click();
+	await expect(page.locator('.rest-banner')).toBeVisible();
+	await expect(page.locator('.rest-banner')).toContainText('00:45');
+});

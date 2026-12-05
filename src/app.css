@@ -1037,6 +1037,14 @@ input.inp.rest-inp {
   width: 66px;
   padding: 0 6px;
 }
+/* Mid-round in a superset: no rest of its own (the round's is on its last exercise).
+   As wide as the Rest field it stands in for (64px in the editor; 66px for
+   .rest-inp, set inline) so the table's columns do not shift. */
+.rest-none {
+  display: inline-block;
+  width: 64px;
+  text-align: center;
+}
 
 /* free-text notes (session notes on the workout screen) */
 .note-input {

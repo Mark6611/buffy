@@ -348,7 +348,7 @@ middle). Nothing you can tap should sit on the fold.
   sideways, and nothing you tap sits on the fold.
 - Trends and the tabletop pose are unchanged.
 
-## Next build — edit a workout, safer backups, per-set targets (not on TestFlight yet)
+## Build 24 — edit a workout, safer backups, per-set targets
 - **Edit a finished workout.** History → a workout → **Edit workout**: change the name,
   notes, start / finish time, any set, add or remove sets and exercises. *Check:* Cancel
   and Save both land back on the workout, and one **Back** from there reaches History.
@@ -369,7 +369,7 @@ middle). Nothing you can tap should sit on the fold.
   workout ("new plan"), then builds again. *Check:* the **Next target** tile in an
   exercise's history shows a value for template exercises.
 
-## Next build — gyms (not on TestFlight yet)
+## Build 24 — gyms
 - **Give a template its gym.** Template → Edit → **GYM**: type a name, or tap one you
   have used. Its past workouts that name no gym are tagged with it. The gym shows on the
   home card, the template page and in History.
@@ -398,7 +398,7 @@ middle). Nothing you can tap should sit on the fold.
 - A quick log starts with **no gym**; tap the row to set one. (It briefly inherited the
   last gym you trained at — that would have filed a hotel session under your home gym.)
 
-## Next build — warm-up sets (not on TestFlight yet)
+## Build 25 — warm-up sets
 - **Plan them.** Template → Edit → **Warm-up sets** under an exercise → **Suggest warm-up
   sets**: three ramp-up sets appear ahead of the working sets (about 50 / 70 / 85 %,
   rounded to what loads). Change any of them in the table, or flip any set's switch.
@@ -417,7 +417,7 @@ middle). Nothing you can tap should sit on the fold.
   template?" sheet should appear for that alone, and the next target should still build
   on what you lifted.
 
-## Next build — log sets from the Lock Screen (not on TestFlight yet)
+## Build 25 — log sets from the Lock Screen
 *Checked in the simulator only (iPhone 18 Pro, iOS 27.2, 2026-12-05): the card, Done,
 +30 s, Skip, the rest alert being set, the sets appearing in the app afterwards, and Done
 after the app had been killed. None of it has run on a real phone.*
@@ -447,6 +447,23 @@ after the app had been killed. None of it has run on a real phone.*
   - With the screen dimmed (always-on), the countdown shows minutes only (`1:--`); it
     counts seconds again when the screen wakes. That is iOS, not a bug.
   - On iOS 16 the card shows with no buttons (they need iOS 17).
+
+## Build 26 — supersets rest after each round
+- **No rest between a superset's exercises.** Log the first exercise's set: no timer, the
+  next set is its partner's. Log the partner's: the rest starts — the one on the
+  superset's **last** exercise.
+- **Nothing to set up.** In the template editor the other exercises' Rest cells show "—"
+  with a line underneath saying the round's rest is on the last one. The template page
+  says "rest 0:45 after each round", and the time estimate is shorter.
+- **Straight sets still rest.** Do A1, A2, A3 before any B and only A1 goes on without a
+  rest.
+- **The Lock Screen does the same:** Done on the first exercise shows the partner's set
+  next with no countdown; Done on the last one starts the round's rest.
+- Your old rest numbers on the first exercise are kept, just unused — ungroup the
+  superset and they are back.
+- *Checked in the browser only (Shoulder Core): no timer after Lateral Raise, 0:45 after
+  Face Pull.* *Check on the phone:* the same, and Done from the Lock Screen through one
+  full round.
 
 ## Open questions for you
 - iCloud toggle in build 6: does it now show "unavailable" instead of crashing? (It should.)

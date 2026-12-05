@@ -103,6 +103,23 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   a template from one gym to another does not, and by default clears its gym-scoped
   planned weights and re-primes them from the new gym (`editor.resetGymWeights`).
 
+## Supersets: rest after each round
+- A superset runs in rounds (A1 → B1 → A2 → B2; warm-ups first) and RESTS AFTER EACH
+  ROUND, not between its exercises — how the user trains (asked for 2026-12-06). Nothing
+  to set up: grouping is enough. All of it lives in `$lib/workoutOrder.ts`:
+  - `restSource` — the rest after a round is the one planned on the round's LAST
+    exercise, whichever member finishes it. The others' planned rests are unused: the
+    editor and the logger show "—" there (`restsMidRound`), the duration estimate counts
+    none, and the template page says "rest X after each round".
+  - `continuesRound` — no timer when a partner still owes this round AND no earlier
+    round is open. The second half is what keeps straight sets (A1, A2, A3 before any
+    B) resting: only A1 goes straight on. Build 12 dropped mid-round silence entirely
+    because straight sets used to get no rest at all — don't drop that condition.
+  - The store (`completeSetAt`) and the Lock Screen queue (`upcomingSets`) both ask
+    these two, so a Done on the Lock Screen times exactly what the app would.
+- `SupersetGroup.restSec` is stored (and syncs) but nothing reads it. A superset can
+  only be made in the template editor, not mid-workout.
+
 ## The workout on the Lock Screen (Live Activity: Done / +30 s / Skip)
 - ONE activity lasts the whole workout (start → finish or cancel), not one per rest.
   `workout.restLiveSync()` is the only thing that shows or refreshes it. Call it after

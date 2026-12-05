@@ -344,7 +344,8 @@ describe('restore — resume after app restart', () => {
 });
 
 describe('superset round-cycling', () => {
-	it('cycles A1→B1→A2→B2 within a group, timer running after every set', () => {
+	/** A and B in a superset, two sets each; A's rests 30 s, B's 90 s. */
+	function restoreSuperset() {
 		const session: WorkoutSession = {
 			id: 'ss',
 			startedAt: new Date(BASE).toISOString(),
@@ -359,7 +360,7 @@ describe('superset round-cycling', () => {
 			RESUME_KEY,
 			JSON.stringify({
 				session,
-				plannedRest: [[60, 60], [60, 60]],
+				plannedRest: [[30, 30], [90, 90]],
 				activeEx: 0,
 				activeSet: 0,
 				restRunning: false,
@@ -370,16 +371,44 @@ describe('superset round-cycling', () => {
 			})
 		);
 		workout.restore();
+	}
+
+	it('cycles A1→B1→A2→B2 within a group, resting only after each round', () => {
+		restoreSuperset();
 		expect([workout.activeEx, workout.activeSet]).toEqual([0, 0]); // A1
 		workout.toggleSet(0, 0);
 		expect([workout.activeEx, workout.activeSet]).toEqual([1, 0]); // → B1
-		expect(workout.restForSet).toEqual({ ex: 0, set: 0 }); // timer runs even mid-round
+		expect(workout.restForSet).toBeNull(); // straight on: no rest mid-round
+		jumpClock(20);
 		workout.toggleSet(1, 0);
 		expect([workout.activeEx, workout.activeSet]).toEqual([0, 1]); // → A2
-		expect(workout.restForSet).toEqual({ ex: 1, set: 0 });
+		expect(workout.restForSet).toEqual({ ex: 1, set: 0 }); // the round is done: rest
+		expect(workout.restSeedSec).toBe(90); // as planned on its last exercise
+		jumpClock(75);
 		workout.toggleSet(0, 1);
 		expect([workout.activeEx, workout.activeSet]).toEqual([1, 1]); // → B2
+		expect(workout.restForSet).toBeNull();
+		const sets = workout.session!.exercises;
+		expect(sets[1].sets[0].restTakenSec).toBe(75); // the rest between rounds, recorded on B1
+		expect(sets[0].sets[0].restTakenSec).toBeUndefined(); // nothing timed between A1 and B1
+	});
+
+	it('the round\'s rest is its last exercise\'s, whichever exercise ends it', () => {
+		restoreSuperset();
+		workout.toggleSet(1, 0); // B1 first: A1 still to go
+		expect(workout.restForSet).toBeNull();
+		workout.toggleSet(0, 0); // A1 ends the round
+		expect(workout.restForSet).toEqual({ ex: 0, set: 0 });
+		expect(workout.restSeedSec).toBe(90); // B's, not A's 30
+	});
+
+	it('straight sets on one exercise of a superset still rest', () => {
+		restoreSuperset();
+		workout.toggleSet(0, 0);
+		expect(workout.restForSet).toBeNull(); // the app was pointing at B1
+		workout.toggleSet(0, 1); // A2, with B1 still open: not following the rounds
 		expect(workout.restForSet).toEqual({ ex: 0, set: 1 });
+		expect(workout.restSeedSec).toBe(90);
 	});
 
 	it('non-grouped exercises stay linear', () => {
@@ -1478,11 +1507,12 @@ describe('the Lock Screen activity', () => {
 		expect(sync.resting).toBe(false);
 		expect(sync.label).toBe('');
 		expect(sync.queue.map((q) => q.exerciseId)).toEqual(['press', 'press', 'row', 'press', 'row']);
+		// a superset: straight on from the press to the row, the row's rest after each round
 		expect(sync.queue.map((q) => `${q.title} · ${q.detail} · ${q.restSec}`)).toEqual([
 			'Dumbbell Shoulder Press · warm-up 1 · 6×12 · 45',
-			'Dumbbell Shoulder Press · set 1/2 · 12×10 · 60',
+			'Dumbbell Shoulder Press · set 1/2 · 12×10 · 0',
 			'Cable Row · set 1/2 · 40×8 · 90',
-			'Dumbbell Shoulder Press · set 2/2 · 12×10 · 60',
+			'Dumbbell Shoulder Press · set 2/2 · 12×10 · 0',
 			'Cable Row · set 2/2 · 40×8 · 0'
 		]);
 	});
@@ -1531,19 +1561,22 @@ describe('the Lock Screen activity', () => {
 
 		it('logs each set as of its tap: real rest between them, and a rest that began at the last tap', async () => {
 			await start();
-			// phone locked; two sets logged from the Lock Screen 50 s apart, then 20 s pass
+			// phone locked; the warm-up, then 50 s later the press, then 15 s later the row
+			// (straight on — no rest mid-round), then 20 s pass
 			const t1 = BASE + 10_000;
 			const t2 = t1 + 50_000;
-			jumpClock(80);
-			workout.applyLiveEvents([done(0, 0, t1), done(0, 1, t2)]);
+			const t3 = t2 + 15_000;
+			jumpClock(95);
+			workout.applyLiveEvents([done(0, 0, t1), done(0, 1, t2), done(1, 0, t3)]);
 			const sets = workout.session!.exercises[0].sets;
 			expect(sets.map((s) => s.completed)).toEqual([true, true, false]);
-			expect(sets[0].restTakenSec).toBe(50); // what it really got, not the 45 planned or the 70 since
-			expect(workout.restForSet).toEqual({ ex: 0, set: 1 });
-			expect(workout.restStartedAtMs).toBe(t2);
-			expect(workout.restSeedSec).toBe(60);
-			expect(workout.restRemaining).toBeCloseTo(40, 0); // 60 planned, 20 gone
-			expect([workout.activeEx, workout.activeSet]).toEqual([1, 0]); // the round moves on to the row
+			expect(sets[0].restTakenSec).toBe(50); // what it really got, not the 45 planned or the 85 since
+			expect(sets[1].restTakenSec).toBeUndefined(); // no rest timed between press and row
+			expect(workout.restForSet).toEqual({ ex: 1, set: 0 });
+			expect(workout.restStartedAtMs).toBe(t3);
+			expect(workout.restSeedSec).toBe(90);
+			expect(workout.restRemaining).toBeCloseTo(70, 0); // 90 planned, 20 gone
+			expect([workout.activeEx, workout.activeSet]).toEqual([0, 2]); // round 2: back to the press
 		});
 
 		it('keeps +30 s and Skip in the order they happened', async () => {

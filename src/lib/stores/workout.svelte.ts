@@ -9,7 +9,7 @@ import { applySuggestion, computeSuggestion, topCompletedLoad, type Suggestion }
 import { recovery } from './recovery.svelte';
 import { isGymScoped, lastTimeFor, normalizeGym, planWeightsApply, sameGym } from '$lib/gyms';
 import { isWarmup, lastWorkOrAny, setWarmup } from '$lib/setKind';
-import { firstIncomplete, groupBounds, upcomingSets } from '$lib/workoutOrder';
+import { continuesRound, firstIncomplete, groupBounds, restSource, upcomingSets } from '$lib/workoutOrder';
 import {
 	haptic,
 	keepAwake,
@@ -871,17 +871,18 @@ class WorkoutStore {
 			const prev = this.session!.exercises[this.restForSet.ex]?.sets[this.restForSet.set];
 			if (prev) prev.restTakenSec = Math.max(0, Math.round(this.restElapsedAt(atMs)));
 		}
-		// The timer starts after EVERY logged set — regardless of which exercise or
-		// which set, in or out of the template's order. Supersets keep their
-		// round-cycling active pointer (A1→B1→A2…), but no longer suppress the
-		// timer mid-round: suppression meant that deviating from the round flow
-		// (straight sets on one member) silently never started a rest at all. When
-		// you do fly straight to the partner exercise, this rest simply gets folded
-		// into that set as a few seconds of recorded rest — harmless.
-		const seed = this.plannedRest[exIndex]?.[setIndex] ?? settings.current.defaultRestSec;
+		// The timer starts after every logged set, except inside a superset round: there
+		// the workout goes straight on to the partner and the round's rest — planned on
+		// its last exercise — comes after the round (see $lib/workoutOrder). Out of round
+		// order (straight sets on one member) every set past the first still rests.
+		const exercises = this.session!.exercises;
+		const from = restSource(exercises, exIndex, setIndex);
+		const seed = continuesRound(exercises, exIndex, setIndex)
+			? 0
+			: (this.plannedRest[from.ex]?.[from.set] ?? settings.current.defaultRestSec);
 		if (seed <= 0) {
-			// A seed of 0 means "no rest for this set" — the seeded cardio machines ship
-			// that way, and blanking a Rest cell produces it too. Arming the timer anyway
+			// A seed of 0 means "no rest for this set" — mid-round in a superset, the seeded
+			// cardio machines, a blanked Rest cell. Arming the timer anyway
 			// put a red "rest overage" banner and a heavy haptic on screen one second
 			// after every treadmill set, so treat it as no rest at all.
 			this.restRunning = false;

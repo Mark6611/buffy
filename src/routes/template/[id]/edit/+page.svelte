@@ -12,6 +12,8 @@
 	import type { KnownGym } from '$lib/gyms';
 	import WarmupSheet from '$lib/components/WarmupSheet.svelte';
 	import { setNames } from '$lib/setKind';
+	import { planShape, restsMidRound } from '$lib/workoutOrder';
+	import type { PlannedSet } from '$lib/types';
 	import { kg } from '$lib/format';
 	import { tick } from 'svelte';
 
@@ -21,6 +23,11 @@
 	let gyms = $state<KnownGym[]>([]);
 	onMount(() => { loadKnownGyms().then((g) => (gyms = g)).catch(() => {}); });
 	const draft = $derived(editor.draft);
+	// A superset rests after each round, on its last exercise ($lib/workoutOrder): the
+	// others' Rest cells would set a rest nothing times, so they show "—".
+	const shape = $derived(draft ? planShape(draft.exercises) : []);
+	const hasMidRound = (i: number): boolean =>
+		(draft?.exercises[i]?.plannedSets ?? []).some((_, s) => restsMidRound(shape, i, s));
 
 	function numOrUndef(v: string): number | undefined {
 		const n = parseFloat(v);
@@ -95,6 +102,14 @@
 			editor.removeExercise(i);
 	}
 </script>
+
+{#snippet restCell(i: number, s: number, ps: PlannedSet, label: string)}
+	{#if restsMidRound(shape, i, s)}
+		<td class="muted"><span class="rest-none">—<span class="sr-only"> {label}: no rest, straight on to the next exercise of the superset</span></span></td>
+	{:else}
+		<td><input class="inp" type="text" aria-label="{label} target rest" value={mmss(ps.targetRestSec ?? 0)} onchange={(e) => (ps.targetRestSec = parseMmss(e.currentTarget.value))} /></td>
+	{/if}
+{/snippet}
 
 <div class="screen">
 	<div class="topbar">
@@ -210,16 +225,19 @@
 												{/if}
 											{:else if tt === 'time_hold'}
 												<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target hold time" value={mmss(ps.targetDurationSec ?? 0)} onchange={(e) => (ps.targetDurationSec = parseMmss(e.currentTarget.value))} /></td>
-												<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target rest" value={mmss(ps.targetRestSec ?? 0)} onchange={(e) => (ps.targetRestSec = parseMmss(e.currentTarget.value))} /></td>
+												{@render restCell(i, s, ps, names[s]?.name ?? `Set ${s + 1}`)}
 											{:else}
 												<td><input class="inp" type="number" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target reps" value={ps.targetReps ?? ''} oninput={(e) => (ps.targetReps = numOrUndef(e.currentTarget.value))} /></td>
 												{#if !bw}<td><input class="inp" type="number" step="0.5" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target weight in kilograms" value={ps.targetWeight ?? ''} oninput={(e) => (ps.targetWeight = numOrUndef(e.currentTarget.value))} /></td>{/if}
-												<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target rest" value={mmss(ps.targetRestSec ?? 0)} onchange={(e) => (ps.targetRestSec = parseMmss(e.currentTarget.value))} /></td>
+												{@render restCell(i, s, ps, names[s]?.name ?? `Set ${s + 1}`)}
 											{/if}
 										</tr>
 									{/each}
 								</tbody>
 							</table>
+							{#if hasMidRound(i)}
+								<div class="txt-sm muted" style="margin-top:6px">Straight on to the next exercise — the rest after each round is set on the last one.</div>
+							{/if}
 							<div style="display:flex;gap:8px;margin-top:8px">
 								<!-- Reorder lives beside the set controls rather than in the row header:
 								     three icon buttons up there squeezed the exercise name to a wrap. -->

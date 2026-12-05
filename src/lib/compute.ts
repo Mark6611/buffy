@@ -2,6 +2,7 @@
 // from the logged/planned data when needed.
 import type { Exercise, LoggedSet, Template, WorkoutSession } from "$lib/types";
 import { isWarmup, workSets } from "$lib/setKind";
+import { planShape, restsMidRound } from "$lib/workoutOrder";
 
 /** kg lifted in one set = weight × reps × (2 if loaded per side). */
 export function setVolume(s: LoggedSet): number {
@@ -70,18 +71,20 @@ export function templateDerived(
   let seconds = 0;
   const WORK_PER_SET_SEC = 35;
 
-  for (const te of t.exercises) {
+  const shape = planShape(t.exercises);
+  t.exercises.forEach((te, i) => {
     const ex = byId.get(te.exerciseId);
-    if (!ex) continue;
+    if (!ex) return;
     ex.primaryMuscles.forEach((m) => muscles.add(m));
     equipment.add(ex.equipment);
-    for (const ps of te.plannedSets) {
+    te.plannedSets.forEach((ps, s) => {
       // a warm-up takes its time but is not counted among the routine's sets
       if (!isWarmup(ps)) setCount++;
-      seconds +=
-        WORK_PER_SET_SEC + (ps.targetRestSec ?? ex.defaultRestSec ?? 60);
-    }
-  }
+      // mid-round in a superset there is no rest: the round's is on its last exercise
+      const rest = restsMidRound(shape, i, s) ? 0 : (ps.targetRestSec ?? ex.defaultRestSec ?? 60);
+      seconds += WORK_PER_SET_SEC + rest;
+    });
+  });
   return {
     muscles: [...muscles],
     equipment: [...equipment],

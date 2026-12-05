@@ -6,13 +6,21 @@
 //    ask the store what comes next. The store hands it the whole remaining order up
 //    front (`upcomingSets`), computed by replaying this same function — the two can
 //    never disagree about which set a tap logs.
-import type { Exercise, LoggedExercise, LoggedSet } from '$lib/types';
-import { isWarmup, setNames } from '$lib/setKind';
+import type { Exercise, LoggedExercise, LoggedSet, TemplateExercise } from '$lib/types';
+import { isWarmup, setNames, type SetKind } from '$lib/setKind';
 import { nextOpenSet, plannedSetLabel } from '$lib/workoutNow';
+
+/** Exercises in order, a superset being a run of them sharing a groupId. A workout's
+ *  are; a template's are too, with `plannedSets` as `sets` (planShape). */
+export type Rounds = readonly { groupId?: string | null; sets: readonly { kind?: SetKind }[] }[];
+
+export function planShape(exercises: readonly TemplateExercise[]): Rounds {
+	return exercises.map((te) => ({ groupId: te.groupId, sets: te.plannedSets }));
+}
 
 /** Bounds [start, end] of the superset group exIndex belongs to — a maximal run of
  *  consecutive exercises sharing a non-null groupId; a standalone exercise is itself. */
-export function groupBounds(exercises: readonly LoggedExercise[], exIndex: number): { start: number; end: number } {
+export function groupBounds(exercises: readonly { groupId?: string | null }[], exIndex: number): { start: number; end: number } {
 	const g = exercises[exIndex]?.groupId ?? null;
 	if (g == null) return { start: exIndex, end: exIndex };
 	let start = exIndex;
@@ -24,6 +32,78 @@ export function groupBounds(exercises: readonly LoggedExercise[], exIndex: numbe
 
 type IsDone = (set: LoggedSet, ex: number, row: number) => boolean;
 const completed: IsDone = (set) => set.completed;
+
+/** The rows of an exercise's working sets, in order. Round k of a superset is each
+ *  member's k-th of these; warm-ups belong to no round. */
+function workRows(sets: readonly { kind?: SetKind }[]): number[] {
+	const out: number[] = [];
+	sets.forEach((set, r) => {
+		if (!isWarmup(set)) out.push(r);
+	});
+	return out;
+}
+
+// A superset RESTS AFTER EACH ROUND, not between its exercises: A1 → B1 → rest →
+// A2 → B2 → rest. The rest after a round is the one planned on the round's LAST
+// exercise; what is planned on the others goes unused (the editor and the logger
+// show "—" there). Nothing to set up: grouping two exercises is enough.
+
+/**
+ * Where the rest after this set is planned: in a superset, on the set of the last
+ * member that has one in the same round; anywhere else (a warm-up, a set outside a
+ * superset) on the set itself.
+ */
+export function restSource(exercises: Rounds, ex: number, row: number): { ex: number; set: number } {
+	const sets = exercises[ex]?.sets;
+	if (!sets?.[row] || isWarmup(sets[row])) return { ex, set: row };
+	const { end } = groupBounds(exercises, ex);
+	const k = workRows(sets).indexOf(row);
+	for (let g = end; g > ex; g--) {
+		const r = workRows(exercises[g].sets)[k];
+		if (r !== undefined) return { ex: g, set: r };
+	}
+	return { ex, set: row };
+}
+
+/** Whether the rest planned on this set goes unused: a later exercise in its superset
+ *  has a set in the same round, so the round's rest is planned there. */
+export function restsMidRound(exercises: Rounds, ex: number, row: number): boolean {
+	return restSource(exercises, ex, row).ex !== ex;
+}
+
+/**
+ * Whether logging this set leaves its round to finish — a working set in a superset,
+ * with a partner still owing its set of the same round, and no earlier round still
+ * open. Then the workout goes straight on: no rest. Ask with the set counted as done.
+ *
+ * The earlier-round condition keeps straight sets resting. Build 12 stopped skipping
+ * the rest mid-round because doing A1, A2, A3 before any B used to time no rest at
+ * all. Now only A1 goes straight on (the app was pointing at B1 next); A2 and A3 are
+ * ahead of the round being worked, so each gets the round's rest.
+ */
+export function continuesRound(
+	exercises: readonly LoggedExercise[],
+	ex: number,
+	row: number,
+	isDone: IsDone = completed
+): boolean {
+	const sets = exercises[ex]?.sets;
+	if (!sets?.[row] || isWarmup(sets[row])) return false;
+	const { start, end } = groupBounds(exercises, ex);
+	if (start === end) return false;
+	const k = workRows(sets).indexOf(row);
+	let partnerOwes = false;
+	for (let g = start; g <= end; g++) {
+		const member = exercises[g].sets;
+		const work = workRows(member);
+		for (let j = 0; j < k && j < work.length; j++) {
+			if (!isDone(member[work[j]], g, work[j])) return false; // an earlier round is still open
+		}
+		const r = work[k];
+		if (g !== ex && r !== undefined && !isDone(member[r], g, r)) partnerOwes = true;
+	}
+	return partnerOwes;
+}
 
 /**
  * The first set still to do, in logging order. Exercises run top to bottom. A superset
@@ -123,7 +203,11 @@ export function upcomingSets(
 		const ex = meta[at.ex];
 		const caption = setCaption(sets, at.set);
 		const target = ex ? plannedSetLabel(sets[at.set], ex) : '';
-		const rest = plannedRest[at.ex]?.[at.set] ?? defaultRestSec;
+		// the rest the store will time when this set is logged, with everything listed
+		// before it (and it) counted as done — the same two questions completeSetAt asks
+		listed.add(`${at.ex}:${at.set}`);
+		const from = restSource(exercises, at.ex, at.set);
+		const rest = continuesRound(exercises, at.ex, at.set, isDone) ? 0 : (plannedRest[from.ex]?.[from.set] ?? defaultRestSec);
 		out.push({
 			ex: at.ex,
 			set: at.set,
@@ -132,7 +216,6 @@ export function upcomingSets(
 			detail: target ? `${caption} · ${target}` : caption,
 			restSec: rest > 0 ? rest : 0
 		});
-		listed.add(`${at.ex}:${at.set}`);
 		at = firstIncomplete(exercises, isDone);
 	}
 	return out;

@@ -6,6 +6,8 @@
 	import { templateDerived } from '$lib/compute';
 	import { durationLabel, mmss, equipLabel } from '$lib/format';
 	import { plannedLine } from '$lib/templateLine';
+	import { isWarmup } from '$lib/setKind';
+	import { planShape, restsMidRound } from '$lib/workoutOrder';
 	import { workout } from '$lib/stores/workout.svelte';
 	import { duplicateTemplate } from '$lib/stores/editor.svelte';
 	import type { Template, Exercise, TemplateExercise } from '$lib/types';
@@ -54,25 +56,27 @@
 	const line = (te: TemplateExercise): string => plannedLine(te, byId.get(te.exerciseId));
 
 	/**
-	 * The rest a superset will ACTUALLY time. SupersetGroup.restSec is not read by the
-	 * workout store — since supersets started timing rest after EVERY logged set, the
-	 * seed comes from each planned set's targetRestSec (falling back to the exercise's
-	 * own default). Printing the group's decorative 60s next to "after each round" was
-	 * wrong twice over, so show the real numbers and the real cadence instead.
+	 * The rest a superset will ACTUALLY time: after each round, as planned on the round's
+	 * last exercise ($lib/workoutOrder). SupersetGroup.restSec is not read by anything —
+	 * printing its decorative 60 s was wrong once already. Warm-ups rest on their own.
 	 */
 	function groupRest(members: TemplateExercise[]): string {
+		const shape = planShape(members);
 		const vals = new Set<number>();
-		for (const m of members) {
+		members.forEach((m, mi) => {
 			const ex = byId.get(m.exerciseId);
-			for (const ps of m.plannedSets) {
+			m.plannedSets.forEach((ps, s) => {
+				if (isWarmup(ps)) return;
+				if (restsMidRound(shape, mi, s)) return;
 				const v = ps.targetRestSec ?? ex?.defaultRestSec;
 				if (v != null) vals.add(v);
-			}
-		}
+			});
+		});
 		if (!vals.size) return '';
 		const lo = Math.min(...vals);
 		const hi = Math.max(...vals);
-		return lo === hi ? `rest ${mmss(lo)} after each set` : `rest ${mmss(lo)}–${mmss(hi)} after each set`;
+		if (hi <= 0) return 'no rest between rounds';
+		return lo === hi ? `rest ${mmss(lo)} after each round` : `rest ${mmss(lo)}–${mmss(hi)} after each round`;
 	}
 
 	async function start() {

@@ -105,4 +105,17 @@ describe("templateDerived", () => {
     expect(d.setCount).toBe(2);
     expect(d.estDurationSec).toBe(2 * (35 + 90));
   });
+  it("counts no rest between a superset's exercises, only after each round", () => {
+    const b: Exercise = { ...ex, id: "b", name: "B" };
+    const ss: Template = {
+      ...t,
+      groups: [{ id: "g", restSec: 60 }],
+      exercises: [
+        { exerciseId: "a", groupId: "g", plannedSets: [{ targetRestSec: 90 }, { targetRestSec: 90 }] },
+        { exerciseId: "b", groupId: "g", plannedSets: [{ targetRestSec: 120 }, { targetRestSec: 120 }] },
+      ],
+    };
+    const d = templateDerived(ss, new Map([["a", ex], ["b", b]]));
+    expect(d.estDurationSec).toBe(4 * 35 + 2 * 120);
+  });
 });

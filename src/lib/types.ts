@@ -82,7 +82,9 @@ export interface TemplateExercise {
   targetsEditedAt?: string;
 }
 
-/** A superset group: members run as a round with NO within-round rest; rest fires only after the round. */
+/** A superset group: members run as a round with NO within-round rest; rest fires only after the round.
+ *  `restSec` is not read — the rest after a round is the one planned on its last exercise
+ *  (workoutOrder.ts restSource). */
 export interface SupersetGroup {
   id: ID;
   restSec: number;
