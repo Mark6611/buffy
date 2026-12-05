@@ -398,6 +398,22 @@ middle). Nothing you can tap should sit on the fold.
 - A quick log starts with **no gym**; tap the row to set one. (It briefly inherited the
   last gym you trained at — that would have filed a hotel session under your home gym.)
 
+## Next build — warm-up sets (not on TestFlight yet)
+- **Plan them.** Template → Edit → **Warm-up sets** under an exercise → **Suggest warm-up
+  sets**: three ramp-up sets appear ahead of the working sets (about 50 / 70 / 85 %,
+  rounded to what loads). Change any of them in the table, or flip any set's switch.
+- **They are shown as W.** In the workout the set column reads W, W, 1, 2, 3 — your
+  first real set is still set 1. The exercise line says "3 sets + 2 warm-up".
+- **They do not count.** After finishing: the workout says 3 sets and the volume is the
+  working sets' only; the next target builds on the working weight; records and the
+  exercise history ignore the ramp-up.
+- **Mark one mid-workout.** Under the sets: **W Warm-up** → flip the switch for a set,
+  logged or not. Use this for a quick log, or when a template has no warm-ups planned.
+- **Fix one afterwards.** History → the workout → Edit workout → tick **Warm-up** on a set.
+- *Check:* a workout you did before this build, where the first sets were lighter — mark
+  them as warm-ups in Edit workout and the "missed — aim again" on that exercise should
+  turn into "hit target".
+
 ## Open questions for you
 - iCloud toggle in build 6: does it now show "unavailable" instead of crashing? (It should.)
 - Anything off in the Live Activity styling (color, layout, what it shows, button placement)?

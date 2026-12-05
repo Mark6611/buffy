@@ -8,6 +8,7 @@ import {
   cardioDistanceKm,
 } from "$lib/compute";
 import { kg, volK, mmss } from "$lib/format";
+import { workSets } from "$lib/setKind";
 // PR dates are ALL-TIME, so they can be years old — dayWithYear keeps "Sat 31 May"
 // from meaning two different years (relativeDay never prints one).
 import { dayWithYear } from "$lib/historyFormat";
@@ -280,7 +281,7 @@ export function progression(
   // --- chart series: the windowed sessions, in order ---
   for (const s of list) {
     const le = s.exercises.find((e) => e.exerciseId === ex.id)!;
-    const sets = le.sets.filter((x) => x.completed);
+    const sets = workSets(le.sets);
     if (!sets.length) continue;
     labels.push(md(new Date(s.startedAt)));
     if (isTime) {
@@ -318,7 +319,7 @@ export function progression(
   // --- records: every session ever, regardless of the window ---
   for (const s of allTime) {
     const le = s.exercises.find((e) => e.exerciseId === ex.id)!;
-    const sets = le.sets.filter((x) => x.completed);
+    const sets = workSets(le.sets);
     if (!sets.length) continue;
     if (isTime) {
       const hold = Math.max(...sets.map((x) => x.durationSec ?? 0));
@@ -471,7 +472,7 @@ export function recentPRs(
     for (const s of asc) {
       const le = s.exercises.find((e) => e.exerciseId === id);
       if (!le) continue;
-      const sets = le.sets.filter((x) => x.completed);
+      const sets = workSets(le.sets);
       if (!sets.length) continue;
       const m = isTime
         ? Math.max(...sets.map((x) => x.durationSec ?? 0))
@@ -561,7 +562,7 @@ export function muscleSets(
     for (const le of s.exercises) {
       const ex = byId.get(le.exerciseId);
       if (!ex) continue;
-      const sets = le.sets.filter((x) => x.completed).length;
+      const sets = workSets(le.sets).length;
       for (const mus of ex.primaryMuscles) m.set(mus, (m.get(mus) ?? 0) + sets);
     }
   const arr = [...m.entries()]
@@ -593,7 +594,7 @@ export function bodyMap(
     for (const le of s.exercises) {
       const ex = byId.get(le.exerciseId);
       if (!ex) continue;
-      const n = le.sets.filter((x) => x.completed).length;
+      const n = workSets(le.sets).length;
       for (const mus of ex.primaryMuscles) {
         const k = ALIAS[mus] ?? mus;
         sets.set(k, (sets.get(k) ?? 0) + n);
@@ -627,7 +628,7 @@ export function pushPull(
     for (const le of s.exercises) {
       const ex = byId.get(le.exerciseId);
       if (!ex) continue;
-      const sets = le.sets.filter((x) => x.completed).length;
+      const sets = workSets(le.sets).length;
       for (const m of ex.primaryMuscles) {
         if (PUSH.has(m)) push[wi] += sets;
         if (PULL.has(m)) pull[wi] += sets;

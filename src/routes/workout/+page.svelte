@@ -33,6 +33,9 @@
 	import SwipeActions from '$lib/components/SwipeActions.svelte';
 	import ExerciseHistory from '$lib/components/ExerciseHistory.svelte';
 	import GymPicker from '$lib/components/GymPicker.svelte';
+	import WarmupSheet from '$lib/components/WarmupSheet.svelte';
+	import { setNames } from '$lib/setKind';
+	import { plannedSetLabel } from '$lib/workoutNow';
 	import { loadKnownGyms } from '$lib/gymList';
 	import { normalizeGym, sameGym, type KnownGym } from '$lib/gyms';
 	import WorkoutNow from '$lib/components/WorkoutNow.svelte';
@@ -91,6 +94,29 @@
 		const opener = historyOpener;
 		historyOpener = null;
 		void tick().then(() => opener?.focus());
+	}
+
+	// ── Warm-up sets: which sets of one exercise are ramp-ups (see $lib/setKind). Held by
+	// OBJECT, like the history pane: rows move and disappear mid-workout.
+	let warmupFor = $state<LoggedExercise | null>(null);
+	let warmupOpener: HTMLElement | null = null;
+	const warmupIndex = $derived(warmupFor ? (workout.session?.exercises.indexOf(warmupFor) ?? -1) : -1);
+	const warmupRows = $derived.by(() => {
+		const le = warmupIndex >= 0 ? workout.session?.exercises[warmupIndex] : undefined;
+		const ex = warmupIndex >= 0 ? workout.meta[warmupIndex] : undefined;
+		if (!le) return [];
+		const names = setNames(le.sets);
+		return le.sets.map((set, i) => ({ name: names[i].name, detail: ex ? plannedSetLabel(set, ex) : '', warmup: set.kind === 'warmup' }));
+	});
+	function openWarmups(le: LoggedExercise, e: MouseEvent) {
+		warmupOpener = e.currentTarget as HTMLElement;
+		warmupFor = le;
+	}
+	function closeWarmups() {
+		warmupFor = null;
+		const opener = warmupOpener;
+		warmupOpener = null;
+		void tick().then(() => { if (opener?.isConnected) opener.focus(); });
 	}
 
 	// ── Gym: where this workout is happening (see $lib/gyms). The row appears once the
@@ -597,11 +623,11 @@
 	}
 </script>
 
-{#snippet restCell(exIndex: number, s: number, set: LoggedSet)}
+{#snippet restCell(exIndex: number, s: number, set: LoggedSet, name: string)}
 	<td class={set.completed ? '' : 'muted'}>
 		<!-- every pending set gets its own seed input, set 1 included: its rest is the
 		     one the timer uses most, and toggleSet reads plannedRest[ex][0] for it -->
-		{#if set.completed}{set.restTakenSec != null ? mmss(set.restTakenSec) : '—'}{:else}<input class="inp rest-inp" type="text" aria-label="Set {s + 1} planned rest" value={mmss(workout.plannedRest[exIndex]?.[s] ?? 0)} onchange={(e) => workout.setPlannedRest(exIndex, s, parseMmss(e.currentTarget.value))} />{/if}
+		{#if set.completed}{set.restTakenSec != null ? mmss(set.restTakenSec) : '—'}{:else}<input class="inp rest-inp" type="text" aria-label="{name} planned rest" value={mmss(workout.plannedRest[exIndex]?.[s] ?? 0)} onchange={(e) => workout.setPlannedRest(exIndex, s, parseMmss(e.currentTarget.value))} />{/if}
 	</td>
 {/snippet}
 
@@ -646,6 +672,10 @@
 					{@const perSide = ex?.loadType === 'per_side'}
 					{@const tt = ex?.trackingType ?? 'weight_reps'}
 					{@const cardioDist = ex?.cardioMetric === 'distance'}
+					<!-- "W" for a warm-up, working sets numbered among themselves (setKind.ts) -->
+					{@const names = setNames(le.sets)}
+					{@const warmCount = le.sets.filter((x) => x.kind === 'warmup').length}
+					{@const workCount = le.sets.length - warmCount}
 					{@const sg = workout.suggestions[exIndex]}
 					<div class="ex-block">
 						<SwipeActions bind:this={swipeRefs[exIndex]} bind:open={swipeOpen[exIndex]} actionsWidth={240} onOpen={() => closeOtherSwipes(exIndex)}>
@@ -655,7 +685,7 @@
 									<div class="ex-title">
 										<div class="ex-name">{ex?.name}</div>
 										<div class="ex-meta">
-											{le.sets.length} sets{#if tt === 'weight_reps' && !bw} · target {ex?.defaultTargetReps} reps{/if}
+											{workCount} {workCount === 1 ? 'set' : 'sets'}{#if warmCount} + {warmCount} warm-up{/if}{#if tt === 'weight_reps' && !bw} · target {ex?.defaultTargetReps} reps{/if}
 											{#if tt === 'time_hold'}<span class="tt-badge" style="margin-left:6px">time-hold</span>{/if}
 											{#if tt === 'cardio'}<span class="tt-badge" style="margin-left:6px">cardio · log-only</span>{/if}
 											{#if bw}<span class="tt-badge" style="margin-left:6px">bodyweight</span>{/if}
@@ -733,35 +763,35 @@
 										onpointercancel={setRowPointerCancel}
 									>
 										<td class="c">
-											<button class="setcheck {set.completed ? 'done' : ''}" onclick={() => { spread = null; workout.toggleSet(exIndex, s); }} role="checkbox" aria-checked={set.completed} aria-label="Set {s + 1} of {ex?.name} complete">
+											<button class="setcheck {set.completed ? 'done' : ''}" onclick={() => { spread = null; workout.toggleSet(exIndex, s); }} role="checkbox" aria-checked={set.completed} aria-label="{names[s]?.name ?? `Set ${s + 1}`} of {ex?.name} complete">
 												{#if set.completed}<Icon name="check" size={14} sw={2.6} color="#fff" />{/if}
 											</button>
 										</td>
-										<td class="l muted" style="font-weight:600;{isActive ? 'color:var(--accent-ink)' : ''}">{s + 1}</td>
+										<td class="l muted {set.kind === 'warmup' ? 'set-warm' : ''}" style="font-weight:600;{isActive ? 'color:var(--accent-ink)' : ''}">{names[s]?.mark ?? s + 1}</td>
 
 										{#if tt === 'cardio'}
 											{#if cardioDist}
-												<td><input class="inp" type="text" aria-label="Set {s + 1} time" value={mmss(set.timeSec ?? 0)} onchange={(e) => { set.timeSec = parseMmss(e.currentTarget.value); offerSpread(exIndex, s, 'timeSec', mmss(set.timeSec ?? 0)); }} /></td>
-												<td><input class="inp" type="number" inputmode="numeric" aria-label="Set {s + 1} meters" value={set.distanceMeters ?? ''} oninput={(e) => (set.distanceMeters = numOrUndef(e.currentTarget.value))} /></td>
+												<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} time" value={mmss(set.timeSec ?? 0)} onchange={(e) => { set.timeSec = parseMmss(e.currentTarget.value); offerSpread(exIndex, s, 'timeSec', mmss(set.timeSec ?? 0)); }} /></td>
+												<td><input class="inp" type="number" inputmode="numeric" aria-label="{names[s]?.name ?? `Set ${s + 1}`} meters" value={set.distanceMeters ?? ''} oninput={(e) => (set.distanceMeters = numOrUndef(e.currentTarget.value))} /></td>
 												<td class="muted">{cardioSplit500Sec(set) != null ? mmss(cardioSplit500Sec(set)!) : '—'}</td>
 											{:else}
-												<td><input class="inp" type="text" aria-label="Set {s + 1} time" value={mmss(set.timeSec ?? 0)} onchange={(e) => { set.timeSec = parseMmss(e.currentTarget.value); offerSpread(exIndex, s, 'timeSec', mmss(set.timeSec ?? 0)); }} /></td>
-												<td><input class="inp" type="number" aria-label="Set {s + 1} incline" value={set.incline ?? ''} oninput={(e) => (set.incline = numOrUndef(e.currentTarget.value))} /></td>
-												<td><input class="inp" type="number" aria-label="Set {s + 1} speed" value={set.speed ?? ''} oninput={(e) => (set.speed = numOrUndef(e.currentTarget.value))} /></td>
+												<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} time" value={mmss(set.timeSec ?? 0)} onchange={(e) => { set.timeSec = parseMmss(e.currentTarget.value); offerSpread(exIndex, s, 'timeSec', mmss(set.timeSec ?? 0)); }} /></td>
+												<td><input class="inp" type="number" aria-label="{names[s]?.name ?? `Set ${s + 1}`} incline" value={set.incline ?? ''} oninput={(e) => (set.incline = numOrUndef(e.currentTarget.value))} /></td>
+												<td><input class="inp" type="number" aria-label="{names[s]?.name ?? `Set ${s + 1}`} speed" value={set.speed ?? ''} oninput={(e) => (set.speed = numOrUndef(e.currentTarget.value))} /></td>
 											{/if}
 										{:else if tt === 'time_hold'}
-											{@render restCell(exIndex, s, set)}
-											<td><input class="inp" type="text" aria-label="Set {s + 1} hold time" value={mmss(set.durationSec ?? 0)} onchange={(e) => { set.durationSec = parseMmss(e.currentTarget.value); offerSpread(exIndex, s, 'durationSec', mmss(set.durationSec ?? 0)); }} /></td>
+											{@render restCell(exIndex, s, set, names[s]?.name ?? `Set ${s + 1}`)}
+											<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} hold time" value={mmss(set.durationSec ?? 0)} onchange={(e) => { set.durationSec = parseMmss(e.currentTarget.value); offerSpread(exIndex, s, 'durationSec', mmss(set.durationSec ?? 0)); }} /></td>
 										{:else}
-											{@render restCell(exIndex, s, set)}
-											<td><input class="inp" type="number" aria-label="Set {s + 1} reps" value={set.reps ?? ''} onfocus={selectOnFocus} oninput={(e) => (set.reps = numOrUndef(e.currentTarget.value))} /></td>
+											{@render restCell(exIndex, s, set, names[s]?.name ?? `Set ${s + 1}`)}
+											<td><input class="inp" type="number" aria-label="{names[s]?.name ?? `Set ${s + 1}`} reps" value={set.reps ?? ''} onfocus={selectOnFocus} oninput={(e) => (set.reps = numOrUndef(e.currentTarget.value))} /></td>
 											{#if !bw}
 												<!-- on commit, the new load carries down to the later sets that still
 												     agreed with the old one (see workout.propagateWeight) -->
-												<td><input class="inp" type="number" step="0.5" aria-label="Set {s + 1} weight in kilograms" value={set.weight ?? ''} onfocus={(e) => { weightBefore = set.weight; selectOnFocus(e); }} oninput={(e) => (set.weight = numOrUndef(e.currentTarget.value))} onchange={() => { workout.propagateWeight(exIndex, s, weightBefore); offerSpread(exIndex, s, 'weight', `${set.weight} kg`); }} /></td>
+												<td><input class="inp" type="number" step="0.5" aria-label="{names[s]?.name ?? `Set ${s + 1}`} weight in kilograms" value={set.weight ?? ''} onfocus={(e) => { weightBefore = set.weight; selectOnFocus(e); }} oninput={(e) => (set.weight = numOrUndef(e.currentTarget.value))} onchange={() => { workout.propagateWeight(exIndex, s, weightBefore); offerSpread(exIndex, s, 'weight', `${set.weight} kg`); }} /></td>
 											{/if}
 											{#if settings.current.trackRpe}
-												<td><input class="inp" type="number" step="0.5" min="6" max="10" inputmode="decimal" aria-label="Set {s + 1} RPE" value={set.rpe ?? ''} oninput={(e) => (set.rpe = numOrUndef(e.currentTarget.value))} /></td>
+												<td><input class="inp" type="number" step="0.5" min="6" max="10" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} RPE" value={set.rpe ?? ''} oninput={(e) => (set.rpe = numOrUndef(e.currentTarget.value))} /></td>
 											{/if}
 										{/if}
 									</tr>
@@ -805,6 +835,16 @@
 							>
 								<Icon name="minus" size={13} sw={2.2} color="var(--ink-3)" />Remove
 							</button>
+							{#if tt !== 'cardio'}
+								<button
+									class="txt-sm tap-row"
+									style="display:flex;align-items:center;gap:6px;padding:9px 2px 0;color:var(--ink-2);background:none;border:none"
+									onclick={(e) => { spread = null; openWarmups(le, e); }}
+									aria-label="Warm-up sets for {ex?.name}"
+								>
+									<span class="set-warm" aria-hidden="true" style="font-weight:700">W</span>Warm-up
+								</button>
+							{/if}
 						</div>
 
 						<!-- platesPerSide's input is the BAR TOTAL. A per-side exercise logs one
@@ -898,6 +938,15 @@
 			onclose={closeHistory}
 		/>
 	</div>
+{/if}
+
+{#if warmupFor && warmupIndex >= 0}
+	<WarmupSheet
+		exerciseName={workout.meta[warmupIndex]?.name ?? 'This exercise'}
+		rows={warmupRows}
+		ontoggle={(i, on) => workout.markWarmup(warmupIndex, i, on)}
+		onclose={closeWarmups}
+	/>
 {/if}
 
 {#if gymSheet && workout.session}

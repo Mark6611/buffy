@@ -1,6 +1,7 @@
 // Read-time derivations. Per the brief, these are NEVER stored — always computed
 // from the logged/planned data when needed.
 import type { Exercise, LoggedSet, Template, WorkoutSession } from "$lib/types";
+import { isWarmup, workSets } from "$lib/setKind";
 
 /** kg lifted in one set = weight × reps × (2 if loaded per side). */
 export function setVolume(s: LoggedSet): number {
@@ -8,20 +9,18 @@ export function setVolume(s: LoggedSet): number {
   return s.weight * s.reps * (s.perSide ? 2 : 1);
 }
 
+/** Training volume of an exercise: its warm-up sets are not training (setKind.ts). */
 export function exerciseVolume(sets: LoggedSet[]): number {
-  return sets.reduce((a, s) => a + setVolume(s), 0);
+  return sets.reduce((a, s) => a + (isWarmup(s) ? 0 : setVolume(s)), 0);
 }
 
 export function sessionVolume(s: WorkoutSession): number {
   return s.exercises.reduce((a, e) => a + exerciseVolume(e.sets), 0);
 }
 
-/** completed sets only */
+/** completed WORKING sets only — a warm-up is logged but is not one of "your sets" */
 export function sessionSetCount(s: WorkoutSession): number {
-  return s.exercises.reduce(
-    (a, e) => a + e.sets.filter((x) => x.completed).length,
-    0
-  );
+  return s.exercises.reduce((a, e) => a + workSets(e.sets).length, 0);
 }
 
 export function sessionDurationSec(s: WorkoutSession): number | undefined {
@@ -77,7 +76,8 @@ export function templateDerived(
     ex.primaryMuscles.forEach((m) => muscles.add(m));
     equipment.add(ex.equipment);
     for (const ps of te.plannedSets) {
-      setCount++;
+      // a warm-up takes its time but is not counted among the routine's sets
+      if (!isWarmup(ps)) setCount++;
       seconds +=
         WORK_PER_SET_SEC + (ps.targetRestSec ?? ex.defaultRestSec ?? 60);
     }

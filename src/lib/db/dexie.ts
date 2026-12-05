@@ -84,6 +84,12 @@ class BuffyDB extends Dexie {
     this.version(6)
       .stores({})
       .upgrade(() => {});
+    // v7: PlannedSet and LoggedSet gain the optional `kind` ('warmup' — see setKind.ts).
+    // It lives inside the template and session records; absent means a working set,
+    // which is what every existing set is, so the upgrade is deliberately empty.
+    this.version(7)
+      .stores({})
+      .upgrade(() => {});
     // If another tab upgrades the schema, close this connection rather than block it.
     this.on("versionchange", () => this.close());
   }

@@ -17,6 +17,7 @@
 // exactly the set of sessions the next target is computed from.
 import type { Exercise, ID, LoggedSet, WorkoutSession } from '$lib/types';
 import { gymKey, normalizeGym } from '$lib/gyms';
+import { workSets } from '$lib/setKind';
 import { est1RM } from '$lib/analytics';
 import { kg, mmss } from '$lib/format';
 import type { Suggestion } from '$lib/progression';
@@ -77,7 +78,8 @@ export function exerciseHistory(
 		if (s.id === opts.excludeSessionId) continue;
 		const sets = s.exercises
 			.filter((le) => le.exerciseId === exerciseId)
-			.flatMap((le) => le.sets.filter((set) => set.completed));
+			// working sets only: a warm-up is not what "last time" means (setKind.ts)
+			.flatMap((le) => workSets(le.sets));
 		if (!sets.length) continue;
 		rows.push({
 			entry: { sessionId: s.id, startedAt: s.startedAt, sets },
@@ -184,10 +186,11 @@ export function nextTargetLabel(sg: Suggestion | null | undefined): string {
 	// A template exercise carries one target PER SET (nextSets) and none of the
 	// exercise-wide fields; show one value when the sets agree, else each in order.
 	if (sg.nextSets) {
-		const labels = sg.nextSets.map(one);
+		const training = sg.nextSets.filter((t) => !t.warmup); // a warm-up row is not the target
+		const labels = training.map(one);
 		if (!labels.some((l) => l !== '')) return '';
 		if (labels.every((l) => l === labels[0])) return labels[0];
-		return labels.map((l) => (l === '' ? '—' : l.replace(/ (kg|reps)$/, ''))).join(' / ') + unitSuffix(sg.nextSets);
+		return labels.map((l) => (l === '' ? '—' : l.replace(/ (kg|reps)$/, ''))).join(' / ') + unitSuffix(training);
 	}
 	return one({ weight: sg.nextWeight, reps: sg.nextReps, durationSec: sg.nextDurationSec });
 }

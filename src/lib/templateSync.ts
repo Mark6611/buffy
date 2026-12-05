@@ -4,6 +4,7 @@
 import type { Exercise, LoggedExercise, PlannedSet, SupersetGroup, Template, TemplateExercise, WorkoutSession } from '$lib/types';
 import { newId } from '$lib/id';
 import { normalizeGym, planWeightsApply } from '$lib/gyms';
+import { isWarmup } from '$lib/setKind';
 
 /** Map a finished session's logged (completed-only) sets into template shape.
  *  Rest target prefers what was actually taken; falls back to the exercise's
@@ -21,7 +22,9 @@ function loggedExerciseToTemplateExercise(le: LoggedExercise, exById: Map<string
 		// target like reps or weight, so it has to survive the round trip back into
 		// the template, not be silently dropped by "Update whole template".
 		targetDistanceMeters: s.distanceMeters,
-		targetRestSec: s.restTakenSec ?? ex?.defaultRestSec
+		targetRestSec: s.restTakenSec ?? ex?.defaultRestSec,
+		// a warm-up stays a warm-up in the plan (absent key, not undefined, for the rest)
+		...(isWarmup(s) ? { kind: 'warmup' as const } : {})
 	}));
 	return { exerciseId: le.exerciseId, groupId: le.groupId ?? null, setupNote: le.setupNote, plannedSets };
 }
@@ -113,6 +116,7 @@ export function templateDiff(tpl: Template, s: WorkoutSession, exById?: Map<stri
 			const set = loggedSetAt(le, i);
 			if (!set) return;
 			const differs = [
+				isWarmup(set) !== isWarmup(ps), // re-marked as a warm-up, or as a working set
 				(set.reps ?? ps.targetReps) !== ps.targetReps,
 				!foreign && (set.weight ?? ps.targetWeight) !== ps.targetWeight,
 				(set.durationSec ?? ps.targetDurationSec) !== ps.targetDurationSec,
@@ -150,8 +154,13 @@ export function applyWeightsOnlySync(template: Template, session: WorkoutSession
 		const plannedSets = tex.plannedSets.map((ps, i) => {
 			const set = loggedSetAt(le, i);
 			if (!set) return ps;
+			// Whether a set is a warm-up is a property of that set, not of the routine's
+			// structure, so "weights only" carries it: a set re-marked mid-workout would
+			// otherwise be judged against a working target forever.
+			const { kind: _kind, ...rest } = ps;
 			return {
-				...ps,
+				...rest,
+				...(isWarmup(set) ? { kind: 'warmup' as const } : {}),
 				targetReps: set.reps ?? ps.targetReps,
 				targetWeight: foreign ? ps.targetWeight : (set.weight ?? ps.targetWeight),
 				targetDurationSec: set.durationSec ?? ps.targetDurationSec,

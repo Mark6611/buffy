@@ -1309,3 +1309,85 @@ describe('gyms', () => {
 	});
 });
 
+describe('warm-up sets', () => {
+	const bench: Exercise = {
+		id: 'bench', name: 'Bench Press', equipment: 'barbell', primaryMuscles: ['Chest'], secondaryMuscles: [],
+		trackingType: 'weight_reps', loadType: 'total', defaultTargetReps: 8, weightStep: 2.5, defaultRestSec: 120
+	};
+	const ramped: Template = {
+		id: 'tpl-1', name: 'Push', groups: [], createdAt: '', updatedAt: '',
+		exercises: [{ exerciseId: 'bench', plannedSets: [
+			{ targetWeight: 40, targetReps: 8, targetRestSec: 60, kind: 'warmup' },
+			{ targetWeight: 80, targetReps: 8 }, { targetWeight: 80, targetReps: 8 }
+		] }]
+	};
+	const rows = () => workout.session!.exercises[0].sets;
+
+	beforeEach(() => {
+		h.exercises.push(bench);
+	});
+	afterEach(() => {
+		h.settings.current.autoProgression = false;
+	});
+
+	it('a workout carries the template\'s warm-ups, and working sets carry no mark', async () => {
+		h.template.value = ramped;
+		await workout.startFromTemplate('tpl-1');
+		expect(rows().map((s) => s.kind)).toEqual(['warmup', undefined, undefined]);
+		expect('kind' in rows()[1]).toBe(false);
+		expect(workout.plannedRest[0]).toEqual([60, 120, 120]);
+	});
+
+	it('marks and unmarks a set — logged or not — and the mark is saved with the workout', async () => {
+		h.template.value = { ...ramped, exercises: [{ exerciseId: 'bench', plannedSets: [0, 1, 2].map(() => ({ targetWeight: 80, targetReps: 8 })) }] };
+		await workout.startFromTemplate('tpl-1');
+		workout.toggleSet(0, 0);
+		workout.markWarmup(0, 0, true); // tagging the ramp-up after doing it
+		expect(rows()[0]).toMatchObject({ completed: true, kind: 'warmup', weight: 80 });
+		workout.markWarmup(0, 1, true);
+		workout.markWarmup(0, 1, false);
+		expect('kind' in rows()[1]).toBe(false);
+		workout.markWarmup(0, 9, true); // no such set: nothing happens
+		workout.toggleSet(0, 1);
+		await workout.finish();
+		const saved = h.upserted.at(-1) as WorkoutSession;
+		expect(saved.exercises[0].sets.map((s) => s.kind)).toEqual(['warmup', undefined]);
+	});
+
+	it('"one more set" copies the last WORKING set and is a working set', async () => {
+		h.template.value = { ...ramped, exercises: [{ exerciseId: 'bench', plannedSets: [{ targetWeight: 80, targetReps: 8 }, { targetWeight: 30, targetReps: 12, kind: 'warmup' }] }] };
+		await workout.startFromTemplate('tpl-1');
+		workout.addSet(0);
+		expect(rows().at(-1)).toMatchObject({ weight: 80, reps: 8, completed: false });
+		expect('kind' in rows().at(-1)!).toBe(false);
+	});
+
+	it('typing a weight does not carry across the warm-up / working boundary', async () => {
+		h.template.value = { ...ramped, exercises: [{ exerciseId: 'bench', plannedSets: [
+			{ targetWeight: 80, targetReps: 8, kind: 'warmup' }, { targetWeight: 80, targetReps: 8 }, { targetWeight: 80, targetReps: 8 }
+		] }] };
+		await workout.startFromTemplate('tpl-1');
+		rows()[0].weight = 50; // the warm-up, made lighter
+		workout.propagateWeight(0, 0, 80);
+		expect(rows().map((s) => s.weight)).toEqual([50, 80, 80]);
+		rows()[1].weight = 82.5; // a working set: carries to the working sets after it
+		workout.propagateWeight(0, 1, 80);
+		expect(rows().map((s) => s.weight)).toEqual([50, 82.5, 82.5]);
+	});
+
+	it('accepting the suggestion steps the working rows and leaves the warm-up row its own', async () => {
+		h.template.value = ramped;
+		h.settings.current.autoProgression = true;
+		h.lastSession.value = {
+			id: 'last', startedAt: '2026-06-01T08:00:00.000Z', endedAt: '2026-06-01T09:00:00.000Z', sourceTemplateId: 'tpl-1',
+			exercises: [{ exerciseId: 'bench', sets: [
+				{ index: 0, completed: true, weight: 40, reps: 8, kind: 'warmup' },
+				{ index: 1, completed: true, weight: 80, reps: 8 }, { index: 2, completed: true, weight: 80, reps: 8 }
+			] }]
+		};
+		await workout.startFromTemplate('tpl-1', true);
+		expect(rows().map((s) => s.weight)).toEqual([40, 82.5, 82.5]);
+		expect(workout.suggestions[0]).toMatchObject({ hit: true, last: '8×80kg' });
+	});
+});
+

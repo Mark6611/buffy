@@ -8,6 +8,7 @@ import { settings } from './settings.svelte';
 import { applySuggestion, computeSuggestion, topCompletedLoad, type Suggestion } from '$lib/progression';
 import { recovery } from './recovery.svelte';
 import { isGymScoped, lastTimeFor, normalizeGym, planWeightsApply, sameGym } from '$lib/gyms';
+import { isWarmup, lastWorkOrAny, setWarmup } from '$lib/setKind';
 import {
 	haptic,
 	keepAwake,
@@ -268,7 +269,8 @@ class WorkoutStore {
 					incline: ps.targetIncline,
 					speed: ps.targetSpeed,
 					distanceMeters: ps.targetDistanceMeters,
-					perSide: ex.loadType === 'per_side' ? true : undefined
+					perSide: ex.loadType === 'per_side' ? true : undefined,
+					...(isWarmup(ps) ? { kind: 'warmup' as const } : {})
 				}))
 			});
 		}
@@ -587,6 +589,7 @@ class WorkoutStore {
 		if (!top) return;
 		for (const s of le.sets) {
 			if (s.completed) continue;
+			if (isWarmup(s)) continue; // the top working load is not a warm-up weight
 			if (top.weight != null && s.weight == null) {
 				s.weight = top.weight;
 				this.autoWeight.set(s, top.weight);
@@ -670,12 +673,23 @@ class WorkoutStore {
 
 	/** The weight a suggestion gives each row, in row order (undefined = leave it). */
 	private gymFillTargets(le: LoggedExercise, fill: Suggestion): (number | undefined)[] {
-		return le.sets.map((_, i) => (fill.nextSets ? fill.nextSets[i]?.weight : fill.nextWeight));
+		return le.sets.map((set, i) => (fill.nextSets ? fill.nextSets[i]?.weight : isWarmup(set) ? undefined : fill.nextWeight));
 	}
 
 	/** No history anywhere: the template's own weights, where they are this gym's. */
 	private planWeights(le: LoggedExercise, te: { plannedSets: PlannedSet[] } | undefined, apply: boolean): (number | undefined)[] {
 		return le.sets.map((set) => (te && apply ? te.plannedSets[set.index]?.targetWeight : undefined));
+	}
+
+	/**
+	 * Mark a set as a warm-up, or back as a working set (setKind.ts). Allowed on a logged
+	 * set too — tagging the ramp-up after doing it is the usual order. Nothing else about
+	 * the set changes: its numbers, its rest, its place in the list.
+	 */
+	markWarmup(exIndex: number, setIndex: number, on: boolean) {
+		const set = this.session?.exercises[exIndex]?.sets[setIndex];
+		if (!set) return;
+		setWarmup(set, on);
 	}
 
 	/**
@@ -724,7 +738,9 @@ class WorkoutStore {
 	addSet(exIndex: number) {
 		const le = this.session?.exercises[exIndex];
 		if (!le) return;
-		const last = le.sets[le.sets.length - 1];
+		// Copy the numbers of the last WORKING set: "one more set" after a warm-up ladder
+		// means one more at the working weight, and the new set is a working set (no kind).
+		const last = lastWorkOrAny(le.sets);
 		le.sets.push({
 			index: le.sets.length,
 			completed: false,
@@ -852,6 +868,8 @@ class WorkoutStore {
 		for (let i = setIndex + 1; i < le.sets.length; i++) {
 			const s = le.sets[i];
 			if (s.completed) continue; // already logged — its number is a record, not a plan
+			// a warm-up's weight is its own: it neither takes nor gives the working weight
+			if (isWarmup(s) !== isWarmup(edited)) continue;
 			if (s.weight === previous) s.weight = edited.weight;
 		}
 	}

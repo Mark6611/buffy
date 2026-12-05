@@ -830,6 +830,14 @@ a.chip:active {
   color: var(--accent-ink);
   font-weight: 600;
 }
+/* A warm-up set's "W" in a set column, and the same letter on the Warm-up action. */
+/* The table selector as well: the set column is `.settable td.muted`, which outranks
+   a lone class — the W came out grey everywhere but the active row. */
+.set-warm,
+.settable td.muted.set-warm {
+  color: var(--accent-ink);
+  font-weight: 700;
+}
 /* Settings → Gyms: a card row that is a button. */
 button.gym-manage {
   background: none;

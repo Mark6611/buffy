@@ -297,6 +297,53 @@ describe('a template and its gym', () => {
 	});
 });
 
+describe('warm-up sets in a template', () => {
+	const barbell = ex('bar', { equipment: 'barbell', weightStep: 2.5, defaultRestSec: 120 });
+	const stored = (): Template => ({
+		id: 'stored', name: 'Push', groups: [], createdAt: '', updatedAt: '',
+		exercises: [{ exerciseId: 'bar', plannedSets: [0, 1, 2].map(() => ({ targetWeight: 80, targetReps: 8, targetRestSec: 120 })) }]
+	});
+	beforeEach(() => {
+		h.exercises.push(barbell);
+		h.templates.set('stored', stored());
+	});
+
+	it('builds a ladder ahead of the working sets, and rebuilds it rather than stacking', async () => {
+		await editor.load('stored');
+		expect(editor.addWarmupLadder(0)).toBe(true);
+		const sets = () => editor.draft!.exercises[0].plannedSets;
+		expect(sets().map((ps) => [ps.kind ?? 'work', ps.targetWeight])).toEqual([['warmup', 40], ['warmup', 55], ['warmup', 67.5], ['work', 80], ['work', 80], ['work', 80]]);
+		for (const ps of sets()) if (!ps.kind) ps.targetWeight = 100;
+		expect(editor.addWarmupLadder(0)).toBe(true);
+		expect(sets().map((ps) => ps.targetWeight)).toEqual([50, 70, 85, 100, 100, 100]);
+		await editor.save();
+		const saved = h.templates.get('stored')!;
+		expect(saved.exercises[0].plannedSets.filter((ps) => ps.kind === 'warmup')).toHaveLength(3);
+		expect(saved.exercises[0].targetsEditedAt).toBe(saved.updatedAt); // the plan was edited by hand
+	});
+
+	it('refuses when there is no working weight to build from', async () => {
+		await editor.load('stored');
+		for (const ps of editor.draft!.exercises[0].plannedSets) delete ps.targetWeight;
+		expect(editor.addWarmupLadder(0)).toBe(false);
+		expect(editor.draft!.exercises[0].plannedSets).toHaveLength(3);
+		expect(editor.addWarmupLadder(7)).toBe(false);
+	});
+
+	it('marks one set by hand, and "add set" after warm-ups adds a working set', async () => {
+		await editor.load('stored');
+		editor.markWarmup(0, 0, true);
+		expect(editor.draft!.exercises[0].plannedSets[0].kind).toBe('warmup');
+		editor.markWarmup(0, 0, false);
+		expect('kind' in editor.draft!.exercises[0].plannedSets[0]).toBe(false);
+		editor.markWarmup(0, 2, true); // the LAST set is a warm-up
+		editor.addSet(0);
+		const added = editor.draft!.exercises[0].plannedSets.at(-1)!;
+		expect(added.targetWeight).toBe(80);
+		expect('kind' in added).toBe(false);
+	});
+});
+
 describe('defaultSets weight', () => {
 	it('leaves the weight blank instead of inventing 20 kg', async () => {
 		editor.addExercise(A);

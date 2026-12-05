@@ -5,6 +5,7 @@
 	import { getRepository } from '$lib/db';
 	import { captureSessionIntensity } from '$lib/sessionIntensity';
 	import { sessionVolume, sessionSetCount, sessionDurationSec, cardioSplit500Sec } from '$lib/compute';
+	import { setNames } from '$lib/setKind';
 	import { hhmm, mmss, kg, volK } from '$lib/format';
 	import { dayWithYear } from '$lib/historyFormat';
 	import { buildTemplateFromSession } from '$lib/templateSync';
@@ -149,6 +150,8 @@
 	{@const perSide = ex?.loadType === 'per_side'}
 	{@const cardioDist = ex?.cardioMetric === 'distance'}
 	{@const hasRpe = le.sets.some((x) => x.completed && x.rpe != null)}
+	{@const shown = le.sets.filter((x) => x.completed)}
+	{@const names = setNames(shown)}
 	<div class="ex-head" style="padding-bottom:4px">
 		<Thumb equip={ex?.equipment ?? 'dumbbell'} size="sm" />
 		<div class="ex-title">
@@ -171,9 +174,9 @@
 			{/if}
 		</thead>
 		<tbody>
-			{#each le.sets.filter((x) => x.completed) as set, i (i)}
+			{#each shown as set, i (i)}
 				<tr>
-					<td class="l muted">{i + 1}</td>
+					<td class="l muted {set.kind === 'warmup' ? 'set-warm' : ''}" aria-label={names[i]?.name}>{names[i]?.mark ?? i + 1}</td>
 					{#if tt === 'cardio'}
 						{#if cardioDist}
 							<td>{mmss(set.timeSec ?? 0)}</td><td>{set.distanceMeters ?? 0}</td><td class="muted">{cardioSplit500Sec(set) != null ? mmss(cardioSplit500Sec(set)!) : '—'}</td>

@@ -63,6 +63,8 @@ export interface PlannedSet {
   targetSpeed?: number; // cardio (km/h, optional)
   targetDistanceMeters?: number; // cardio distance-mode (erg/rower target metres)
   targetRestSec?: number; // seeds the rest countdown
+  /** 'warmup' = a ramp-up set, not training (see setKind.ts). Absent = a working set. */
+  kind?: "warmup";
 }
 
 export interface TemplateExercise {
@@ -106,6 +108,9 @@ export interface Template {
 export interface LoggedSet {
   index: number;
   completed: boolean;
+  /** 'warmup' = a ramp-up set: shown, but left out of progression, volume, set counts
+   *  and records (see setKind.ts). Absent = a working set. */
+  kind?: "warmup";
   // weight_reps
   weight?: number;
   reps?: number;

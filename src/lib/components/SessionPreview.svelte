@@ -4,6 +4,7 @@
 	// deleting and saving as a template stay on the workout's own screen, through "Open".
 	import type { Exercise, WorkoutSession } from '$lib/types';
 	import { sessionDurationSec, sessionSetCount, sessionVolume } from '$lib/compute';
+	import { workSets } from '$lib/setKind';
 	import { durationLabel, hhmm, volK } from '$lib/format';
 	import { dayWithYear } from '$lib/historyFormat';
 	import { setLabel, type ExerciseKind } from '$lib/exerciseHistory';
@@ -27,8 +28,12 @@
 	// what was actually done: completed sets only, and no block left with none
 	const blocks = $derived(
 		session.exercises
-			.map((le) => ({ ex: byId.get(le.exerciseId), sets: le.sets.filter((s) => s.completed) }))
-			.filter((b) => b.sets.length > 0)
+			.map((le) => {
+				const done = le.sets.filter((s) => s.completed);
+				// the summary lists the training sets; warm-ups are counted, not spelled out
+				return { ex: byId.get(le.exerciseId), sets: workSets(le.sets), warmups: done.length - workSets(le.sets).length, any: done.length };
+			})
+			.filter((b) => b.any > 0)
 	);
 </script>
 
@@ -58,7 +63,7 @@
 					<div style="flex:1;min-width:0">
 						<div class="ex-name">{b.ex?.name ?? 'Removed exercise'}</div>
 						<div class="num preview-sets">
-							{#each b.sets as s, si (si)}<span>{setLabel(s, b.ex ?? FALLBACK_KIND)}</span>{/each}
+							{#each b.sets as s, si (si)}<span>{setLabel(s, b.ex ?? FALLBACK_KIND)}</span>{/each}{#if b.warmups}<span class="set-warm">+{b.warmups} warm-up</span>{/if}
 						</div>
 					</div>
 				</div>

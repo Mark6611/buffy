@@ -353,3 +353,32 @@ describe('the gym a workout was done at', () => {
 	});
 });
 
+describe('warm-up sets in the editor', () => {
+	it('marks and unmarks a set, changes nothing else, and leaves no key behind', () => {
+		const original = session();
+		const marked = edit(original, (draft) => { draft.exercises[0].sets[0].warmup = true; });
+		expect(marked.exercises[0].sets[0]).toEqual({ ...original.exercises[0].sets[0], kind: 'warmup' });
+		expect(marked.exercises[0].sets[1]).toEqual(original.exercises[0].sets[1]);
+		const back = edit(marked, (draft) => { draft.exercises[0].sets[0].warmup = false; });
+		expect('kind' in back.exercises[0].sets[0]).toBe(false);
+		expect(createSessionEditDraft(marked).exercises[0].sets.map((s) => s.warmup)).toEqual([true, false, false]);
+	});
+	it('keeps a stored warm-up when a draft cached before the field existed is saved', () => {
+		const original = session();
+		original.exercises[0].sets[0].kind = 'warmup';
+		const draft = createSessionEditDraft(original);
+		draft.note = 'edited';
+		for (const set of draft.exercises[0].sets) delete (set as { warmup?: boolean }).warmup;
+		expect(isSessionEditDraft(draft)).toBe(true);
+		const result = validateSessionEdit(original, draft, catalog, now);
+		expect(result.ok && result.session.exercises[0].sets[0].kind).toBe('warmup');
+	});
+	it('a new set is a working set, whatever came before it', () => {
+		const original = session();
+		original.exercises[0].sets.forEach((s) => (s.kind = 'warmup'));
+		const draft = createSessionEditDraft(original);
+		appendSessionEditSet(draft.exercises[0], exercise);
+		expect(draft.exercises[0].sets.at(-1)!.warmup).toBe(false);
+	});
+});
+

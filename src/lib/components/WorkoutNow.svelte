@@ -13,6 +13,7 @@
 	import { workout } from '$lib/stores/workout.svelte';
 	import { mmss } from '$lib/format';
 	import { nextOpenSet, plannedSetLabel } from '$lib/workoutNow';
+	import { isWarmup, setNames } from '$lib/setKind';
 
 	const resting = $derived(workout.restForSet != null);
 	const next = $derived.by(() => {
@@ -22,7 +23,12 @@
 		const ex = workout.meta[at.ex];
 		if (!ex) return null;
 		const sets = list[at.ex].sets;
-		return { name: ex.name, n: at.set + 1, of: sets.length, label: plannedSetLabel(sets[at.set], ex) };
+		// "warm-up 1" or "set 2/3": working sets are counted among themselves (setKind.ts)
+		const names = setNames(sets);
+		const warm = isWarmup(sets[at.set]);
+		const of = sets.filter((x) => !isWarmup(x)).length;
+		const which = warm ? names[at.set].name.toLowerCase() : `set ${names[at.set].mark}/${of}`;
+		return { name: ex.name, which, label: plannedSetLabel(sets[at.set], ex) };
 	});
 </script>
 
@@ -38,7 +44,7 @@
 			<div class="now-next">
 				<span class="now-label">Next</span>
 				<span class="now-next-name">{next.name}</span>
-				<span class="mono">set {next.n}/{next.of}{#if next.label}&nbsp;· {next.label}{/if}</span>
+				<span class="mono">{next.which}{#if next.label}&nbsp;· {next.label}{/if}</span>
 			</div>
 		{:else if !resting}
 			<div class="now-next"><span class="now-next-name">All sets logged</span></div>

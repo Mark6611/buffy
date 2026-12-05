@@ -1,6 +1,7 @@
 import { newId } from '$lib/id';
 import { stripSessionHealth } from '$lib/healthPrivacy';
 import { normalizeGym } from '$lib/gyms';
+import { isWarmup, setWarmup } from '$lib/setKind';
 import type { Exercise, LoggedExercise, LoggedSet, WorkoutSession } from '$lib/types';
 
 export const SESSION_EDIT_NUMERIC_FIELDS = [
@@ -13,6 +14,8 @@ export type DraftSet = Record<SessionEditNumericField, string> & {
 	key: string;
 	index: number;
 	completed: boolean;
+	/** a warm-up set — logged, but not counted as training (setKind.ts) */
+	warmup: boolean;
 	perSide?: boolean;
 	note: string;
 };
@@ -50,7 +53,7 @@ function draftSet(set: LoggedSet, key: string): DraftSet {
 		return numericText(value);
 	}
 	return {
-		key, index: set.index, completed: set.completed, perSide: set.perSide,
+		key, index: set.index, completed: set.completed, warmup: isWarmup(set), perSide: set.perSide,
 		note: set.note ?? '',
 		...Object.fromEntries(SESSION_EDIT_NUMERIC_FIELDS.map((field) => [field, displayField(field)]))
 	} as DraftSet;
@@ -210,6 +213,10 @@ export function validateSessionEdit(
 			}
 			const updatedSet: LoggedSet = originalSet ? structuredClone(originalSet) : { index: set.index, completed: set.completed, perSide: set.perSide };
 			updatedSet.completed = set.completed;
+			// only an explicit true/false is an edit: a draft cached before the field existed has none
+			if (typeof set.warmup === 'boolean') {
+				if (set.warmup !== isWarmup(originalSet)) setWarmup(updatedSet, set.warmup);
+			}
 			// A finished workout holds only the sets that were done — finish() drops the
 			// rest, and volume, streaks, the widget and the CSV all rely on it. So a set
 			// unticked HERE (or added and left unticked) is dropped on save, exactly as
@@ -317,6 +324,6 @@ export function isSessionEditDraft(value: unknown): value is SessionEditDraft {
 		if (!row || typeof row !== 'object' || typeof row.key !== 'string' || typeof row.exerciseId !== 'string') return false;
 		if (!Array.isArray(row.reservedIndices) || !row.reservedIndices.every((index) => Number.isSafeInteger(index) && index >= 0)) return false;
 		if (!Array.isArray(row.sets)) return false;
-		return row.sets.every((set) => !!set && typeof set === 'object' && typeof set.key === 'string' && Number.isSafeInteger(set.index) && set.index >= 0 && typeof set.completed === 'boolean' && typeof set.note === 'string' && (set.perSide === undefined || typeof set.perSide === 'boolean') && SESSION_EDIT_NUMERIC_FIELDS.every((field) => typeof set[field] === 'string'));
+		return row.sets.every((set) => !!set && typeof set === 'object' && typeof set.key === 'string' && Number.isSafeInteger(set.index) && set.index >= 0 && typeof set.completed === 'boolean' && (set.warmup === undefined || typeof set.warmup === 'boolean') && typeof set.note === 'string' && (set.perSide === undefined || typeof set.perSide === 'boolean') && SESSION_EDIT_NUMERIC_FIELDS.every((field) => typeof set[field] === 'string'));
 	});
 }

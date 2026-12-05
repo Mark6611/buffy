@@ -42,6 +42,25 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   prunes, the history editor drops what was unticked). Pair logged sets to planned
   sets by index (`loggedSetAt`), never by array position.
 
+## Warm-up sets
+- A planned or logged set can be `kind: 'warmup'` (`$lib/setKind.ts`). It is shown where
+  the workout is shown (marked "W") and takes its time, but it is not TRAINING: anything
+  that measures training must go through `workSets()` / `isWarmup()` — progression,
+  volume, set counts, records and estimated max, the exercise history. A new reader of
+  `LoggedSet` that filters on `completed` alone is counting warm-ups.
+- Working sets are numbered among themselves (`setNames`): with two warm-ups, the first
+  real set is still "Set 1" in what is shown AND in every aria-label. A list with no
+  warm-ups is numbered exactly as before.
+- A planned warm-up is a row in `Suggestion.nextSets` like any other (flagged
+  `warmup: true`) so its cell is filled, but it never takes part in "hit", never gets the
+  step, and is left out of the target labels. One exercise-wide weight (`nextWeight`,
+  `primeFromLast`, typed-weight propagation) is never written onto a warm-up row.
+- `kind` is absent — not `undefined` — on a working set (`setWarmup` deletes the key),
+  and it is a union so a drop set or a set to failure can join it later.
+- The ladder (`warmupLadder`) is offered in the TEMPLATE editor only, where inserting
+  rows ahead of the working sets is a plain reorder. Mid-workout a set can be marked, but
+  not inserted: logged sets are paired with the plan by `set.index`.
+
 ## Gyms
 - A gym is a NAME on a template and on a session (`gym?: string`) — no gym table, no
   id, nothing new in iCloud sync. `$lib/gyms.ts` is the whole model: `gymKey` compares

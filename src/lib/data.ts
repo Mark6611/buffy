@@ -106,7 +106,9 @@ export async function exportCSV() {
 	const rows: string[] = [
 		// `gym` is LAST on purpose: a new column at the end does not shift the ones a
 		// spreadsheet already reads by position.
-		'date,workout,exercise,equipment,set,reps,weight_kg,per_side,duration_s,rest_s,volume_kg,gym'
+		// `set_type` ("warmup" or blank) is last for the same reason. volume_kg stays plain
+		// weight × reps on every row; the app's own totals leave warm-up rows out.
+		'date,workout,exercise,equipment,set,reps,weight_kg,per_side,duration_s,rest_s,volume_kg,gym,set_type'
 	];
 	for (const s of sessions) {
 		for (const le of s.exercises) {
@@ -125,7 +127,8 @@ export async function exportCSV() {
 						n(set.durationSec),
 						n(set.restTakenSec),
 						String(Math.round(setVolume(set))),
-						csv(s.gym ?? '')
+						csv(s.gym ?? ''),
+						set.kind ?? ''
 					].join(',')
 				);
 			});

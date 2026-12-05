@@ -10,6 +10,10 @@
 	import GymPicker from '$lib/components/GymPicker.svelte';
 	import { loadKnownGyms } from '$lib/gymList';
 	import type { KnownGym } from '$lib/gyms';
+	import WarmupSheet from '$lib/components/WarmupSheet.svelte';
+	import { setNames } from '$lib/setKind';
+	import { kg } from '$lib/format';
+	import { tick } from 'svelte';
 
 	const id = $derived($page.params.id ?? '');
 	onMount(() => editor.load(id));
@@ -24,6 +28,42 @@
 	}
 
 	let saveError = $state('');
+
+	// ── Warm-up sets of one exercise (see $lib/setKind): a switch per planned set, and a
+	// ladder built from the first working set.
+	let warmupFor = $state<number | null>(null);
+	let warmupNote = $state('');
+	let warmupOpener: HTMLElement | null = null;
+	const warmupRows = $derived.by(() => {
+		const te = warmupFor != null ? editor.draft?.exercises[warmupFor] : undefined;
+		if (!te) return [];
+		const names = setNames(te.plannedSets);
+		return te.plannedSets.map((ps, i) => {
+			const reps = ps.targetReps != null ? `${ps.targetReps}` : '';
+			const weight = ps.targetWeight != null ? kg(ps.targetWeight) : '';
+			const hold = ps.targetDurationSec != null ? mmss(ps.targetDurationSec) : '';
+			const detail = weight ? (reps ? `${weight}×${reps}` : `${weight} kg`) : reps ? `${reps} reps` : hold;
+			return { name: names[i].name, detail, warmup: ps.kind === 'warmup' };
+		});
+	});
+	function openWarmups(i: number, e: MouseEvent) {
+		warmupOpener = e.currentTarget as HTMLElement;
+		warmupNote = '';
+		warmupFor = i;
+	}
+	function closeWarmups() {
+		warmupFor = null;
+		const opener = warmupOpener;
+		warmupOpener = null;
+		void tick().then(() => { if (opener?.isConnected) opener.focus(); });
+	}
+	function suggestWarmups() {
+		if (warmupFor == null) return;
+		const built = editor.addWarmupLadder(warmupFor);
+		warmupNote = built
+			? 'Warm-up sets added ahead of your working sets. Adjust any of them in the table.'
+			: 'Enter a weight for the first working set first — and a bodyweight or timed exercise takes no ladder.';
+	}
 
 	async function save() {
 		const d = editor.draft;
@@ -118,6 +158,7 @@
 						{@const ex = editor.meta[te.exerciseId]}
 						{@const tt = ex?.trackingType ?? 'weight_reps'}
 						{@const bw = ex?.loadType === 'bodyweight'}
+						{@const names = setNames(te.plannedSets)}
 						{@const perSide = ex?.loadType === 'per_side'}
 						{@const cardioDist = ex?.cardioMetric === 'distance'}
 						<div class="card card-pad" style={te.groupId ? 'border-color:var(--accent)' : ''}>
@@ -157,23 +198,23 @@
 								<tbody>
 									{#each te.plannedSets as ps, s (s)}
 										<tr>
-											<td class="l muted">{s + 1}</td>
+											<td class="l muted {ps.kind === 'warmup' ? 'set-warm' : ''}">{names[s]?.mark ?? s + 1}</td>
 											{#if tt === 'cardio'}
 												{#if cardioDist}
-													<td><input class="inp" type="text" aria-label="Set {s + 1} target time" value={mmss(ps.targetTimeSec ?? 0)} onchange={(e) => (ps.targetTimeSec = parseMmss(e.currentTarget.value))} /></td>
-													<td><input class="inp" type="number" inputmode="numeric" aria-label="Set {s + 1} target meters" value={ps.targetDistanceMeters ?? ''} oninput={(e) => (ps.targetDistanceMeters = numOrUndef(e.currentTarget.value))} /></td>
+													<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target time" value={mmss(ps.targetTimeSec ?? 0)} onchange={(e) => (ps.targetTimeSec = parseMmss(e.currentTarget.value))} /></td>
+													<td><input class="inp" type="number" inputmode="numeric" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target meters" value={ps.targetDistanceMeters ?? ''} oninput={(e) => (ps.targetDistanceMeters = numOrUndef(e.currentTarget.value))} /></td>
 												{:else}
-													<td><input class="inp" type="text" aria-label="Set {s + 1} target time" value={mmss(ps.targetTimeSec ?? 0)} onchange={(e) => (ps.targetTimeSec = parseMmss(e.currentTarget.value))} /></td>
-													<td><input class="inp" type="number" aria-label="Set {s + 1} target incline" value={ps.targetIncline ?? ''} oninput={(e) => (ps.targetIncline = numOrUndef(e.currentTarget.value))} /></td>
-													<td><input class="inp" type="number" aria-label="Set {s + 1} target speed" value={ps.targetSpeed ?? ''} oninput={(e) => (ps.targetSpeed = numOrUndef(e.currentTarget.value))} /></td>
+													<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target time" value={mmss(ps.targetTimeSec ?? 0)} onchange={(e) => (ps.targetTimeSec = parseMmss(e.currentTarget.value))} /></td>
+													<td><input class="inp" type="number" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target incline" value={ps.targetIncline ?? ''} oninput={(e) => (ps.targetIncline = numOrUndef(e.currentTarget.value))} /></td>
+													<td><input class="inp" type="number" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target speed" value={ps.targetSpeed ?? ''} oninput={(e) => (ps.targetSpeed = numOrUndef(e.currentTarget.value))} /></td>
 												{/if}
 											{:else if tt === 'time_hold'}
-												<td><input class="inp" type="text" aria-label="Set {s + 1} target hold time" value={mmss(ps.targetDurationSec ?? 0)} onchange={(e) => (ps.targetDurationSec = parseMmss(e.currentTarget.value))} /></td>
-												<td><input class="inp" type="text" aria-label="Set {s + 1} target rest" value={mmss(ps.targetRestSec ?? 0)} onchange={(e) => (ps.targetRestSec = parseMmss(e.currentTarget.value))} /></td>
+												<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target hold time" value={mmss(ps.targetDurationSec ?? 0)} onchange={(e) => (ps.targetDurationSec = parseMmss(e.currentTarget.value))} /></td>
+												<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target rest" value={mmss(ps.targetRestSec ?? 0)} onchange={(e) => (ps.targetRestSec = parseMmss(e.currentTarget.value))} /></td>
 											{:else}
-												<td><input class="inp" type="number" aria-label="Set {s + 1} target reps" value={ps.targetReps ?? ''} oninput={(e) => (ps.targetReps = numOrUndef(e.currentTarget.value))} /></td>
-												{#if !bw}<td><input class="inp" type="number" step="0.5" aria-label="Set {s + 1} target weight in kilograms" value={ps.targetWeight ?? ''} oninput={(e) => (ps.targetWeight = numOrUndef(e.currentTarget.value))} /></td>{/if}
-												<td><input class="inp" type="text" aria-label="Set {s + 1} target rest" value={mmss(ps.targetRestSec ?? 0)} onchange={(e) => (ps.targetRestSec = parseMmss(e.currentTarget.value))} /></td>
+												<td><input class="inp" type="number" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target reps" value={ps.targetReps ?? ''} oninput={(e) => (ps.targetReps = numOrUndef(e.currentTarget.value))} /></td>
+												{#if !bw}<td><input class="inp" type="number" step="0.5" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target weight in kilograms" value={ps.targetWeight ?? ''} oninput={(e) => (ps.targetWeight = numOrUndef(e.currentTarget.value))} /></td>{/if}
+												<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target rest" value={mmss(ps.targetRestSec ?? 0)} onchange={(e) => (ps.targetRestSec = parseMmss(e.currentTarget.value))} /></td>
 											{/if}
 										</tr>
 									{/each}
@@ -187,6 +228,12 @@
 								<Button size="medium" variant="bordered" style="flex:1" onclick={() => editor.addSet(i)}><Icon name="plus" size={15} />Add set</Button>
 								<Button size="medium" variant="bordered" style="flex:1" onclick={() => editor.removeSet(i)}><Icon name="minus" size={15} />Remove</Button>
 							</div>
+							{#if tt !== 'cardio'}
+								<!-- its own row: a fifth control beside Add / Remove squeezed all of them -->
+								<div style="margin-top:8px">
+									<Button size="medium" variant="plain" full label="Warm-up sets for {ex?.name}" onclick={(e: MouseEvent) => openWarmups(i, e)}><span class="set-warm" aria-hidden="true" style="font-weight:700">W</span>Warm-up sets</Button>
+								</div>
+							{/if}
 						</div>
 					{/each}
 				</div>
@@ -204,5 +251,15 @@
 				<Icon name="link" size={18} color="#fff" />Group as superset · {editor.selection.size}
 			</Button>
 		</div>
+	{/if}
+	{#if warmupFor != null && editor.draft?.exercises[warmupFor]}
+		<WarmupSheet
+			exerciseName={editor.meta[editor.draft.exercises[warmupFor].exerciseId]?.name ?? 'This exercise'}
+			rows={warmupRows}
+			ontoggle={(i, on) => { if (warmupFor != null) editor.markWarmup(warmupFor, i, on); }}
+			onladder={suggestWarmups}
+			ladderNote={warmupNote}
+			onclose={closeWarmups}
+		/>
 	{/if}
 </div>

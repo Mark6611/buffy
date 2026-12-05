@@ -38,6 +38,8 @@
 		if (exercise.loadType === 'bodyweight') return [fields.reps];
 		return [fields.weight, fields.reps];
 	});
+	// a warm-up is a lifting notion: no switch on a cardio row (one already marked keeps it)
+	const canWarmup = $derived(exercise?.trackingType !== 'cardio' || set.warmup === true);
 	const showRpe = $derived(exercise?.trackingType === 'weight_reps' || initialRpe);
 	const extra = $derived(showRpe ? [fields.restTakenSec, fields.rpe] : [fields.restTakenSec]);
 	const detailSummary = $derived([set.restTakenSec ? `Rest ${set.restTakenSec}` : '', set.rpe ? `RPE ${set.rpe}` : '', set.note ? 'Note' : ''].filter(Boolean).join(' · '));
@@ -63,6 +65,7 @@
 	<div class="set-head">
 		<strong>Set {number}</strong>
 		<label class="completion"><input type="checkbox" aria-label={`Set ${number} completed`} bind:checked={set.completed} /> Completed</label>
+		{#if canWarmup}<label class="completion"><input type="checkbox" aria-label={`Set ${number} is a warm-up`} bind:checked={set.warmup} /> Warm-up</label>{/if}
 		<button class="icon-btn" type="button" aria-label={`Remove set ${number}`} onclick={onremove}><Icon name="minus" size={17} /></button>
 	</div>
 	{#if errors[path]}<p class="error">{errors[path]}</p>{/if}

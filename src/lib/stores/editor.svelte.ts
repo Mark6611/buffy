@@ -3,6 +3,7 @@ import { getRepository } from "$lib/db";
 import { stampEditedTargets, topCompletedLoad } from "$lib/progression";
 import { newId } from "$lib/id";
 import { isGymScoped, lastTimeFor, normalizeGym, sameGym } from "$lib/gyms";
+import { lastWorkOrAny, setWarmup, withWarmupLadder } from "$lib/setKind";
 import type {
   Exercise,
   PlannedSet,
@@ -219,9 +220,33 @@ class EditorStore {
   addSet(i: number) {
     const e = this.draft?.exercises[i];
     if (!e) return;
-    const last = e.plannedSets.at(-1);
+    // "one more set" is one more WORKING set: copy the last working set, not a warm-up
+    const last = lastWorkOrAny(e.plannedSets);
     // no targetWeight in the fallback either — see defaultSets
-    e.plannedSets.push({ ...(last ?? { targetReps: 10, targetRestSec: 90 }) });
+    const next = { ...(last ?? { targetReps: 10, targetRestSec: 90 }) };
+    delete next.kind;
+    e.plannedSets.push(next);
+  }
+
+  /** Mark a planned set as a warm-up, or back as a working set (setKind.ts). */
+  markWarmup(i: number, setIndex: number, on: boolean) {
+    const ps = this.draft?.exercises[i]?.plannedSets[setIndex];
+    if (ps) setWarmup(ps, on);
+  }
+
+  /**
+   * Replace exercise i's warm-up sets with a ladder up to its first working set
+   * (about 50 / 70 / 85 % — setKind.ts). False when there is nothing to build from:
+   * no working set has a weight yet, or the exercise takes no ladder.
+   */
+  addWarmupLadder(i: number): boolean {
+    const e = this.draft?.exercises[i];
+    const ex = e ? this.meta[e.exerciseId] : undefined;
+    if (!e || !ex) return false;
+    const next = withWarmupLadder($state.snapshot(e.plannedSets), ex);
+    if (!next) return false;
+    e.plannedSets = next;
+    return true;
   }
   removeSet(i: number) {
     const e = this.draft?.exercises[i];
