@@ -45,30 +45,56 @@ function workRows(sets: readonly { kind?: SetKind }[]): number[] {
 
 // A superset RESTS AFTER EACH ROUND, not between its exercises: A1 → B1 → rest →
 // A2 → B2 → rest. The rest after a round is the one planned on the round's LAST
-// exercise; what is planned on the others goes unused (the editor and the logger
-// show "—" there). Nothing to set up: grouping two exercises is enough.
+// exercise that has a Rest field (cardio has none — a lift + rower superset rests as
+// planned on the lift); what is planned on the others goes unused (the editor and the
+// logger show "—" there). Nothing to set up: grouping two exercises is enough.
+
+/** Whether an exercise has a Rest field to plan a rest in: everything but cardio. */
+export function holdsRest(ex: Exercise | undefined): boolean {
+	return ex?.trackingType !== 'cardio';
+}
+
+/** Position `i` in the list → whether that exercise has a Rest field. */
+export type HoldsRestAt = (i: number) => boolean;
+const anyHoldsRest: HoldsRestAt = () => true;
+
+/** Every member's set in the same round as this one, this one included (a warm-up, or
+ *  a set outside a superset, is a round of its own). */
+export function roundMates(exercises: Rounds, ex: number, row: number): { ex: number; set: number }[] {
+	const sets = exercises[ex]?.sets;
+	if (!sets?.[row] || isWarmup(sets[row])) return [{ ex, set: row }];
+	const { start, end } = groupBounds(exercises, ex);
+	const k = workRows(sets).indexOf(row);
+	const out: { ex: number; set: number }[] = [];
+	for (let g = start; g <= end; g++) {
+		const r = workRows(exercises[g].sets)[k];
+		if (r !== undefined) out.push({ ex: g, set: r });
+	}
+	return out;
+}
 
 /**
  * Where the rest after this set is planned: in a superset, on the set of the last
- * member that has one in the same round; anywhere else (a warm-up, a set outside a
- * superset) on the set itself.
+ * member that has one in the same round and has a Rest field; anywhere else (a
+ * warm-up, a set outside a superset, a round of cardio only) on the set itself.
  */
-export function restSource(exercises: Rounds, ex: number, row: number): { ex: number; set: number } {
-	const sets = exercises[ex]?.sets;
-	if (!sets?.[row] || isWarmup(sets[row])) return { ex, set: row };
-	const { end } = groupBounds(exercises, ex);
-	const k = workRows(sets).indexOf(row);
-	for (let g = end; g > ex; g--) {
-		const r = workRows(exercises[g].sets)[k];
-		if (r !== undefined) return { ex: g, set: r };
+export function restSource(
+	exercises: Rounds,
+	ex: number,
+	row: number,
+	holds: HoldsRestAt = anyHoldsRest
+): { ex: number; set: number } {
+	const mates = roundMates(exercises, ex, row);
+	for (let m = mates.length - 1; m >= 0; m--) {
+		if (holds(mates[m].ex)) return mates[m];
 	}
 	return { ex, set: row };
 }
 
-/** Whether the rest planned on this set goes unused: a later exercise in its superset
- *  has a set in the same round, so the round's rest is planned there. */
-export function restsMidRound(exercises: Rounds, ex: number, row: number): boolean {
-	return restSource(exercises, ex, row).ex !== ex;
+/** Whether the rest planned on this set goes unused: the round's rest is planned on
+ *  another exercise of its superset. */
+export function restsMidRound(exercises: Rounds, ex: number, row: number, holds: HoldsRestAt = anyHoldsRest): boolean {
+	return restSource(exercises, ex, row, holds).ex !== ex;
 }
 
 /**
@@ -206,7 +232,7 @@ export function upcomingSets(
 		// the rest the store will time when this set is logged, with everything listed
 		// before it (and it) counted as done — the same two questions completeSetAt asks
 		listed.add(`${at.ex}:${at.set}`);
-		const from = restSource(exercises, at.ex, at.set);
+		const from = restSource(exercises, at.ex, at.set, (i) => holdsRest(meta[i]));
 		const rest = continuesRound(exercises, at.ex, at.set, isDone) ? 0 : (plannedRest[from.ex]?.[from.set] ?? defaultRestSec);
 		out.push({
 			ex: at.ex,

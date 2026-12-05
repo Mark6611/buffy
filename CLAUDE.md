@@ -108,9 +108,16 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   ROUND, not between its exercises — how the user trains (asked for 2026-12-06). Nothing
   to set up: grouping is enough. All of it lives in `$lib/workoutOrder.ts`:
   - `restSource` — the rest after a round is the one planned on the round's LAST
-    exercise, whichever member finishes it. The others' planned rests are unused: the
-    editor and the logger show "—" there (`restsMidRound`), the duration estimate counts
-    none, and the template page says "rest X after each round".
+    exercise WITH A REST FIELD (`holdsRest`: not cardio — a lift + rower superset rests
+    as planned on the lift), whichever member finishes the round. Every caller passes
+    that predicate from its own exercise records. The others' planned rests are unused:
+    the editor and the logger show "—" there (`restsMidRound`), the duration estimate
+    counts none, and the template page says "rest X after each round".
+  - "Update whole template" (`applyFullSync` → `restsByRound`) writes the rest taken
+    after each round to the round's rest row, whichever member ended the round, and
+    leaves the other members' rows as the template had them.
+  - An exercise the catalog no longer has is skipped by the workout, so the estimate
+    and the template page leave it out of the rounds too.
   - `continuesRound` — no timer when a partner still owes this round AND no earlier
     round is open. The second half is what keeps straight sets (A1, A2, A3 before any
     B) resting: only A1 goes straight on. Build 12 dropped mid-round silence entirely

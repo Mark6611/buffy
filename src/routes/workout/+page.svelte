@@ -36,7 +36,7 @@
 	import WarmupSheet from '$lib/components/WarmupSheet.svelte';
 	import { setNames } from '$lib/setKind';
 	import { plannedSetLabel } from '$lib/workoutNow';
-	import { restsMidRound } from '$lib/workoutOrder';
+	import { holdsRest, restsMidRound } from '$lib/workoutOrder';
 	import { loadKnownGyms } from '$lib/gymList';
 	import { normalizeGym, sameGym, type KnownGym } from '$lib/gyms';
 	import WorkoutNow from '$lib/components/WorkoutNow.svelte';
@@ -620,7 +620,7 @@
 	/** A superset set whose round goes straight on to a partner: no rest of its own. */
 	function midRound(ex: number, set: number): boolean {
 		const s = workout.session;
-		return s ? restsMidRound(s.exercises, ex, set) : false;
+		return s ? restsMidRound(s.exercises, ex, set, (i) => holdsRest(workout.meta[i])) : false;
 	}
 
 	function setRowStyle(ex: number, set: number): string {
@@ -639,7 +639,7 @@
 		<!-- every pending set gets its own seed input, set 1 included: its rest is the
 		     one the timer uses most, and toggleSet reads plannedRest[ex][0] for it.
 		     Except mid-round in a superset: no rest there, the round's is on its last exercise. -->
-		{#if set.completed}{set.restTakenSec != null ? mmss(set.restTakenSec) : '—'}{:else if midRound(exIndex, s)}<span class="rest-none" style="width:66px">—<span class="sr-only"> no rest, straight on to the next exercise of the superset</span></span>{:else}<input class="inp rest-inp" type="text" aria-label="{name} planned rest" value={mmss(workout.plannedRest[exIndex]?.[s] ?? 0)} onchange={(e) => workout.setPlannedRest(exIndex, s, parseMmss(e.currentTarget.value))} />{/if}
+		{#if set.completed}{set.restTakenSec != null ? mmss(set.restTakenSec) : '—'}{:else if midRound(exIndex, s)}<span class="rest-none" style="width:66px"><span aria-hidden="true">—</span><span class="sr-only">{name}: no rest of its own, the round's rest is on the superset's last exercise</span></span>{:else}<input class="inp rest-inp" type="text" aria-label="{name} planned rest" value={mmss(workout.plannedRest[exIndex]?.[s] ?? 0)} onchange={(e) => workout.setPlannedRest(exIndex, s, parseMmss(e.currentTarget.value))} />{/if}
 	</td>
 {/snippet}
 

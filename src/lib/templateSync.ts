@@ -5,6 +5,7 @@ import type { Exercise, LoggedExercise, PlannedSet, SupersetGroup, Template, Tem
 import { newId } from '$lib/id';
 import { normalizeGym, planWeightsApply } from '$lib/gyms';
 import { isWarmup, pairWithPlan } from '$lib/setKind';
+import { groupBounds, holdsRest, restSource, roundMates } from '$lib/workoutOrder';
 
 /** Map a finished session's logged (completed-only) sets into template shape.
  *  Rest target prefers what was actually taken; falls back to the exercise's
@@ -70,20 +71,57 @@ function byOccurrence<T extends { exerciseId: string }>(rows: readonly T[]): Map
  *  weights (see weightsAreForeign); a set the template never planned gets none. */
 export function applyFullSync(template: Template, session: WorkoutSession, exById: Map<string, Exercise>): Template {
 	const planned = byOccurrence(template.exercises);
-	return {
-		...template,
-		exercises: session.exercises.map((le) => {
-			const mapped = loggedExerciseToTemplateExercise(le, exById);
-			const plan = planned.get(le.exerciseId)?.shift();
-			if (!weightsAreForeign(le.exerciseId, template, session, exById)) return mapped;
-			const rows = planRowOf(plan, le);
-			return {
-				...mapped,
-				plannedSets: mapped.plannedSets.map((ps, i) => ({ ...ps, targetWeight: rows[i]?.targetWeight }))
-			};
-		}),
-		updatedAt: new Date().toISOString()
-	};
+	// the planned row each logged set was done for, exercise by exercise
+	const rows = session.exercises.map((le) => planRowOf(planned.get(le.exerciseId)?.shift(), le));
+	const exercises = session.exercises.map((le, e) => {
+		const mapped = loggedExerciseToTemplateExercise(le, exById);
+		if (!weightsAreForeign(le.exerciseId, template, session, exById)) return mapped;
+		return {
+			...mapped,
+			plannedSets: mapped.plannedSets.map((ps, i) => ({ ...ps, targetWeight: rows[e][i]?.targetWeight }))
+		};
+	});
+	restsByRound(session, exById, exercises, rows);
+	return { ...template, exercises, updatedAt: new Date().toISOString() };
+}
+
+/**
+ * A superset's rests go by ROUND (workoutOrder.ts). The rest taken after a round is the
+ * round's rest whichever member happened to end it, and it is written to the row the
+ * round's rest is planned on. Every other member's row keeps what the template had:
+ * nothing times it, and ungrouping brings it back. Going set by set instead overwrote
+ * those rows with the exercise's default (a mid-round set times no rest), and a round
+ * ended out of order (B before A) wrote its rest to A's row, which nothing reads.
+ * Mutates `exercises`, which are fresh copies.
+ */
+function restsByRound(
+	session: WorkoutSession,
+	exById: Map<string, Exercise>,
+	exercises: TemplateExercise[],
+	rows: (PlannedSet | undefined)[][]
+): void {
+	const logged = session.exercises;
+	const holds = (i: number) => holdsRest(exById.get(logged[i].exerciseId));
+	logged.forEach((le, e) => {
+		const { start, end } = groupBounds(logged, e);
+		if (start === end) return;
+		le.sets.forEach((set, s) => {
+			const ps = exercises[e]?.plannedSets[s];
+			if (!ps || isWarmup(set)) return;
+			const before = rows[e]?.[s]?.targetRestSec;
+			if (restSource(logged, e, s, holds).ex !== e) {
+				if (before != null) ps.targetRestSec = before;
+				return;
+			}
+			let taken = set.restTakenSec;
+			for (const m of roundMates(logged, e, s)) {
+				if (taken != null) break;
+				taken = logged[m.ex].sets[m.set]?.restTakenSec;
+			}
+			if (taken != null) ps.targetRestSec = taken;
+			else if (before != null) ps.targetRestSec = before;
+		});
+	});
 }
 
 /** What "Update whole template" would do to the template, counted against what was

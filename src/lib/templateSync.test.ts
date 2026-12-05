@@ -235,6 +235,22 @@ describe('applyFullSync', () => {
 		expect(result.exercises[0].plannedSets[0].targetTimeSec).toBe(480);
 	});
 
+	it('a superset\'s rests go by round: the round\'s rest to its last exercise, the others keep theirs', () => {
+		// press + curl superset; press's planned 30s are unused (the round's rest is curl's)
+		const ss: Template = { ...template, groups: [{ id: 'g', restSec: 60 }], exercises: [
+			{ exerciseId: 'press', groupId: 'g', plannedSets: [{ targetReps: 10, targetWeight: 12, targetRestSec: 30 }, { targetReps: 10, targetWeight: 12, targetRestSec: 30 }] },
+			{ exerciseId: 'curl', groupId: 'g', plannedSets: [{ targetReps: 12, targetWeight: 8, targetRestSec: 60 }, { targetReps: 12, targetWeight: 8, targetRestSec: 60 }] }
+		] };
+		// round 1 in order (44 s after the curl); round 2 curl first, ended by the press (47 s)
+		const s = session({ exercises: [
+			{ exerciseId: 'press', groupId: 'g', sets: [{ index: 0, completed: true, reps: 10, weight: 12 }, { index: 1, completed: true, reps: 10, weight: 12, restTakenSec: 47 }] },
+			{ exerciseId: 'curl', groupId: 'g', sets: [{ index: 0, completed: true, reps: 12, weight: 8, restTakenSec: 44 }, { index: 1, completed: true, reps: 12, weight: 8 }] }
+		] });
+		const result = applyFullSync(ss, s, exById);
+		expect(result.exercises[0].plannedSets.map((p) => p.targetRestSec)).toEqual([30, 30]); // kept
+		expect(result.exercises[1].plannedSets.map((p) => p.targetRestSec)).toEqual([44, 47]); // the rounds' rests
+	});
+
 	it('preserves the template id and its existing superset groups', () => {
 		const grouped: Template = { ...template, groups: [{ id: 'g1', restSec: 45 }] };
 		const result = applyFullSync(grouped, session(), exById);

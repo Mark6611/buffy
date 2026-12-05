@@ -7,7 +7,7 @@
 	import { durationLabel, mmss, equipLabel } from '$lib/format';
 	import { plannedLine } from '$lib/templateLine';
 	import { isWarmup } from '$lib/setKind';
-	import { planShape, restsMidRound } from '$lib/workoutOrder';
+	import { holdsRest, planShape, restsMidRound } from '$lib/workoutOrder';
 	import { workout } from '$lib/stores/workout.svelte';
 	import { duplicateTemplate } from '$lib/stores/editor.svelte';
 	import type { Template, Exercise, TemplateExercise } from '$lib/types';
@@ -60,14 +60,17 @@
 	 * last exercise ($lib/workoutOrder). SupersetGroup.restSec is not read by anything —
 	 * printing its decorative 60 s was wrong once already. Warm-ups rest on their own.
 	 */
-	function groupRest(members: TemplateExercise[]): string {
+	function groupRest(all: TemplateExercise[]): string {
+		// the workout skips an exercise the catalog no longer has, so the rounds do too
+		const members = all.filter((m) => byId.has(m.exerciseId));
 		const shape = planShape(members);
+		const holds = (i: number) => holdsRest(byId.get(members[i].exerciseId));
 		const vals = new Set<number>();
 		members.forEach((m, mi) => {
 			const ex = byId.get(m.exerciseId);
 			m.plannedSets.forEach((ps, s) => {
 				if (isWarmup(ps)) return;
-				if (restsMidRound(shape, mi, s)) return;
+				if (restsMidRound(shape, mi, s, holds)) return;
 				const v = ps.targetRestSec ?? ex?.defaultRestSec;
 				if (v != null) vals.add(v);
 			});

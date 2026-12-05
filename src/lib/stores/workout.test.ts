@@ -1478,6 +1478,21 @@ describe('warm-up sets', () => {
 		// bench W, bench W, then round 1 (bench, row), round 2 (bench, row)
 		expect(order).toEqual(['bench:W0', 'bench:W1', 'bench:S2', 'row:S0', 'bench:S3', 'row:S1']);
 	});
+
+	it('a lift + cardio superset rests after each round as planned on the lift (cardio has no Rest field)', async () => {
+		const erg: Exercise = { ...bench, id: 'erg', name: 'Rower', equipment: 'cardio', trackingType: 'cardio', defaultRestSec: 0 };
+		h.exercises.push(erg);
+		h.template.value = { ...ramped, groups: [{ id: 'g', restSec: 60 }], exercises: [
+			{ exerciseId: 'bench', groupId: 'g', plannedSets: [{ targetWeight: 80, targetReps: 8, targetRestSec: 150 }, { targetWeight: 80, targetReps: 8, targetRestSec: 150 }] },
+			{ exerciseId: 'erg', groupId: 'g', plannedSets: [{ targetTimeSec: 60, targetRestSec: 0 }, { targetTimeSec: 60, targetRestSec: 0 }] }
+		] };
+		await workout.startFromTemplate('tpl-1');
+		workout.toggleSet(0, 0);
+		expect(workout.restForSet).toBeNull(); // straight on to the rower
+		workout.toggleSet(1, 0);
+		expect(workout.restForSet).toEqual({ ex: 1, set: 0 }); // the round is done
+		expect(workout.restSeedSec).toBe(150); // the bench's, not the rower's 0
+	});
 });
 
 describe('the Lock Screen activity', () => {

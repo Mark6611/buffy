@@ -117,5 +117,12 @@ describe("templateDerived", () => {
     };
     const d = templateDerived(ss, new Map([["a", ex], ["b", b]]));
     expect(d.estDurationSec).toBe(4 * 35 + 2 * 120);
+    // B's record is gone (an interrupted sync): the workout runs A alone, resting after each set
+    const orphan = templateDerived(ss, new Map([["a", ex]]));
+    expect(orphan.estDurationSec).toBe(2 * (35 + 90));
+    // a cardio partner has no Rest field: the round's rest is A's
+    const erg: Exercise = { ...ex, id: "b", name: "Rower", trackingType: "cardio" };
+    const withCardio = templateDerived(ss, new Map([["a", ex], ["b", erg]]));
+    expect(withCardio.estDurationSec).toBe(4 * 35 + 2 * 90);
   });
 });

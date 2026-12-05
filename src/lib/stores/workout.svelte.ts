@@ -9,7 +9,7 @@ import { applySuggestion, computeSuggestion, topCompletedLoad, type Suggestion }
 import { recovery } from './recovery.svelte';
 import { isGymScoped, lastTimeFor, normalizeGym, planWeightsApply, sameGym } from '$lib/gyms';
 import { isWarmup, lastWorkOrAny, setWarmup } from '$lib/setKind';
-import { continuesRound, firstIncomplete, groupBounds, restSource, upcomingSets } from '$lib/workoutOrder';
+import { continuesRound, firstIncomplete, groupBounds, holdsRest, restSource, upcomingSets } from '$lib/workoutOrder';
 import {
 	haptic,
 	keepAwake,
@@ -876,7 +876,7 @@ class WorkoutStore {
 		// its last exercise — comes after the round (see $lib/workoutOrder). Out of round
 		// order (straight sets on one member) every set past the first still rests.
 		const exercises = this.session!.exercises;
-		const from = restSource(exercises, exIndex, setIndex);
+		const from = restSource(exercises, exIndex, setIndex, (i) => holdsRest(this.meta[i]));
 		const seed = continuesRound(exercises, exIndex, setIndex)
 			? 0
 			: (this.plannedRest[from.ex]?.[from.set] ?? settings.current.defaultRestSec);

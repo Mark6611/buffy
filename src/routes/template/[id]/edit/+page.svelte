@@ -12,7 +12,7 @@
 	import type { KnownGym } from '$lib/gyms';
 	import WarmupSheet from '$lib/components/WarmupSheet.svelte';
 	import { setNames } from '$lib/setKind';
-	import { planShape, restsMidRound } from '$lib/workoutOrder';
+	import { holdsRest, planShape, restsMidRound } from '$lib/workoutOrder';
 	import type { PlannedSet } from '$lib/types';
 	import { kg } from '$lib/format';
 	import { tick } from 'svelte';
@@ -26,8 +26,12 @@
 	// A superset rests after each round, on its last exercise ($lib/workoutOrder): the
 	// others' Rest cells would set a rest nothing times, so they show "—".
 	const shape = $derived(draft ? planShape(draft.exercises) : []);
+	// cardio has no Rest field, so a superset's rest can't be planned on it
+	const holds = (i: number): boolean => holdsRest(editor.meta[draft?.exercises[i]?.exerciseId ?? '']);
+	const midRound = (i: number, s: number): boolean => restsMidRound(shape, i, s, holds);
+	// the caption sits under a table with Rest cells; cardio's table has none
 	const hasMidRound = (i: number): boolean =>
-		(draft?.exercises[i]?.plannedSets ?? []).some((_, s) => restsMidRound(shape, i, s));
+		holds(i) && (draft?.exercises[i]?.plannedSets ?? []).some((_, s) => midRound(i, s));
 
 	function numOrUndef(v: string): number | undefined {
 		const n = parseFloat(v);
@@ -104,8 +108,8 @@
 </script>
 
 {#snippet restCell(i: number, s: number, ps: PlannedSet, label: string)}
-	{#if restsMidRound(shape, i, s)}
-		<td class="muted"><span class="rest-none">—<span class="sr-only"> {label}: no rest, straight on to the next exercise of the superset</span></span></td>
+	{#if midRound(i, s)}
+		<td class="muted"><span class="rest-none"><span aria-hidden="true">—</span><span class="sr-only">{label}: no rest of its own, the round's rest is on the superset's last exercise</span></span></td>
 	{:else}
 		<td><input class="inp" type="text" aria-label="{label} target rest" value={mmss(ps.targetRestSec ?? 0)} onchange={(e) => (ps.targetRestSec = parseMmss(e.currentTarget.value))} /></td>
 	{/if}
@@ -236,7 +240,7 @@
 								</tbody>
 							</table>
 							{#if hasMidRound(i)}
-								<div class="txt-sm muted" style="margin-top:6px">Straight on to the next exercise — the rest after each round is set on the last one.</div>
+								<div class="txt-sm muted" style="margin-top:6px">Straight on to the next exercise — the rest after each round is set further down the superset.</div>
 							{/if}
 							<div style="display:flex;gap:8px;margin-top:8px">
 								<!-- Reorder lives beside the set controls rather than in the row header:

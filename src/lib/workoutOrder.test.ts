@@ -3,7 +3,9 @@ import {
 	continuesRound,
 	firstIncomplete,
 	groupBounds,
+	holdsRest,
 	planShape,
+	roundMates,
 	restSource,
 	restsMidRound,
 	setCaption,
@@ -100,6 +102,24 @@ describe('superset rest: after each round, not between exercises', () => {
 		expect(continuesRound(exs, 0, 2)).toBe(false); // b1 still open: ahead of the round
 		tick(exs, [0, 3]);
 		expect(continuesRound(exs, 0, 3)).toBe(false);
+	});
+
+	it('plans the round\'s rest on the last exercise with a Rest field — never on cardio', () => {
+		const exs = [le('a', [S(80), S(80)], 'g'), le('erg', [S(0), S(0)], 'g')];
+		const meta = [ex('a', 'Bench'), ex('erg', 'Rower', { trackingType: 'cardio' })];
+		const holds = (i: number) => holdsRest(meta[i]);
+		expect(restSource(exs, 0, 0, holds)).toEqual({ ex: 0, set: 0 }); // the bench holds it
+		expect(restSource(exs, 1, 0, holds)).toEqual({ ex: 0, set: 0 }); // and the rower ends the round with it
+		expect(restsMidRound(exs, 0, 0, holds)).toBe(false);
+		expect(restsMidRound(exs, 1, 0, holds)).toBe(true);
+		expect(roundMates(exs, 1, 1)).toEqual([{ ex: 0, set: 1 }, { ex: 1, set: 1 }]);
+		const queue = upcomingSets(exs, meta, [[150, 150], [0, 0]], 75, 0, 0);
+		expect(queue.map((q) => `${q.ex}:${q.set} ${q.restSec}`)).toEqual(['0:0 0', '1:0 150', '0:1 0', '1:1 150']);
+		// cardio only: each set rests as planned on itself
+		const both = [le('x', [S(0)], 'h'), le('y', [S(0)], 'h')];
+		const cardio = () => false;
+		expect(restSource(both, 0, 0, cardio)).toEqual({ ex: 0, set: 0 });
+		expect(restSource(both, 1, 0, cardio)).toEqual({ ex: 1, set: 0 });
 	});
 
 	it('the Lock Screen queue times the same rests: none mid-round, the last exercise\'s after it', () => {

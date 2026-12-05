@@ -460,7 +460,10 @@ after the app had been killed. None of it has run on a real phone.*
 - **The Lock Screen does the same:** Done on the first exercise shows the partner's set
   next with no countdown; Done on the last one starts the round's rest.
 - Your old rest numbers on the first exercise are kept, just unused — ungroup the
-  superset and they are back.
+  superset and they are back. "Update whole template" after a workout keeps them too,
+  and writes the rest you took after each round to the last exercise.
+- A cardio exercise has no Rest field: in a lift + rower superset the round's rest is the
+  lift's.
 - *Checked in the browser only (Shoulder Core): no timer after Lateral Raise, 0:45 after
   Face Pull.* *Check on the phone:* the same, and Done from the Lock Screen through one
   full round.

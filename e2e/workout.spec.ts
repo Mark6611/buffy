@@ -254,16 +254,18 @@ test('exercises can be reordered from the swipe actions', async ({ page }) => {
 });
 
 test('the rest timer starts even when logging out of the superset round order', async ({ page }) => {
-	// Shoulder Core is a superset template — previously, completing a set while the
-	// partner exercise's same-round set was incomplete suppressed the timer entirely.
+	// Shoulder Core: lateral raise + face pull are a superset. Before build 12, completing
+	// a set while the partner's same-round set was open suppressed the timer entirely, so
+	// straight sets on one member never rested. Only the first may go straight on.
 	await page.getByRole('button', { name: /Shoulder Core/ }).first().click();
 	await page.getByRole('button', { name: 'Start', exact: true }).click();
 	await expect(page).toHaveURL(/\/workout/);
 
-	// log the SECOND set of the first exercise (out of round order)
-	const firstBlock = page.locator('.ex-block').first();
-	await firstBlock.getByRole('checkbox').nth(1).click();
-	await expect(page.locator('.rest-banner')).toBeVisible();
+	await page.getByRole('checkbox', { name: 'Set 1 of Cable Lateral Raise complete' }).click();
+	await expect(page.locator('tr.row-done')).toHaveCount(1);
+	await expect(page.locator('.rest-banner')).toHaveCount(0); // the app points at the face pull
+	await page.getByRole('checkbox', { name: 'Set 2 of Cable Lateral Raise complete' }).click();
+	await expect(page.locator('.rest-banner')).toBeVisible(); // ahead of the round: rests
 });
 
 test('a superset rests after each round, not between its exercises', async ({ page }) => {
