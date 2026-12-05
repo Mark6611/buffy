@@ -285,6 +285,17 @@ describe('times that were not edited', () => {
 		expect(updated.endedAt).toBe(original.endedAt);
 		expect(updated.calories).toEqual(original.calories); // same window → health kept
 	});
+	it('but seconds that were typed are an edit, even within the same minute', () => {
+		const original = session(); // started …:17.234, finished …:24.567
+		const start = sessionTimeToLocal(original.startedAt);
+		const updated = edit(original, (draft) => { draft.startedAtLocal = `${start.slice(0, 16)}:45`; });
+		expect(updated.startedAt).not.toBe(original.startedAt);
+		expect(new Date(updated.startedAt).getSeconds()).toBe(45);
+		expect(updated.calories).toBeUndefined(); // the window moved: health no longer describes it
+		// ":00" is what a picker without seconds appends — still untouched
+		const zeroed = edit(original, (draft) => { draft.startedAtLocal = `${start.slice(0, 16)}:00`; draft.note = 'n'; });
+		expect(zeroed.startedAt).toBe(original.startedAt);
+	});
 	it('lets a record whose finish is not after its start be corrected without touching its times', () => {
 		const original = session();
 		original.endedAt = original.startedAt;

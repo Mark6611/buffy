@@ -155,12 +155,15 @@ export function validateSessionEdit(
 	}
 	let timeChanged = false;
 	for (const [local, field] of [['startedAtLocal', 'startedAt'], ['endedAtLocal', 'endedAt']] as const) {
-		// Unchanged to the MINUTE counts as untouched and keeps the stored instant exactly.
 		// A native date picker that cannot show seconds may hand the value back without
-		// them; reading that as an edit would move the workout by seconds and discard the
-		// health data measured for its real window.
+		// them (or with ":00"). Reading that as an edit would move the workout by seconds
+		// and discard the health data measured for its real window — so the same minute
+		// with no seconds of its own is "untouched" and keeps the stored instant exactly.
+		// Seconds that were actually typed (":15") are an edit like any other.
+		const seconds = draft[local].slice(17, 19);
+		const noSecondsOfItsOwn = seconds === '' || seconds === '00';
 		const sameMinute = draft[local].length >= 16 && draft[local].slice(0, 16) === baseline[local].slice(0, 16);
-		const untouched = draft[local] === baseline[local] || sameMinute;
+		const untouched = draft[local] === baseline[local] || (sameMinute && noSecondsOfItsOwn);
 		if (untouched && original[field] && Number.isFinite(Date.parse(original[field]))) continue;
 		const iso = parseLocalTime(draft[local]);
 		if (!iso) errors[local] = 'Enter a valid local date and time.';
