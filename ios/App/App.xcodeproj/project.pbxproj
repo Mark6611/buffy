@@ -11,7 +11,6 @@
 		1EFC8D7D9296D9EC7EDA897D /* RestActivityPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5916855531BAE2811924BFBB /* RestActivityPlugin.swift */; };
 		1F3D75E76E17A7AFCAF7A8F4 /* RestWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 11BD0F45E2A1DC5071B5D5F1 /* RestWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		25C5806FFDB36101C487F290 /* RestActivityIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24CEEC7097F043C4F1C0E5D7 /* RestActivityIntents.swift */; };
-		7C1E5A2B9D4F4C6E8A3B0D17 /* RestActivityIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24CEEC7097F043C4F1C0E5D7 /* RestActivityIntents.swift */; };
 		2AF687B922CC4D026FED0EC5 /* WidgetDataPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1723A7F107B929156A54C79 /* WidgetDataPlugin.swift */; };
 		2D03C9C71C0D2AA64656E493 /* WorkoutLiveStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A04F7DC7037BE6F1FC9BEFB0 /* WorkoutLiveStore.swift */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
@@ -27,6 +26,7 @@
 		564712C23EC5DEB0998694F8 /* BuffyHomeWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F98DAF141CA78950AAA46AE3 /* BuffyHomeWidget.swift */; };
 		6FEC1812431F33B5C10AFA7A /* RestActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BA10D2CFABAD36C4B01BA21 /* RestActivityAttributes.swift */; };
 		7A03651CE701C09092AE7564 /* WidgetSnapshotStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF47E2123DCC97DDD4C1B9EF /* WidgetSnapshotStore.swift */; };
+		7C1E5A2B9D4F4C6E8A3B0D17 /* RestActivityIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24CEEC7097F043C4F1C0E5D7 /* RestActivityIntents.swift */; };
 		9DAD7ADC76258A8AD599F181 /* HealthPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0413E4BF7B8FA6F07D6AB355 /* HealthPlugin.swift */; };
 		A378BEC7CD5740DD94B2B286 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8A049CD00504CABBCC64B66 /* SceneDelegate.swift */; };
 		A701A66076C52AB0315566DD /* HingePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB643FE80BF9B78CD2469F53 /* HingePlugin.swift */; };
@@ -466,7 +466,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 24;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = ZCS5Y23P62;
 				INFOPLIST_FILE = App/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.healthcare-fitness";
@@ -493,7 +493,7 @@
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 24;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = ZCS5Y23P62;
 				INFOPLIST_FILE = App/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.healthcare-fitness";
@@ -520,7 +520,7 @@
 				CODE_SIGN_ENTITLEMENTS = RestWidget/RestWidget.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 24;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = ZCS5Y23P62;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = RestWidget/Info.plist;
@@ -548,7 +548,7 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = RestWidget/RestWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 24;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = ZCS5Y23P62;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = RestWidget/Info.plist;
