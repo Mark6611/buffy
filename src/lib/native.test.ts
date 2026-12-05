@@ -132,3 +132,30 @@ describe('durable backups do not pile up in Files', () => {
 		expect(nativeMocks.readdir).not.toHaveBeenCalled();
 	});
 });
+
+describe('parseLiveEvents', () => {
+	it('keeps well-formed events, oldest first, and drops anything else', async () => {
+		const { parseLiveEvents } = await import('$lib/native');
+		const events = parseLiveEvents([
+			{ type: 'skipRest', sessionId: 's', atMs: 300 },
+			{ type: 'done', sessionId: 's', ex: 0, set: 1, atMs: 100 },
+			{ type: 'addRest', sessionId: 's', endTimeMs: 900, atMs: 200 },
+			{ type: 'done', sessionId: 's', ex: -1, set: 0, atMs: 150 }, // no such row
+			{ type: 'done', sessionId: 's', ex: 0.5, set: 0, atMs: 150 },
+			{ type: 'done', sessionId: 's', set: 0, atMs: 150 },
+			{ type: 'addRest', sessionId: 's', atMs: 150 }, // no end time
+			{ type: 'done', ex: 0, set: 0, atMs: 150 }, // no session
+			{ type: 'done', sessionId: 's', ex: 0, set: 0, atMs: 'soon' },
+			{ type: 'launch', sessionId: 's', atMs: 150 },
+			null
+		]);
+		expect(events).toEqual([
+			{ type: 'done', sessionId: 's', ex: 0, set: 1, atMs: 100 },
+			{ type: 'addRest', sessionId: 's', endTimeMs: 900, atMs: 200 },
+			{ type: 'skipRest', sessionId: 's', atMs: 300 }
+		]);
+		expect(parseLiveEvents(undefined)).toEqual([]);
+		expect(parseLiveEvents('nope')).toEqual([]);
+	});
+});
+

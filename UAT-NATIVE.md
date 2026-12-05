@@ -417,6 +417,35 @@ middle). Nothing you can tap should sit on the fold.
   template?" sheet should appear for that alone, and the next target should still build
   on what you lifted.
 
+## Next build — log sets from the Lock Screen (not on TestFlight yet)
+*Checked in the simulator only (iPhone 18 Pro, iOS 27.2, 2026-12-05): the card, Done,
++30 s, Skip, the rest alert being set, the sets appearing in the app afterwards, and Done
+after the app had been killed. None of it has run on a real phone.*
+
+- **The card stays for the whole workout.** Start a workout and lock the phone: "Next set
+  · 15 to go", the exercise, "set 1/4 · 160×10", and a **Done** button.
+- **Done logs the set without unlocking.** The card turns into the rest countdown, with
+  **+** (30 s more), **skip**, and Done for the set after — named on the line underneath.
+  The "rest complete" buzz comes when the countdown ends, as before.
+- **Keep going without opening the app.** Whenever you do open it, every set you tapped
+  is ticked, with the rest you really took between them.
+- **Done logs the set as planned.** Did fewer reps or a different weight? Change that set
+  in the app, the same as today.
+- Supersets alternate the way the app does, and warm-ups come first ("warm-up 1").
+- A double tap is one set (two taps within 2 seconds count once).
+- When nothing is left: "All sets logged — Open Buffy to finish". Finishing or cancelling
+  takes the card down.
+- Dynamic Island: the countdown, or how many sets are left; press and hold for the same
+  buttons.
+- *Check on the phone:*
+  - Done responds while the phone is **locked**, with no Face ID.
+  - After a long rest in other apps (iOS may have closed Buffy): Done still works — the
+    first tap can take a second or two — and the rest alert still comes.
+  - The card is readable with a long exercise name, and at your text size.
+  - With the screen dimmed (always-on), the countdown shows minutes only (`1:--`); it
+    counts seconds again when the screen wakes. That is iOS, not a bug.
+  - On iOS 16 the card shows with no buttons (they need iOS 17).
+
 ## Open questions for you
 - iCloud toggle in build 6: does it now show "unavailable" instead of crashing? (It should.)
 - Anything off in the Live Activity styling (color, layout, what it shows, button placement)?

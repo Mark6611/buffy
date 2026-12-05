@@ -13,7 +13,7 @@
 	import { workout } from '$lib/stores/workout.svelte';
 	import { mmss } from '$lib/format';
 	import { nextOpenSet, plannedSetLabel } from '$lib/workoutNow';
-	import { isWarmup, setNames } from '$lib/setKind';
+	import { setCaption } from '$lib/workoutOrder';
 
 	const resting = $derived(workout.restForSet != null);
 	const next = $derived.by(() => {
@@ -23,12 +23,8 @@
 		const ex = workout.meta[at.ex];
 		if (!ex) return null;
 		const sets = list[at.ex].sets;
-		// "warm-up 1" or "set 2/3": working sets are counted among themselves (setKind.ts)
-		const names = setNames(sets);
-		const warm = isWarmup(sets[at.set]);
-		const of = sets.filter((x) => !isWarmup(x)).length;
-		const which = warm ? names[at.set].name.toLowerCase() : `set ${names[at.set].mark}/${of}`;
-		return { name: ex.name, which, label: plannedSetLabel(sets[at.set], ex) };
+		// "warm-up 1" or "set 2/3" — the same words the Lock Screen uses ($lib/workoutOrder)
+		return { name: ex.name, which: setCaption(sets, at.set), label: plannedSetLabel(sets[at.set], ex) };
 	});
 </script>
 

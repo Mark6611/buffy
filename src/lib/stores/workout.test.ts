@@ -11,8 +11,11 @@ const h = vi.hoisted(() => {
 	const template: { value: unknown } = { value: undefined };
 	const lastSession: { value: unknown } = { value: undefined };
 	const upsertError: { value: Error | null } = { value: null };
-	const calls = { cancelRestEndAlert: 0 };
-	const pendingAdjustment: { value: { endTimeMs: number; skipped: boolean } | null } = { value: null };
+	const calls = { cancelRestEndAlert: 0, scheduled: [] as { atMs: number; label?: string }[] };
+	// what the Lock Screen did while the app was away, and what the app last told it
+	const pendingEvents: { value: unknown[] } = { value: [] };
+	const liveSyncs: unknown[] = [];
+	const liveEnds = { count: 0 };
 	return {
 		upserted,
 		exercises,
@@ -20,7 +23,9 @@ const h = vi.hoisted(() => {
 		lastSession,
 		upsertError,
 		calls,
-		pendingAdjustment,
+		pendingEvents,
+		liveSyncs,
+		liveEnds,
 		repo: {
 			listExercises: async () => exercises,
 			lastSessionForExercise: async () => lastSession.value,
@@ -44,15 +49,21 @@ vi.mock('$lib/native', () => ({
 	keepAwake: async () => {},
 	allowSleep: async () => {},
 	reacquireWakeLock: async () => {},
-	scheduleRestEndAlert: async () => {},
+	scheduleRestEndAlert: async (atMs: number, label?: string) => {
+		h.calls.scheduled.push({ atMs, label });
+	},
 	cancelRestEndAlert: async () => {
 		h.calls.cancelRestEndAlert++;
 	},
-	startRestLiveActivity: async () => {},
-	endRestLiveActivity: async () => {},
-	readPendingRestAdjustment: async () => {
-		const v = h.pendingAdjustment.value;
-		h.pendingAdjustment.value = null; // consumed, same contract as the native side
+	syncWorkoutLiveActivity: async (state: unknown) => {
+		h.liveSyncs.push(state);
+	},
+	endWorkoutLiveActivity: async () => {
+		h.liveEnds.count++;
+	},
+	consumeWorkoutLiveEvents: async () => {
+		const v = h.pendingEvents.value;
+		h.pendingEvents.value = []; // consumed, same contract as the native side
 		return v;
 	}
 }));
@@ -161,7 +172,10 @@ beforeEach(() => {
 	h.lastSession.value = undefined;
 	h.upsertError.value = null;
 	h.calls.cancelRestEndAlert = 0;
-	h.pendingAdjustment.value = null;
+	h.calls.scheduled.length = 0;
+	h.pendingEvents.value = [];
+	h.liveSyncs.length = 0;
+	h.liveEnds.count = 0;
 	h.settings.current.autoProgression = false;
 });
 
@@ -381,7 +395,7 @@ describe('interactive Live Activity reconciliation', () => {
 		// rest began 30s ago against a 60s seed → 30s left; the Island's +30 button
 		// extended it to end 60s from BASE (i.e. 60s remaining from "now")
 		const endTimeMs = BASE + 60_000;
-		h.pendingAdjustment.value = { endTimeMs, skipped: false };
+		h.pendingEvents.value = [{ type: 'addRest', sessionId: 'sess-1', endTimeMs, atMs: BASE - 5_000 }];
 		backing.set(RESUME_KEY, JSON.stringify(resumeSnapshot({ restStartedAtMs: BASE - 30_000 })));
 		workout.restore();
 		await flush();
@@ -390,7 +404,7 @@ describe('interactive Live Activity reconciliation', () => {
 	});
 
 	it('applies a pending skip made from the Dynamic Island on resume', async () => {
-		h.pendingAdjustment.value = { endTimeMs: BASE, skipped: true };
+		h.pendingEvents.value = [{ type: 'skipRest', sessionId: 'sess-1', atMs: BASE }];
 		backing.set(RESUME_KEY, JSON.stringify(resumeSnapshot({ restStartedAtMs: BASE - 30_000 })));
 		workout.restore();
 		await flush();
@@ -1435,3 +1449,211 @@ describe('warm-up sets', () => {
 		expect(order).toEqual(['bench:W0', 'bench:W1', 'bench:S2', 'row:S0', 'bench:S3', 'row:S1']);
 	});
 });
+
+describe('the Lock Screen activity', () => {
+	type Sync = { sessionId: string; resting: boolean; startTime: number; endTime: number; label: string; queue: { ex: number; set: number; title: string; detail: string; restSec: number }[] };
+	const last = () => h.liveSyncs.at(-1) as Sync;
+	const row: Exercise = { ...press, id: 'row', name: 'Cable Row', loadType: 'total', defaultRestSec: 90 };
+	const tpl: Template = {
+		id: 'tpl-1', name: 'Upper', groups: [{ id: 'g', restSec: 60 }], createdAt: '', updatedAt: '',
+		exercises: [
+			{ exerciseId: 'press', groupId: 'g', plannedSets: [
+				{ targetWeight: 6, targetReps: 12, targetRestSec: 45, kind: 'warmup' },
+				{ targetWeight: 12, targetReps: 10, targetRestSec: 60 }, { targetWeight: 12, targetReps: 10, targetRestSec: 60 }
+			] },
+			{ exerciseId: 'row', groupId: 'g', plannedSets: [{ targetWeight: 40, targetReps: 8, targetRestSec: 90 }, { targetWeight: 40, targetReps: 8, targetRestSec: 0 }] }
+		]
+	};
+	const start = async () => {
+		h.exercises.push(row);
+		h.template.value = tpl;
+		await workout.startFromTemplate('tpl-1');
+	};
+
+	it('is up from the moment the workout starts, with the whole workout queued in order', async () => {
+		await start();
+		const sync = last();
+		expect(sync.sessionId).toBe(workout.session!.id);
+		expect(sync.resting).toBe(false);
+		expect(sync.label).toBe('');
+		expect(sync.queue.map((q) => `${q.title} · ${q.detail} · ${q.restSec}`)).toEqual([
+			'Dumbbell Shoulder Press · warm-up 1 · 6×12 · 45',
+			'Dumbbell Shoulder Press · set 1/2 · 12×10 · 60',
+			'Cable Row · set 1/2 · 40×8 · 90',
+			'Dumbbell Shoulder Press · set 2/2 · 12×10 · 60',
+			'Cable Row · set 2/2 · 40×8 · 0'
+		]);
+	});
+
+	it('the queue is exactly the order the app itself logs sets in', async () => {
+		await start();
+		const queued = last().queue.map((q) => `${q.ex}:${q.set}`);
+		const walked: string[] = [];
+		for (let i = 0; i < queued.length; i++) {
+			walked.push(`${workout.activeEx}:${workout.activeSet}`);
+			workout.toggleSet(workout.activeEx, workout.activeSet);
+		}
+		expect(walked).toEqual(queued);
+	});
+
+	it('shows the rest and what comes next after a set is logged, and comes down when the workout ends', async () => {
+		await start();
+		workout.toggleSet(0, 0);
+		const sync = last();
+		expect(sync.resting).toBe(true);
+		expect(sync.label).toBe('Dumbbell Shoulder Press');
+		expect(Math.round((sync.endTime - sync.startTime) / 1000)).toBe(45);
+		expect(sync.queue).toHaveLength(4);
+		expect(sync.queue[0]).toMatchObject({ ex: 0, set: 1, detail: 'set 1/2 · 12×10' });
+		// rest over, nothing tapped: still up, no longer counting
+		jumpClock(60);
+		workout.addSet(1);
+		expect(last().resting).toBe(false);
+		expect(last().queue).toHaveLength(5);
+		expect(h.liveEnds.count).toBe(0);
+		workout.cancel();
+		expect(h.liveEnds.count).toBe(1);
+	});
+
+	it('a quick log with nothing in it yet is up with an empty queue; no workout to restore clears it', async () => {
+		await workout.startAdhoc();
+		expect(last().queue).toEqual([]);
+		workout.cancel();
+		h.liveEnds.count = 0;
+		workout.restore(); // nothing saved
+		expect(h.liveEnds.count).toBe(1);
+	});
+
+	describe('replaying what was done from it', () => {
+		const done = (ex: number, set: number, atMs: number, sessionId?: string) => ({ type: 'done' as const, sessionId: sessionId ?? workout.session!.id, ex, set, atMs });
+
+		it('logs each set as of its tap: real rest between them, and a rest that began at the last tap', async () => {
+			await start();
+			// phone locked; two sets logged from the Lock Screen 50 s apart, then 20 s pass
+			const t1 = BASE + 10_000;
+			const t2 = t1 + 50_000;
+			jumpClock(80);
+			workout.applyLiveEvents([done(0, 0, t1), done(0, 1, t2)]);
+			const sets = workout.session!.exercises[0].sets;
+			expect(sets.map((s) => s.completed)).toEqual([true, true, false]);
+			expect(sets[0].restTakenSec).toBe(50); // what it really got, not the 45 planned or the 70 since
+			expect(workout.restForSet).toEqual({ ex: 0, set: 1 });
+			expect(workout.restStartedAtMs).toBe(t2);
+			expect(workout.restSeedSec).toBe(60);
+			expect(workout.restRemaining).toBeCloseTo(40, 0); // 60 planned, 20 gone
+			expect([workout.activeEx, workout.activeSet]).toEqual([1, 0]); // the round moves on to the row
+		});
+
+		it('keeps +30 s and Skip in the order they happened', async () => {
+			await start();
+			const t = BASE + 5_000;
+			jumpClock(40);
+			workout.applyLiveEvents([
+				done(0, 0, t), // rest 45 s from t
+				{ type: 'addRest', sessionId: workout.session!.id, endTimeMs: t + 75_000, atMs: t + 20_000 }
+			]);
+			expect(workout.restSeedSec).toBe(75);
+			expect(workout.restRemaining).toBeCloseTo(40, 0); // 75 − 35 elapsed
+			workout.applyLiveEvents([{ type: 'skipRest', sessionId: workout.session!.id, atMs: t + 30_000 }]);
+			expect(workout.restForSet).toBeNull();
+			expect(workout.session!.exercises[0].sets[0].restTakenSec).toBe(30); // at the tap, not at replay
+		});
+
+		it('a set with no rest planned starts none', async () => {
+			await start();
+			const sets = workout.session!.exercises;
+			sets[0].sets.forEach((s) => (s.completed = true));
+			sets[1].sets[0].completed = true;
+			workout.applyLiveEvents([done(1, 1, BASE + 1_000)]);
+			expect(sets[1].sets[1].completed).toBe(true);
+			expect(workout.restForSet).toBeNull();
+		});
+
+		it('drops what no longer fits instead of guessing', async () => {
+			await start();
+			workout.toggleSet(0, 0);
+			const before = JSON.stringify(workout.session);
+			workout.applyLiveEvents([
+				done(0, 0, BASE + 1_000), // already logged in the app
+				done(0, 9, BASE + 2_000), // no such set
+				done(7, 0, BASE + 3_000), // no such exercise
+				done(0, 1, BASE + 4_000, 'some-other-workout')
+			]);
+			expect(JSON.stringify(workout.session)).toBe(before);
+		});
+
+		it('on return to the app: replays, cancels the alert native set, and re-syncs the Lock Screen', async () => {
+			await start();
+			const id = workout.session!.id;
+			// the app is closed and comes back from its resume snapshot
+			const snapshot = {
+				session: JSON.parse(JSON.stringify(workout.session)), plannedRest: [[45, 60, 60], [90, 0]], meta: [press, row],
+				suggestions: [null, null], activeEx: 0, activeSet: 0, restRunning: false, restSeedSec: 0, restForSet: null, restStartedAtMs: 0, restAccumSec: 0
+			};
+			workout.cancel();
+			backing.set(RESUME_KEY, JSON.stringify(snapshot));
+			h.pendingEvents.value = [{ type: 'done', sessionId: id, ex: 0, set: 0, atMs: BASE - 20_000 }];
+			h.liveSyncs.length = 0;
+			h.calls.cancelRestEndAlert = 0;
+			workout.restore();
+			await flush();
+			expect(workout.session!.exercises[0].sets[0].completed).toBe(true);
+			expect(workout.restRemaining).toBeCloseTo(25, 0); // 45 planned, 20 s ago
+			expect(h.pendingEvents.value).toEqual([]); // consumed
+			expect(h.calls.cancelRestEndAlert).toBeGreaterThanOrEqual(2); // on restore, and again for native's
+			expect(h.calls.scheduled).toEqual([]); // in front, the banner owns the cue
+			expect(last().resting).toBe(true);
+			expect(last().queue[0]).toMatchObject({ ex: 0, set: 1 });
+		});
+
+		// A Done tap on the Lock Screen relaunches a KILLED app in the background to run the
+		// intent. The store restores there, out of sight — and must not treat that as
+		// "back in the app".
+		describe('when the app was relaunched in the background by the tap', () => {
+			const snapshotOf = () => ({
+				session: JSON.parse(JSON.stringify(workout.session)), plannedRest: [[45, 60, 60], [90, 0]], meta: [press, row],
+				suggestions: [null, null], activeEx: 0, activeSet: 0, restRunning: false, restSeedSec: 0, restForSet: null, restStartedAtMs: 0, restAccumSec: 0
+			});
+			beforeEach(() => {
+				vi.stubGlobal('document', { visibilityState: 'hidden', addEventListener: () => {} });
+			});
+			afterEach(() => {
+				vi.unstubAllGlobals();
+			});
+
+			it('keeps the rest alert, aimed at the end of the rest the tap started', async () => {
+				await start();
+				const id = workout.session!.id;
+				const snapshot = snapshotOf();
+				workout.cancel();
+				backing.set(RESUME_KEY, JSON.stringify(snapshot));
+				const tap = BASE - 5_000;
+				h.pendingEvents.value = [{ type: 'done', sessionId: id, ex: 0, set: 0, atMs: tap }];
+				h.calls.cancelRestEndAlert = 0;
+				h.calls.scheduled.length = 0;
+				workout.restore();
+				await flush();
+				expect(workout.session!.exercises[0].sets[0].completed).toBe(true);
+				expect(h.calls.cancelRestEndAlert).toBe(0); // the intent's alert is left standing…
+				expect(h.calls.scheduled).toEqual([{ atMs: tap + 45_000, label: 'Dumbbell Shoulder Press' }]); // …and re-aimed at the same moment
+			});
+
+			it('leaves the alert alone when there was nothing to replay', async () => {
+				await start();
+				workout.toggleSet(0, 0); // resting, 45 s
+				const snapshot = { ...snapshotOf(), restRunning: true, restSeedSec: 45, restForSet: { ex: 0, set: 0 }, restStartedAtMs: BASE, activeSet: 1 };
+				workout.cancel();
+				backing.set(RESUME_KEY, JSON.stringify(snapshot));
+				h.calls.cancelRestEndAlert = 0;
+				h.calls.scheduled.length = 0;
+				workout.restore();
+				await flush();
+				// whatever is pending was placed by whoever started this rest; an intent about to
+				// run will move it. Touching it from here could only race that.
+				expect(h.calls.cancelRestEndAlert).toBe(0);
+				expect(h.calls.scheduled).toEqual([]);
+			});
+		});
+	});
+});
+

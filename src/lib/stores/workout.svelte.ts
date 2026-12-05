@@ -9,6 +9,7 @@ import { applySuggestion, computeSuggestion, topCompletedLoad, type Suggestion }
 import { recovery } from './recovery.svelte';
 import { isGymScoped, lastTimeFor, normalizeGym, planWeightsApply, sameGym } from '$lib/gyms';
 import { isWarmup, lastWorkOrAny, setWarmup } from '$lib/setKind';
+import { firstIncomplete, groupBounds, upcomingSets } from '$lib/workoutOrder';
 import {
 	haptic,
 	keepAwake,
@@ -16,9 +17,10 @@ import {
 	reacquireWakeLock,
 	scheduleRestEndAlert,
 	cancelRestEndAlert,
-	startRestLiveActivity,
-	endRestLiveActivity,
-	readPendingRestAdjustment
+	syncWorkoutLiveActivity,
+	endWorkoutLiveActivity,
+	consumeWorkoutLiveEvents,
+	type WorkoutLiveEvent
 } from '$lib/native';
 import { newId } from '$lib/id';
 
@@ -137,14 +139,18 @@ class WorkoutStore {
 			document.addEventListener('visibilitychange', () => {
 				if (document.visibilityState === 'visible') {
 					this.nowMs = Date.now();
-					cancelRestEndAlert(); // back in-app — the on-screen + haptic cue takes over
+					this.syncRestEndAlert(); // back in-app — the on-screen + haptic cue takes over
 					reacquireWakeLock();
-					void this.reconcileLiveActivityAdjustment(); // apply any +30s/skip done from the Island while away
-				} else if (this.restRunning && this.restForSet && this.restRemaining > 0) {
-					// backgrounded mid-rest: hand the rest-over alert to the OS so it
-					// still fires (sound + system buzz) while the app is suspended/locked
-					const endMs = this.restStartedAtMs + (this.restSeedSec - this.restAccumSec) * 1000;
-					scheduleRestEndAlert(endMs, this.meta[this.restForSet.ex]?.name);
+					// replay whatever was done from the Lock Screen while away (sets logged, +30 s, skip)
+					void this.reconcileLiveEvents();
+				} else {
+					// backgrounded mid-rest: hand the rest-over alert to the OS so it still
+					// fires (sound + system buzz) while the app is suspended/locked
+					this.syncRestEndAlert();
+					// Going out of sight is when the Lock Screen takes over. Hand it the rest of the
+					// workout as it stands NOW: a weight typed a moment ago changed a set's target
+					// without going through any method that syncs.
+					this.restLiveSync();
 				}
 			});
 		}
@@ -310,6 +316,7 @@ class WorkoutStore {
 		this.nowMs = Date.now();
 		this.ensureInterval();
 		keepAwake();
+		this.restLiveSync();
 		return { ok: true, skippedExerciseIds };
 	}
 
@@ -330,6 +337,7 @@ class WorkoutStore {
 		this.nowMs = Date.now();
 		this.ensureInterval();
 		keepAwake();
+		this.restLiveSync();
 		// A quick log has no template read to hide a settings load behind, so it happens
 		// here — otherwise the workout screen paints against DEFAULT_SETTINGS (no RPE
 		// column, stock default rest) until something else loads them. Deliberately
@@ -358,7 +366,12 @@ class WorkoutStore {
 		} catch {
 			snap = null;
 		}
-		if (!snap?.session?.exercises?.length) return;
+		if (!snap?.session?.exercises?.length) {
+			// No workout to come back to. If one was abandoned by killing the app, its Lock
+			// Screen activity and its taps are still out there — clear both.
+			endWorkoutLiveActivity();
+			return;
+		}
 
 		this.plannedRest = snap.plannedRest ?? [];
 		this.meta = snap.meta ?? []; // pre-meta snapshots restore empty; hydrateMeta fills them in
@@ -390,10 +403,13 @@ class WorkoutStore {
 		// hidden in this process), so the two things that handler does on the way back in
 		// have to happen here too: drop the OS "rest complete" notification, because the
 		// in-app banner + haptic own the cue while we're in the foreground…
-		cancelRestEndAlert();
-		// …and reconcile a pending Live Activity adjustment BEFORE the Activity is
-		// re-synced to our state.
-		void this.reconcileLiveActivityAdjustment().then(() => this.restLiveSync());
+		// (Only in the foreground. A Done tap on the Lock Screen relaunches a killed app
+		// IN THE BACKGROUND to run the intent, and this code runs there too: cancelling
+		// then would drop the alert that tap just scheduled.)
+		if (!this.outOfSight) cancelRestEndAlert();
+		// …and replay what was done from the Lock Screen BEFORE the Activity is re-synced
+		// to our state (reconcileLiveEvents ends with that sync).
+		void this.reconcileLiveEvents();
 		void this.hydrateMeta();
 	}
 
@@ -690,6 +706,7 @@ class WorkoutStore {
 		const set = this.session?.exercises[exIndex]?.sets[setIndex];
 		if (!set) return;
 		setWarmup(set, on);
+		this.restLiveSync(); // its name on the Lock Screen changed ("warm-up 1" / "set 1/3")
 	}
 
 	/**
@@ -755,6 +772,7 @@ class WorkoutStore {
 		rests?.push((from >= 0 ? rests[from] : undefined) ?? rests[rests.length - 1] ?? settings.current.defaultRestSec);
 		// if everything was complete, the new set is now the workout's next target
 		this.setActiveToFirstIncomplete();
+		this.restLiveSync();
 	}
 
 	removeSet(exIndex: number) {
@@ -816,13 +834,27 @@ class WorkoutStore {
 			this.restLiveSync();
 			return;
 		}
-		set.completed = true;
 		haptic('medium'); // tactile confirm of a logged set
 		cancelRestEndAlert(); // clear any pending alert from the rest we just ended
+		this.completeSetAt(exIndex, setIndex, Date.now());
+		this.restLiveSync();
+	}
+
+	/**
+	 * Log one set as done AT `atMs` and start the rest that follows it. Shared by the tap
+	 * in the app (atMs = now) and by the replay of a Lock Screen "Done" (atMs = when it
+	 * was tapped, possibly minutes ago) — which is why every time here is `atMs` and none
+	 * is Date.now(): the rest the previous set got, and the moment the new rest began,
+	 * are facts about the tap, not about when the app next woke up.
+	 */
+	private completeSetAt(exIndex: number, setIndex: number, atMs: number) {
+		const set = this.session?.exercises[exIndex]?.sets[setIndex];
+		if (!set) return;
+		set.completed = true;
 		// assign elapsed rest to whichever set we were resting on (read before reset)
 		if (this.restForSet) {
 			const prev = this.session!.exercises[this.restForSet.ex]?.sets[this.restForSet.set];
-			if (prev) prev.restTakenSec = Math.max(0, Math.round(this.restElapsedSec));
+			if (prev) prev.restTakenSec = Math.max(0, Math.round(this.restElapsedAt(atMs)));
 		}
 		// The timer starts after EVERY logged set — regardless of which exercise or
 		// which set, in or out of the template's order. Supersets keep their
@@ -837,7 +869,6 @@ class WorkoutStore {
 			// that way, and blanking a Rest cell produces it too. Arming the timer anyway
 			// put a red "rest overage" banner and a heavy haptic on screen one second
 			// after every treadmill set, so treat it as no rest at all.
-			cancelRestEndAlert();
 			this.restRunning = false;
 			this.restAccumSec = 0;
 			this.restStartedAtMs = 0;
@@ -846,18 +877,23 @@ class WorkoutStore {
 			this.restHapticFired = false;
 			this.nowMs = Date.now();
 			this.setActiveToFirstIncomplete();
-			this.restLiveSync();
 			return;
 		}
 		this.restSeedSec = seed;
 		this.restForSet = { ex: exIndex, set: setIndex };
-		this.restStartedAtMs = Date.now();
+		this.restStartedAtMs = atMs;
 		this.restAccumSec = 0;
 		this.restRunning = true;
 		this.restHapticFired = false;
 		this.nowMs = Date.now();
 		this.setActiveToFirstIncomplete();
-		this.restLiveSync();
+	}
+
+	/** Rest elapsed as of `atMs` — the wall-clock getter, at a moment that may be past. */
+	private restElapsedAt(atMs: number): number {
+		if (this.restForSet == null) return 0;
+		const running = this.restRunning ? (atMs - this.restStartedAtMs) / 1000 : 0;
+		return Math.max(0, this.restAccumSec + running);
 	}
 
 	/** Carry an edited weight down to the LATER planned sets of the same exercise that
@@ -980,62 +1016,122 @@ class WorkoutStore {
 		this.activeSet = 0;
 	}
 
-	/** Keep the Dynamic Island / Lock Screen Live Activity in sync with the rest timer. */
+	/**
+	 * Keep the Lock Screen / Dynamic Island activity in step with the workout. It lasts
+	 * the whole workout: the rest countdown while one is running, and always the next
+	 * set with a Done button. Native gets the REST OF THE WORKOUT in order, because Done
+	 * is handled while this code is suspended (see native.ts and $lib/workoutOrder).
+	 */
 	private restLiveSync() {
-		if (this.restRunning && this.restForSet && this.restRemaining > 0.5) {
-			const now = Date.now();
-			startRestLiveActivity(now, now + this.restRemaining * 1000, this.meta[this.restForSet.ex]?.name ?? 'Rest');
-		} else {
-			endRestLiveActivity();
-		}
-	}
-
-	/** Apply a +30s/skip done from the Live Activity's own buttons while the app
-	 *  was backgrounded — those act directly on the Activity, so this brings the
-	 *  in-app timer state (and hence the next restLiveSync) back in sync with it. */
-	private applyExternalRestAdjustment(adj: { endTimeMs: number; skipped: boolean }) {
-		if (!this.restForSet) return;
-		if (adj.skipped) {
-			// Stamp the rest that had elapsed AT THE TAP (adj.endTimeMs recorded by the
-			// Skip intent), not at reconcile time — skipRest() reads the live wall-clock
-			// elapsed, which includes every minute the app stayed backgrounded after the
-			// tap and inflates the previous set's recorded rest.
-			const prev = this.session?.exercises[this.restForSet.ex]?.sets[this.restForSet.set];
-			if (prev) {
-				const elapsedAtTap = this.restAccumSec + Math.max(0, (adj.endTimeMs - this.restStartedAtMs) / 1000);
-				prev.restTakenSec = Math.max(0, Math.round(elapsedAtTap));
-			}
-			cancelRestEndAlert();
-			this.restRunning = false;
-			this.restAccumSec = 0;
-			this.restStartedAtMs = 0;
-			this.restSeedSec = 0;
-			this.restForSet = null;
-			this.restHapticFired = false;
-			this.restLiveSync();
+		const s = this.session;
+		if (!s) {
+			endWorkoutLiveActivity();
 			return;
 		}
-		const remainingSec = (adj.endTimeMs - Date.now()) / 1000;
-		this.setRestSeed(this.restElapsedSec + remainingSec);
+		const now = Date.now();
+		const remaining = this.restSeedSec - this.restElapsedAt(now);
+		let resting = false;
+		if (this.restRunning && this.restForSet) resting = remaining > 0.5;
+		syncWorkoutLiveActivity({
+			sessionId: s.id,
+			resting,
+			startTime: now,
+			endTime: resting ? now + remaining * 1000 : now,
+			label: resting ? (this.meta[this.restForSet!.ex]?.name ?? 'Rest') : '',
+			queue: upcomingSets(
+				$state.snapshot(s.exercises) as LoggedExercise[],
+				$state.snapshot(this.meta) as Exercise[],
+				$state.snapshot(this.plannedRest) as number[][],
+				settings.current.defaultRestSec,
+				this.activeEx,
+				this.activeSet
+			)
+		});
 	}
 
-	private async reconcileLiveActivityAdjustment() {
-		const adj = await readPendingRestAdjustment();
-		if (adj) this.applyExternalRestAdjustment(adj);
+	/**
+	 * Replay what was done from the Lock Screen while the app was not in front, in the
+	 * order it happened: sets logged with Done, +30 s, Skip. Each event carries the time
+	 * of its tap and is applied AS OF that time, so a set logged ten minutes ago gets the
+	 * rest it really had and starts a rest that really began then.
+	 *
+	 * Anything that no longer fits is dropped rather than guessed at: another workout's
+	 * events, a set that does not exist or is already logged.
+	 */
+	applyLiveEvents(events: readonly WorkoutLiveEvent[]) {
+		const s = this.session;
+		if (!s) return;
+		for (const event of events) {
+			if (event.sessionId !== s.id) continue;
+			if (event.type === 'done') {
+				const set = s.exercises[event.ex]?.sets[event.set];
+				if (!set) continue;
+				if (set.completed) continue;
+				this.completeSetAt(event.ex, event.set, event.atMs);
+			} else if (event.type === 'addRest') {
+				if (!this.restForSet) continue;
+				if (!this.restRunning) continue;
+				// the rest now ends at endTimeMs: the seed that makes that true
+				const seed = this.restAccumSec + (event.endTimeMs - this.restStartedAtMs) / 1000;
+				this.restSeedSec = Math.max(5, Math.round(seed));
+			} else {
+				if (!this.restForSet) continue;
+				// Stamp the rest that had elapsed AT THE TAP, not at replay time — the wall-clock
+				// elapsed includes every minute the app stayed away after it and would inflate
+				// the previous set's recorded rest.
+				const prev = s.exercises[this.restForSet.ex]?.sets[this.restForSet.set];
+				if (prev) prev.restTakenSec = Math.max(0, Math.round(this.restElapsedAt(event.atMs)));
+				this.restRunning = false;
+				this.restAccumSec = 0;
+				this.restStartedAtMs = 0;
+				this.restSeedSec = 0;
+				this.restForSet = null;
+			}
+		}
+		this.nowMs = Date.now();
+		// A rest that ran out while away already had its alert from the OS: no second buzz.
+		this.restHapticFired = this.restForSet != null && this.restElapsedSec >= this.restSeedSec;
 	}
 
-	/** Bounds [start, end] of the superset group exIndex belongs to — a maximal run of
-	 *  consecutive exercises sharing a non-null groupId; a standalone exercise is itself. */
+	/** Take the Lock Screen's events, replay them, and hand it the workout as it now stands. */
+	private async reconcileLiveEvents() {
+		const events = await consumeWorkoutLiveEvents();
+		if (events.length) {
+			this.applyLiveEvents(events);
+			// The intents aimed the OS alert at the rest THEY started; the replay has just
+			// made that our rest, so the alert is ours to place again (or to drop, in front).
+			this.syncRestEndAlert();
+		}
+		this.restLiveSync();
+	}
+
+	/** True when the page is not on screen: backgrounded, locked, or launched in the
+	 *  background by a Lock Screen tap. */
+	private get outOfSight(): boolean {
+		return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+	}
+
+	/**
+	 * The OS "rest complete" notification stands in for the in-app banner + haptic while
+	 * the app is out of sight, and only then: scheduled for the end of the running rest
+	 * when hidden, cancelled otherwise. Same notification id as the one the Lock Screen
+	 * intents schedule natively (RestEndAlert), so each side replaces the other's.
+	 */
+	private syncRestEndAlert() {
+		const rest = this.restForSet;
+		const remaining = this.restSeedSec - this.restElapsedAt(Date.now());
+		if (this.outOfSight && this.restRunning && rest != null && remaining > 0) {
+			const endMs = this.restStartedAtMs + (this.restSeedSec - this.restAccumSec) * 1000;
+			scheduleRestEndAlert(endMs, this.meta[rest.ex]?.name);
+		} else {
+			cancelRestEndAlert();
+		}
+	}
+
 	private groupBounds(exIndex: number): { start: number; end: number } {
 		const s = this.session;
 		if (!s) return { start: exIndex, end: exIndex };
-		const g = s.exercises[exIndex]?.groupId ?? null;
-		if (g == null) return { start: exIndex, end: exIndex };
-		let start = exIndex;
-		let end = exIndex;
-		while (start - 1 >= 0 && s.exercises[start - 1]?.groupId === g) start--;
-		while (end + 1 < s.exercises.length && s.exercises[end + 1]?.groupId === g) end++;
-		return { start, end };
+		return groupBounds(s.exercises, exIndex);
 	}
 
 	/** True if finishing (exIndex, round) is a mid-superset step — another exercise in
@@ -1045,45 +1141,12 @@ class WorkoutStore {
 	private setActiveToFirstIncomplete() {
 		const s = this.session;
 		if (!s) return;
-		let e = 0;
-		while (e < s.exercises.length) {
-			const { start, end } = this.groupBounds(e);
-			// A superset runs in ROUNDS: set 1 of each member, then set 2 of each. Rounds are
-			// of WORKING sets — with a ladder on one member, going by row position paired its
-			// warm-ups with the other member's working sets and left its real sets to be done
-			// alone at the end. So in a group, every member's warm-ups come first (member by
-			// member), then the rounds. A lone exercise simply runs top to bottom.
-			const rows: number[][] = [];
-			for (let g = start; g <= end; g++) {
-				const sets = s.exercises[g].sets;
-				const all = sets.map((_, r) => r);
-				if (start === end) {
-					rows.push(all);
-					continue;
-				}
-				for (const r of all) {
-					if (!isWarmup(sets[r])) continue;
-					if (sets[r].completed) continue;
-					this.activeEx = g;
-					this.activeSet = r;
-					return;
-				}
-				rows.push(all.filter((r) => !isWarmup(sets[r])));
-			}
-			let maxSets = 0;
-			for (const list of rows) maxSets = Math.max(maxSets, list.length);
-			for (let k = 0; k < maxSets; k++) {
-				for (let g = start; g <= end; g++) {
-					const r = rows[g - start][k];
-					if (r === undefined) continue;
-					if (s.exercises[g].sets[r].completed) continue;
-					this.activeEx = g;
-					this.activeSet = r;
-					return;
-				}
-			}
-			e = end + 1;
-		}
+		// the order lives in $lib/workoutOrder: the Lock Screen queue is built from the
+		// same function, so a "Done" there logs exactly the set this would point at
+		const at = firstIncomplete(s.exercises);
+		if (!at) return;
+		this.activeEx = at.ex;
+		this.activeSet = at.set;
 	}
 
 	async finish(): Promise<FinishResult> {
@@ -1129,7 +1192,7 @@ class WorkoutStore {
 		this.stopInterval();
 		allowSleep();
 		cancelRestEndAlert();
-		endRestLiveActivity();
+		endWorkoutLiveActivity();
 		this.session = null;
 		this.meta = [];
 		this.plannedRest = [];

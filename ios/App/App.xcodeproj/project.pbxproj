@@ -11,8 +11,9 @@
 		1EFC8D7D9296D9EC7EDA897D /* RestActivityPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5916855531BAE2811924BFBB /* RestActivityPlugin.swift */; };
 		1F3D75E76E17A7AFCAF7A8F4 /* RestWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 11BD0F45E2A1DC5071B5D5F1 /* RestWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		25C5806FFDB36101C487F290 /* RestActivityIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24CEEC7097F043C4F1C0E5D7 /* RestActivityIntents.swift */; };
+		7C1E5A2B9D4F4C6E8A3B0D17 /* RestActivityIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24CEEC7097F043C4F1C0E5D7 /* RestActivityIntents.swift */; };
 		2AF687B922CC4D026FED0EC5 /* WidgetDataPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1723A7F107B929156A54C79 /* WidgetDataPlugin.swift */; };
-		2D03C9C71C0D2AA64656E493 /* RestAdjustmentStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A04F7DC7037BE6F1FC9BEFB0 /* RestAdjustmentStore.swift */; };
+		2D03C9C71C0D2AA64656E493 /* WorkoutLiveStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A04F7DC7037BE6F1FC9BEFB0 /* WorkoutLiveStore.swift */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		37320AB035548DDC43D3A6BA /* CloudSyncSafeContainer.m in Sources */ = {isa = PBXBuildFile; fileRef = 2AF59CED6A8CC5F29A8E1FEF /* CloudSyncSafeContainer.m */; };
 		410309934EBF20B414E4BF25 /* WidgetSnapshotStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF47E2123DCC97DDD4C1B9EF /* WidgetSnapshotStore.swift */; };
@@ -33,7 +34,7 @@
 		DF4F910C40A511B8EE9E21F0 /* RestWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3690937977D5F0454EAFB0D /* RestWidgetBundle.swift */; };
 		DFFE6D2DB4DB83788B8D9656 /* ViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24EB71C798823809720098CF /* ViewController.swift */; };
 		EBEA85E4D5A4C8901016BC40 /* RestActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BA10D2CFABAD36C4B01BA21 /* RestActivityAttributes.swift */; };
-		EEF134EDC73906B2EA631531 /* RestAdjustmentStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A04F7DC7037BE6F1FC9BEFB0 /* RestAdjustmentStore.swift */; };
+		EEF134EDC73906B2EA631531 /* WorkoutLiveStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A04F7DC7037BE6F1FC9BEFB0 /* WorkoutLiveStore.swift */; };
 		F74E5771E0A02710608AF937 /* CloudSyncPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84033E342C0F26A197A7292B /* CloudSyncPlugin.swift */; };
 /* End PBXBuildFile section */
 
@@ -84,7 +85,7 @@
 		7CF1F3F1AF4E57B58AD48787 /* CloudSyncSafeContainer.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = App/CloudSyncSafeContainer.h; sourceTree = "<group>"; };
 		84033E342C0F26A197A7292B /* CloudSyncPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CloudSyncPlugin.swift; path = App/CloudSyncPlugin.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
-		A04F7DC7037BE6F1FC9BEFB0 /* RestAdjustmentStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RestAdjustmentStore.swift; path = Shared/RestAdjustmentStore.swift; sourceTree = "<group>"; };
+		A04F7DC7037BE6F1FC9BEFB0 /* WorkoutLiveStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WorkoutLiveStore.swift; path = Shared/WorkoutLiveStore.swift; sourceTree = "<group>"; };
 		AB643FE80BF9B78CD2469F53 /* HingePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HingePlugin.swift; path = App/HingePlugin.swift; sourceTree = "<group>"; };
 		C8A049CD00504CABBCC64B66 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		DF47E2123DCC97DDD4C1B9EF /* WidgetSnapshotStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WidgetSnapshotStore.swift; path = Shared/WidgetSnapshotStore.swift; sourceTree = "<group>"; };
@@ -137,7 +138,7 @@
 				F1723A7F107B929156A54C79 /* WidgetDataPlugin.swift */,
 				F98DAF141CA78950AAA46AE3 /* BuffyHomeWidget.swift */,
 				0413E4BF7B8FA6F07D6AB355 /* HealthPlugin.swift */,
-				A04F7DC7037BE6F1FC9BEFB0 /* RestAdjustmentStore.swift */,
+				A04F7DC7037BE6F1FC9BEFB0 /* WorkoutLiveStore.swift */,
 				24CEEC7097F043C4F1C0E5D7 /* RestActivityIntents.swift */,
 				84033E342C0F26A197A7292B /* CloudSyncPlugin.swift */,
 				7CF1F3F1AF4E57B58AD48787 /* CloudSyncSafeContainer.h */,
@@ -295,7 +296,8 @@
 				7A03651CE701C09092AE7564 /* WidgetSnapshotStore.swift in Sources */,
 				2AF687B922CC4D026FED0EC5 /* WidgetDataPlugin.swift in Sources */,
 				9DAD7ADC76258A8AD599F181 /* HealthPlugin.swift in Sources */,
-				EEF134EDC73906B2EA631531 /* RestAdjustmentStore.swift in Sources */,
+				EEF134EDC73906B2EA631531 /* WorkoutLiveStore.swift in Sources */,
+				7C1E5A2B9D4F4C6E8A3B0D17 /* RestActivityIntents.swift in Sources */,
 				F74E5771E0A02710608AF937 /* CloudSyncPlugin.swift in Sources */,
 				37320AB035548DDC43D3A6BA /* CloudSyncSafeContainer.m in Sources */,
 				A378BEC7CD5740DD94B2B286 /* SceneDelegate.swift in Sources */,
@@ -312,7 +314,7 @@
 				EBEA85E4D5A4C8901016BC40 /* RestActivityAttributes.swift in Sources */,
 				410309934EBF20B414E4BF25 /* WidgetSnapshotStore.swift in Sources */,
 				564712C23EC5DEB0998694F8 /* BuffyHomeWidget.swift in Sources */,
-				2D03C9C71C0D2AA64656E493 /* RestAdjustmentStore.swift in Sources */,
+				2D03C9C71C0D2AA64656E493 /* WorkoutLiveStore.swift in Sources */,
 				25C5806FFDB36101C487F290 /* RestActivityIntents.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

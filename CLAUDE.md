@@ -103,6 +103,51 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   a template from one gym to another does not, and by default clears its gym-scoped
   planned weights and re-primes them from the new gym (`editor.resetGymWeights`).
 
+## The workout on the Lock Screen (Live Activity: Done / +30 s / Skip)
+- ONE activity lasts the whole workout (start → finish or cancel), not one per rest.
+  `workout.restLiveSync()` is the only thing that shows or refreshes it. Call it after
+  anything that changes what comes next, the running rest, or how a set is named or
+  targeted; it also runs when the page goes hidden, because a typed cell changes a
+  target without passing through any method.
+- The web layer is SUSPENDED while the Lock Screen is up, so Done cannot ask the store
+  what comes next. Each sync hands native the rest of the workout in logging order (the
+  queue: `upcomingSets` in `$lib/workoutOrder.ts`). `firstIncomplete` in that file is the
+  one definition of logging order, used by the store's own pointer and by the queue —
+  never work the order out anywhere else, or a tap logs a different set than the app
+  would have.
+- Taps are an append-only event log in the App Group (`ios/App/Shared/WorkoutLiveStore.swift`):
+  one file per tap, written by the intents, read and deleted by the app
+  (`RestActivity.consumeEvents`). The queue file is written only by the app. Which set
+  Done logs is WORKED OUT each time — the first queued set that no pending `done` event
+  names — never kept as a counter or cursor: the app rewrites the queue whenever it
+  wakes, possibly while a tap is still in the log.
+- Replay (`workout.applyLiveEvents`) applies every event AS OF its tap time
+  (`completeSetAt(ex, set, atMs)`): the previous set gets the rest it really had and the
+  new rest began at the tap, however long ago that was. What no longer fits is dropped,
+  not guessed at (another workout's event, a set that is gone or already logged).
+- The intents (`ios/App/RestWidget/RestActivityIntents.swift`) are `LiveActivityIntent`s
+  compiled into BOTH targets, and the system runs them in the APP's process — launching
+  the app in the background if iOS had killed it (seen in the simulator: process up
+  ~8 s after the tap, web layer restored 2 s later). So `workout.restore()` can run out
+  of sight. Anything there that assumes "the user is back" must check `outOfSight`
+  first; cancelling the rest alert unconditionally dropped the one the tap had just set.
+- The "rest complete" notification has one id (1001) on both sides: `scheduleRestEndAlert`
+  in native.ts and `RestEndAlert` in Swift replace each other's. In JS only
+  `syncRestEndAlert()` decides: scheduled while hidden and resting, cancelled otherwise.
+- Every native show / update / end goes through `WorkoutLiveActivity.serially`. Run side
+  by side, two syncs 100 ms apart at startup each saw "no activity" and each started one.
+- `RestActivityAttributes.ContentState` decodes with defaults (`decodeIfPresent`): an
+  activity started by the previous build is still on the Lock Screen after an update.
+- Widget layout: `Text(timerInterval:)` takes all the width it is offered. Controls
+  beside it need `.fixedSize()`, or "Done" wraps one letter per line.
+- Done is debounced in the intent (two within 2 s are one set) and logs the set AS
+  PLANNED; different reps or weight are corrected in the app.
+- Buttons need iOS 17. On 16.2–16.x the card shows with no buttons.
+- To test on a simulator: `xcrun simctl get_app_container <udid> com.mark.buffy groups`
+  gives the App Group folder (`workout-queue.json`, `workout-events/`). The first tap on
+  a dimmed Lock Screen only wakes it, and the countdown reads `1:--` until it does.
+  `simctl terminate` leaves the activity up (the killed-app path); a reinstall ends it.
+
 ## Layout (phones, iPad, and the iPhone Duo)
 - `.app` has two width bands, split at 700px (`src/app.css`): at or below it the
   column FILLS the viewport — every iPhone portrait, and the smallest iPhones in

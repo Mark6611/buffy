@@ -255,34 +255,76 @@ export async function hideSplash(): Promise<void> {
 	}
 }
 
-// ───────────────────────────────────────── Live Activity (Dynamic Island)
-// Bridges to the native RestActivityPlugin (ActivityKit). The countdown is
-// driven by SwiftUI's Text(timerInterval:) — we just hand it the end time, so
-// no per-second IPC is needed.
-interface PendingRestAdjustment {
-	present: boolean;
+// ───────────────────────────────────────── Live Activity (Lock Screen / Dynamic Island)
+// Bridges to the native RestActivityPlugin (ActivityKit). ONE activity lasts the whole
+// workout. It shows the rest countdown (driven by SwiftUI's Text(timerInterval:) — we
+// hand it the end time, so no per-second IPC) and the next set, with a Done button
+// that logs that set without opening the app.
+//
+// The app is suspended while the Lock Screen is up, so the button cannot call into JS.
+// Instead:
+//   • every sync hands native the REST OF THE WORKOUT in order (`queue`), so a tap
+//     knows what it logs and what comes after;
+//   • each tap (Done, +30 s, Skip) is appended natively to an ordered event log;
+//   • the store replays that log when the app is next in front
+//     (consumeWorkoutLiveEvents → workout.applyLiveEvents).
+
+/** One set still to do — see $lib/workoutOrder upcomingSets. */
+export interface LiveQueueItem {
+	ex: number;
+	set: number;
+	title: string;
+	detail: string;
+	restSec: number;
+}
+
+export interface WorkoutLiveState {
+	/** events are tagged with it; the store ignores another workout's */
+	sessionId: string;
+	/** a rest countdown is running */
+	resting: boolean;
+	/** the rest window, ms since epoch (equal when not resting) */
+	startTime: number;
+	endTime: number;
+	/** the exercise being rested for, '' when not resting */
+	label: string;
+	/** every set still to do, in logging order */
+	queue: LiveQueueItem[];
+}
+
+/** Something done from the Lock Screen while the app was not in front. */
+export type WorkoutLiveEvent =
+	| { type: 'done'; sessionId: string; ex: number; set: number; atMs: number }
+	| { type: 'addRest'; sessionId: string; endTimeMs: number; atMs: number }
+	| { type: 'skipRest'; sessionId: string; atMs: number };
+
+interface RawLiveEvent {
+	type?: string;
+	sessionId?: string;
+	ex?: number;
+	set?: number;
+	atMs?: number;
 	endTimeMs?: number;
-	skipped?: boolean;
 }
 interface RestActivityBridge {
-	start(opts: { startTime: number; endTime: number; label: string }): Promise<void>;
+	sync(state: WorkoutLiveState): Promise<void>;
 	end(): Promise<void>;
-	readPendingAdjustment(): Promise<PendingRestAdjustment>;
+	consumeEvents(): Promise<{ events?: RawLiveEvent[] }>;
 }
 const RestActivity = registerPlugin<RestActivityBridge>('RestActivity');
 
-/** Show the rest countdown on the Lock Screen + Dynamic Island (native only). */
-export async function startRestLiveActivity(startMs: number, endMs: number, label: string): Promise<void> {
+/** Show or refresh the workout on the Lock Screen + Dynamic Island (native only). */
+export async function syncWorkoutLiveActivity(state: WorkoutLiveState): Promise<void> {
 	if (!isNative) return;
 	try {
-		await RestActivity.start({ startTime: startMs, endTime: endMs, label: label || 'Rest' });
+		await RestActivity.sync(state);
 	} catch {
 		/* best-effort */
 	}
 }
 
-/** End the rest Live Activity. */
-export async function endRestLiveActivity(): Promise<void> {
+/** Take the workout off the Lock Screen (finished, cancelled, or none in progress). */
+export async function endWorkoutLiveActivity(): Promise<void> {
 	if (!isNative) return;
 	try {
 		await RestActivity.end();
@@ -291,19 +333,37 @@ export async function endRestLiveActivity(): Promise<void> {
 	}
 }
 
+/** Shape-check what native hands back: it is the user's log being replayed. */
+export function parseLiveEvents(raw: unknown): WorkoutLiveEvent[] {
+	if (!Array.isArray(raw)) return [];
+	const out: WorkoutLiveEvent[] = [];
+	const whole = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+	const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+	for (const e of raw as RawLiveEvent[]) {
+		if (!e || typeof e.sessionId !== 'string' || !finite(e.atMs)) continue;
+		if (e.type === 'done') {
+			if (whole(e.ex) && whole(e.set)) out.push({ type: 'done', sessionId: e.sessionId, ex: e.ex, set: e.set, atMs: e.atMs });
+		} else if (e.type === 'addRest') {
+			if (finite(e.endTimeMs)) out.push({ type: 'addRest', sessionId: e.sessionId, endTimeMs: e.endTimeMs, atMs: e.atMs });
+		} else if (e.type === 'skipRest') {
+			out.push({ type: 'skipRest', sessionId: e.sessionId, atMs: e.atMs });
+		}
+	}
+	// the order they happened in; a stable sort keeps native's order for equal stamps
+	return out.sort((a, b) => a.atMs - b.atMs);
+}
+
 /**
- * Consume a pending +30s / skip event left by a Live Activity button tap while
- * the app was backgrounded (iOS 17+ interactive Live Activity). Returns null
- * if there's nothing to reconcile.
+ * Take (read + clear) everything done from the Lock Screen since the app was last in
+ * front, oldest first. Empty on the web and when nothing happened.
  */
-export async function readPendingRestAdjustment(): Promise<{ endTimeMs: number; skipped: boolean } | null> {
-	if (!isNative) return null;
+export async function consumeWorkoutLiveEvents(): Promise<WorkoutLiveEvent[]> {
+	if (!isNative) return [];
 	try {
-		const res = await RestActivity.readPendingAdjustment();
-		if (!res.present || res.endTimeMs == null) return null;
-		return { endTimeMs: res.endTimeMs, skipped: !!res.skipped };
+		const res = await RestActivity.consumeEvents();
+		return parseLiveEvents(res.events);
 	} catch {
-		return null;
+		return [];
 	}
 }
 
