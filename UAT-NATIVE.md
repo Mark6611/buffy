@@ -468,7 +468,7 @@ after the app had been killed. None of it has run on a real phone.*
   Face Pull.* *Check on the phone:* the same, and Done from the Lock Screen through one
   full round.
 
-## Next build — production polish (not on TestFlight yet)
+## 1.6 (build 27) — production polish (on TestFlight 2026-12-08)
 *Checked in the browser, the end-to-end suite (Chromium and WebKit at iPhone size) and the
 iOS simulator (iPhone 18 Pro, a real app build). Nothing here has run on a phone yet.*
 
