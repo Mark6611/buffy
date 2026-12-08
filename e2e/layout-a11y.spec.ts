@@ -70,7 +70,10 @@ test('the template action bar fits at every width and text size', async ({ page 
 	expect(bad, 'action bar labels or buttons that do not fit').toEqual([]);
 });
 
-test('Reduce Transparency makes the action bar, sheets and glass opaque', async ({ page }) => {
+test('Reduce Transparency makes the action bar, sheets and glass opaque', async ({ page, browserName }) => {
+	// prefers-reduced-transparency can only be emulated over the DevTools protocol, which
+	// only Chromium speaks — in a WebKit run this would fail without testing anything
+	test.skip(browserName !== 'chromium', 'emulated over CDP: Chromium only');
 	await openTemplate(page);
 	const cdp = await page.context().newCDPSession(page);
 	await cdp.send('Emulation.setEmulatedMedia', {
