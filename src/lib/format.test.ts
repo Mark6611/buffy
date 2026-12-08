@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mmss, parseMmss, kg, volK, durationLabel, relativeDay, hhmm, equipLabel, hoursMinutes } from '$lib/format';
+import { mmss, parseMmss, kg, volK, durationLabel, relativeDay, relativeDayInline, countOf, hhmm, equipLabel, hoursMinutes, elapsedClock } from '$lib/format';
 
 describe('hoursMinutes', () => {
 	it('formats H:MM and carries rounded minutes into the hour', () => {
@@ -81,5 +81,36 @@ describe('equipLabel', () => {
 	it('capitalizes', () => {
 		expect(equipLabel('barbell')).toBe('Barbell');
 		expect(equipLabel('cardio')).toBe('Cardio');
+	});
+});
+
+describe('elapsedClock', () => {
+	it('reads mm:ss under an hour and h:mm:ss from one', () => {
+		expect(elapsedClock(0)).toBe('00:00');
+		expect(elapsedClock(59 * 60 + 59)).toBe('59:59');
+		expect(elapsedClock(3600)).toBe('1:00:00');
+		expect(elapsedClock(75 * 60 + 12)).toBe('1:15:12');
+		expect(elapsedClock(2625 * 60 + 47)).toBe('43:45:47');
+	});
+});
+
+describe('relativeDayInline', () => {
+	const now = new Date(2026, 11, 8, 12);
+	it('lowercases today and yesterday for use mid-sentence', () => {
+		expect(relativeDayInline(new Date(2026, 11, 8, 9).toISOString(), now)).toBe('today');
+		expect(relativeDayInline(new Date(2026, 11, 7, 9).toISOString(), now)).toBe('yesterday');
+	});
+	it('leaves the other forms as relativeDay writes them', () => {
+		expect(relativeDayInline(new Date(2026, 11, 5, 9).toISOString(), now)).toBe('3 days ago');
+		expect(relativeDayInline(new Date(2026, 10, 1, 9).toISOString(), now)).toBe(relativeDay(new Date(2026, 10, 1, 9).toISOString(), now));
+	});
+});
+
+describe('countOf', () => {
+	it('is singular for exactly one', () => {
+		expect(countOf(1, 'session')).toBe('1 session');
+		expect(countOf(0, 'session')).toBe('0 sessions');
+		expect(countOf(3, 'set')).toBe('3 sets');
+		expect(countOf(2, 'person', 'people')).toBe('2 people');
 	});
 });

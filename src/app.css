@@ -506,6 +506,9 @@ a.chip:active {
   width: 52px;
   height: 52px;
   padding: 0;
+  /* a circle in a flex row must not give up width: on a 320pt screen the template
+     editor's ↑ / ↓ were squeezed to 17pt slivers */
+  flex-shrink: 0;
 }
 .btn-sm.btn-icon {
   width: 44px;
@@ -568,6 +571,18 @@ a.chip:active {
 .press,
 .press-sm {
   transition: transform 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+/* Tappables with no box or press physics of their own showed nothing at all when
+   pressed (the WebKit tap flash is turned off app-wide): text rows dim like an iOS
+   text button, whole-card buttons tint like a table cell. */
+.tap-row:active,
+.tap-link:active,
+.gym-row:active {
+  opacity: 0.5;
+}
+.tpl-open:active,
+button.card:active {
+  background-color: rgb(0 0 0 / 0.04);
 }
 
 /* ── Liquid Glass material (iOS 26/27) ─────────────────────────────────────
@@ -713,7 +728,8 @@ a.chip:active {
   position: fixed;
   left: 0;
   right: 0;
-  bottom: 0;
+  /* above the on-screen keyboard when one is up (set in +layout.svelte) */
+  bottom: var(--kb-inset, 0px);
   z-index: 50;
   max-width: 480px;
   margin: 0 auto;
@@ -726,6 +742,17 @@ a.chip:active {
   backdrop-filter: saturate(180%) blur(var(--glass-blur));
   border-top: 1px solid rgb(255 255 255 / 0.8);
   box-shadow: 0 -10px 40px rgb(0 0 0 / 0.18);
+}
+/* Riding on the keyboard, the sheet no longer meets the home indicator: drop its
+   inset, or a band of empty sheet sits between the buttons and the keyboard. And it
+   may not be taller than the room left above the keyboard: lifted by --kb-inset, a tall
+   sheet (Edit workout's exercise picker, any sheet in landscape) ran its heading and
+   field off the top. 100% of a fixed box is the viewport, on iOS 15.0 too. (Selector
+   weight 0,3,0: it beats a component's own .picker height cap.) */
+:root[data-kb] .sheet {
+  padding-bottom: 20px;
+  max-height: calc(100% - var(--kb-inset, 0px) - env(safe-area-inset-top, 0px) - 8px);
+  overflow-y: auto;
 }
 /* The sheet is fixed to the viewport, so .screen's side insets never reach it — it
    adds its own, in the same band and for the same reason (above 700px it is a
@@ -760,12 +787,27 @@ a.chip:active {
   }
 }
 
+/* The grabber is drawn 40×4 but is a 24pt-tall band across the sheet you can drag
+   down ($lib/sheet.ts sheetDrag). touch-action:none so the drag reaches the script
+   instead of becoming a page pan. Same spacing as the old 4px bar: the band starts
+   14px into the top padding and its bar sits where the old one did. */
 .sheet-grip {
+  position: relative;
+  height: 24px;
+  margin: -14px 0 12px;
+  touch-action: none;
+  cursor: grab;
+}
+.sheet-grip::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 14px;
   width: 40px;
   height: 4px;
+  margin-left: -20px;
   border-radius: 99px;
   background: var(--line);
-  margin: 0 auto 18px;
 }
 .sheet-backdrop {
   position: fixed;
@@ -774,6 +816,32 @@ a.chip:active {
   background: rgb(0 0 0 / 0.28);
   border: none;
   padding: 0;
+}
+/* Sheets arrive like iOS sheets: up from the bottom edge while the dimming fades in.
+   A CSS animation, so it plays on mount with no script and on iOS 15 (no
+   @starting-style there); leaving is a Svelte transition in $lib/sheet.ts. With Reduce
+   Motion the slide becomes a fade (the reduced-motion block below). */
+.sheet {
+  animation: sheet-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.sheet-backdrop {
+  animation: sheet-dim 200ms ease-out;
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes sheet-dim {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 /* ============================================================ SET TABLE */
@@ -837,6 +905,49 @@ a.chip:active {
 .settable td.muted.set-warm {
   color: var(--accent-ink);
   font-weight: 700;
+}
+/* The workout's "Play on Spotify" (Settings → Music): a link set like the gym row. */
+.music-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  margin: 0 0 6px;
+  padding: 0 2px;
+  font-size: calc(var(--dt-base) * 13 / 17);
+  font-weight: 500;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+.music-row:active {
+  opacity: 0.5;
+}
+.music-row-name {
+  flex: 1;
+  min-width: 0;
+}
+/* Settings → Music: a whole-width link field, read left to right like the text it holds. */
+input.inp.music-inp {
+  display: block;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  text-align: left;
+  font-family: var(--font-ui);
+  font-size: max(16px, var(--dt-base));
+}
+/* Focus lands on the card only from Remove (which takes itself away): not a control, so
+   no ring. */
+.music-card:focus {
+  outline: none;
+}
+.music-set {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
 }
 /* Settings → Gyms: a card row that is a button. */
 button.gym-manage {
@@ -1009,8 +1120,15 @@ input.inp:focus {
   background: var(--surface);
   box-shadow: 0 0 0 3px var(--accent-tint);
 }
-input.inp[type="text"] {
-  width: 64px;
+/* Fields that hold up to FIVE characters — a rest or time ("02:00", "10:00") and a
+   weight ("142.5") — are sized in ch, the width of one digit of the field's own
+   monospace font, so the value fits at every text size. At fixed 64 / 54 px they
+   clipped: "02:00" needs 48px at the 16px input floor and had 46, and any weight of
+   10 kg or more with a decimal ("82.5" — most of them) lost its last digit. */
+input.inp[type="text"],
+input.inp.inp-kg {
+  width: calc(5ch + 16px);
+  padding: 0 6px;
 }
 input.inp::-webkit-outer-spin-button,
 input.inp::-webkit-inner-spin-button {
@@ -1033,16 +1151,13 @@ button.setcheck {
   border-color: var(--accent);
   color: var(--ink);
 }
-input.inp.rest-inp {
-  width: 66px;
-  padding: 0 6px;
-}
 /* Mid-round in a superset: no rest of its own (the round's is on its last exercise).
-   As wide as the Rest field it stands in for (64px in the editor; 66px for
-   .rest-inp, set inline) so the table's columns do not shift. */
+   As wide as the Rest field it stands in for — same font size, same 5ch + 16px — so
+   the table's columns do not shift. */
 .rest-none {
   display: inline-block;
-  width: 64px;
+  font-size: max(16px, calc(var(--dt-table) * 16 / 17));
+  width: calc(5ch + 16px);
   text-align: center;
 }
 
@@ -1136,8 +1251,51 @@ input.inp.rest-inp {
   border-radius: 18px;
   padding: 14px 16px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
+  /* 10px between the countdown and the controls, and 6px between controls (their 44pt
+     ::after areas then just meet): with the time row's 6px, "01:22 / 01:30" stays on one
+     line from a 393pt iPhone up at the default text size (a 390pt one is ~1px short and
+     wraps the total under the countdown) */
+  gap: 12px 10px;
+}
+/* The countdown keeps room for its widest reading, the overage's six characters
+   ("+00:30" ≈ 3.6em of the 0.6em-wide mono timer font); when that and the four controls
+   cannot share a line — a 320pt iPhone SE, or a large text size — the controls move
+   under the countdown instead of the −15 sitting on top of the digits. */
+.rest-main {
+  flex: 1 1 0%;
+  min-width: calc(var(--dt-base) * 30 / 17 * 3.6);
+}
+.rest-ctrls {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+/* "01:22 / 01:30": the total wraps under the countdown rather than running under the
+   −15 when the column is narrow (a 375pt iPhone, large text, or the overage's wider
+   "+00:30"). */
+.rest-time-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 6px;
+  row-gap: 2px;
+  margin: 4px 0 9px;
+}
+.rest-banner {
+  /* it arrives under the set just logged: a short rise and fade, not a pop */
+  animation: rest-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes rest-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 .rest-banner.accent {
   background: var(--accent-solid);
@@ -1201,6 +1359,41 @@ input.inp.rest-inp {
 .rest-ctrl:active {
   transform: scale(0.94);
   background: rgb(255 255 255 / 0.26);
+}
+.rest-presets {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+/* Same glass-over-colour recess as .rest-ctrl (5.9:1 for the white label); the
+   length in force is the filled one. */
+.rest-preset {
+  height: 30px;
+  min-width: 56px;
+  padding: 0 12px;
+  border-radius: 99px;
+  background: rgb(0 0 0 / 0.12);
+  color: #fff;
+  border: 1px solid rgb(255 255 255 / 0.7);
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-size: calc(var(--dt-base) * 12 / 17);
+  cursor: pointer;
+  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1),
+    background-color 160ms ease, color 160ms ease;
+}
+.rest-preset:active {
+  transform: scale(0.94);
+  background: rgb(255 255 255 / 0.26);
+}
+.rest-preset[aria-pressed="true"] {
+  background: #fff;
+  color: var(--ink);
+}
+/* Tapping the length already in force still answers — under Reduce Motion there is
+   no scale, and the white fill above would otherwise hide the press. */
+.rest-preset[aria-pressed="true"]:active {
+  background: rgb(255 255 255 / 0.72);
 }
 .rest-seed-btn {
   font-family: var(--font-mono);
@@ -1428,6 +1621,9 @@ input.inp.rest-inp {
   background: var(--surface-2);
   color: var(--ink-2);
   border: 1px solid var(--line);
+  /* a badge wraps as a whole, never inside itself ("TIME-" / "HOLD" on a 320pt phone) */
+  display: inline-block;
+  white-space: nowrap;
 }
 
 /* ============================================================ HIT TARGETS
@@ -1507,7 +1703,18 @@ a.chip::after {
 .rest-ctrl::after {
   content: "";
   position: absolute;
-  inset: -4px; /* 38 -> 44 (1px border); gap:7px still leaves clearance */
+  inset: -4px; /* 38 -> 44 (1px border); at gap:6px neighbouring areas just meet */
+}
+.rest-preset {
+  position: relative;
+}
+.rest-preset::after {
+  content: "";
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  top: -8px;
+  bottom: -8px; /* 30 -> 44 tall (the 1px border eats 1 of each 8); gap:8px keeps the pair apart */
 }
 .rest-seed-btn {
   position: relative;
@@ -1796,8 +2003,10 @@ a.chip::after {
 /* A sheet whose content can outgrow a small phone (the exercise history on an
    iPhone SE): it scrolls inside itself instead of running off the top. */
 .sheet.sheet-scroll {
-  max-height: calc(100vh - 56px - env(safe-area-inset-top, 0px));
-  max-height: calc(100dvh - 56px - env(safe-area-inset-top, 0px));
+  /* One line, in %: a second dvh line with var() in it is valid when parsed, so it
+     replaces the vh line — and on iOS 15.0–15.3 (no dvh) it then fails at computed
+     time and the cap is gone entirely. 100% of a fixed box is the viewport anyway. */
+  max-height: calc(100% - 56px - env(safe-area-inset-top, 0px) - var(--kb-inset, 0px));
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
@@ -1993,6 +2202,10 @@ body {
   outline: 3px solid rgb(var(--accent-rgb) / 0.6);
   outline-offset: 2px;
 }
+/* The accent ring vanishes on the accent (and red) rest banner: white there. */
+.rest-banner :focus-visible {
+  outline-color: #fff;
+}
 /* The search field's ring belongs on the rounded wrapper, not the bare input.
    :focus-within is supported well below the iOS floor, unlike :focus-visible. */
 .search:focus-within {
@@ -2008,14 +2221,33 @@ body {
   .btn:active,
   .icon-btn:active,
   .rest-ctrl:active,
+  .rest-preset:active,
   button.chip:active,
   a.chip:active,
   .press:active,
   .press-sm:active {
     transform: none;
   }
+  /* …and the cross-fade that replaces it: without the scale, a bordered or plain
+     button showed no press at all (only the filled ones change colour). */
+  .btn:active,
+  .icon-btn:active,
+  button.chip:active,
+  a.chip:active,
+  .press:active,
+  .press-sm:active {
+    filter: brightness(0.93);
+  }
   .toggle > i {
     transition: none;
+  }
+  /* Sheets fade in instead of sliding up (leaving: $lib/sheet.ts, same rule). */
+  .sheet {
+    animation-name: sheet-dim;
+    animation-duration: 160ms;
+  }
+  .rest-banner {
+    animation-name: sheet-dim;
   }
   /* The set rows animate from an inline style attribute, which only an important
      author declaration can beat. */

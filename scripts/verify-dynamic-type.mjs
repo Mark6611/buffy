@@ -124,6 +124,49 @@ for (const [factor, label] of [[17, 'default 1.0x'], [21, 'large 1.24x'], [26, '
 		else console.log(`  ✓ ${name}`);
 	}
 }
+// The rest banner: the countdown, its "/ 02:00" total and the presets must not run
+// under the −15 … skip controls, nor past their own column — counting down, and in
+// overage ("+00:30", a character wider), on the narrow phones and at large text.
+const BANNER_PROBE = `() => {
+	const bad = [];
+	const main = document.querySelector('.rest-main');
+	if (!main) return ['no rest banner on screen'];
+	const mr = main.getBoundingClientRect();
+	const ctrls = [...document.querySelectorAll('.rest-ctrl')].map((c) => c.getBoundingClientRect());
+	for (const el of main.querySelectorAll('.rest-label, .rest-time, .rest-seed-btn, .rest-preset')) {
+		// a preset is a visible pill: its border box (which leaves out the ::after hit area);
+		// the rest are text with no box of their own, so the text itself
+		let b;
+		if (el.classList.contains('rest-preset')) b = el.getBoundingClientRect();
+		else {
+			const r = document.createRange();
+			r.selectNodeContents(el);
+			b = r.getBoundingClientRect();
+		}
+		const what = el.className.split(' ')[0] + ' "' + el.textContent.trim().slice(0, 12) + '"';
+		if (b.right > mr.right + 1) bad.push(what + ' runs ' + Math.round(b.right - mr.right) + 'px past its column');
+		for (const c of ctrls) if (b.left < c.right && b.right > c.left && b.top < c.bottom && b.bottom > c.top) { bad.push(what + ' under a control'); break; }
+	}
+	return bad;
+}`;
+console.log('— rest banner —');
+for (const width of [320, 375, 393, 402, 414]) {
+	await page.setViewportSize({ width, height: 896 });
+	for (const [factor, label] of [[17, '1.0x'], [21, '1.24x'], [26, '1.53x']]) {
+		for (const over of [false, true]) {
+			const snap = { ...ACTIVE, restStartedAtMs: Date.now() - (over ? 150e3 : 33e3) };
+			await page.evaluate((s) => localStorage.setItem('buffy:activeWorkout', JSON.stringify(s)), snap);
+			await page.goto(base + '/workout', { waitUntil: 'networkidle' });
+			await page.addStyleTag({ content: `:root { --dt-base: ${factor}px !important; }` });
+			await page.waitForTimeout(400);
+			const bad = await page.evaluate(new Function('return (' + BANNER_PROBE + ')()'));
+			const name = `${width}pt ${label} ${over ? 'overage' : 'counting down'}`;
+			if (bad.length) { failures += bad.length; console.log(`  ✗ ${name}: ${bad.slice(0, 4).join(' | ')}`); }
+			else console.log(`  ✓ ${name}`);
+		}
+	}
+}
+
 await browser.close(); server.close();
 console.log(failures === 0 ? '\nDYNAMIC TYPE GATE: clean at all scales' : `\n${failures} scaling issue(s)`);
 process.exit(failures ? 1 : 0);

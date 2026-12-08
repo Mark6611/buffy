@@ -8,7 +8,7 @@
 	import { editor } from '$lib/stores/editor.svelte';
 	import { EQUIP_ICON } from '$lib/icons';
 	import { mmss, parseMmss, equipLabel } from '$lib/format';
-	import { sameExerciseName } from '$lib/exerciseSearch';
+	import { exerciseSlug, sameExerciseName } from '$lib/exerciseSearch';
 	import type { Exercise, Equipment, TrackingType, LoadType } from '$lib/types';
 	import Icon from '$lib/components/Icon.svelte';
 	import Button from '$lib/components/Button.svelte';
@@ -69,21 +69,36 @@
 	let dupe = $state<Exercise | null>(null);
 
 	onMount(async () => {
-		catalog = await getRepository().listExercises();
+		try {
+			catalog = await getRepository().listExercises();
+		} catch {
+			/* only the duplicate-name warning reads it; creating still works */
+		}
 	});
 
-	/** Hand the chosen exercise back to whatever sent us here. */
+	/**
+	 * Hand the chosen exercise back to whatever sent us here — the way the picker does,
+	 * by going BACK (two entries: this form and the picker) rather than pushing the
+	 * editor or the workout again. A push left both detour screens under it, so Back
+	 * from the editor walked through this form and the picker, and a pick there added
+	 * to a draft that was already gone. The template editor's draft survives the trip
+	 * on `keepDraft`, which it set before opening the picker.
+	 */
 	function handoff(ex: Exercise) {
-		if (to === 'tpl' && editor.draft) {
-			editor.addExercise(ex);
-			goto(`/template/${editor.draft.id}/edit`);
-		} else if (workout.active) {
+		if (to === 'tpl') {
+			// no draft (the store was reset by a reload): the exercise is in the catalog
+			// now; the editor restores its own draft and it can be picked from there
+			if (editor.draft) editor.addExercise(ex);
+			history.go(-2);
+			return;
+		}
+		if (workout.active) {
 			if (swapIndex != null) workout.swapExercise(swapIndex, ex);
 			else workout.addExercise(ex);
-			goto('/workout');
-		} else {
-			goto('/'); // saved to the catalog; no active editor/workout to return to
+			history.go(-2);
+			return;
 		}
+		goto('/'); // saved to the catalog; no active editor/workout to return to
 	}
 
 	function add() {
@@ -109,7 +124,7 @@
 					: 'total';
 			const step = equipment === 'barbell' ? 2.5 : equipment === 'machine' ? 5 : 1;
 			const ex: Exercise = {
-				id: `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${newId().slice(0, 4)}`,
+				id: `${exerciseSlug(name)}-${newId().slice(0, 4)}`,
 				name: name.trim(),
 				equipment,
 				primaryMuscles: muscle.trim() ? [muscle.trim()] : [],

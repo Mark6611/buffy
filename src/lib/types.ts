@@ -209,6 +209,9 @@ export interface Settings {
   /** manual body-weight override; unset prefers the latest Health sample */
   bodyWeightKg?: number;
   cloudSyncEnabled: boolean;
+  /** the workout screen's "Play on Spotify" link, canonical
+   *  https://open.spotify.com/<kind>/<id> ($lib/spotify) — unset hides the button */
+  spotifyUrl?: string;
   // weight unit is always kg (fixed) — no field needed
 }
 

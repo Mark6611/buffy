@@ -12,12 +12,38 @@ import type { Exercise } from '$lib/types';
 import { equipLabel } from '$lib/format';
 
 /** Lowercase and collapse every run of non-alphanumerics to a single space, so
- *  "Pull-ups", "PULL UPS" and "pull  ups" all become the same token stream. */
+ *  "Pull-ups", "PULL UPS" and "pull  ups" all become the same token stream.
+ *
+ *  Letters and digits of ANY script, not just a–z: the old `[^a-z0-9]` turned a Thai
+ *  query into '' — which matches everything, so typing Thai showed the whole catalog —
+ *  and never flagged two Thai names as the same. Combining marks (\p{M}) are kept as
+ *  part of their word: Thai vowel and tone marks are marks, not letters, and dropping
+ *  them split "ดัมเบล" into two "words". NFC first so the same text typed two ways
+ *  (é as one code point or e + accent) compares equal. */
 export function normalizeName(s: string): string {
 	return s
+		.normalize('NFC')
 		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, ' ')
+		.replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
 		.trim();
+}
+
+/**
+ * The readable part of a custom exercise's id ("incline-press" → id
+ * "incline-press-1a2b"). ASCII only — ids travel to iCloud as record names — and
+ * unchanged for plain Latin names, so an id minted before is minted the same way now.
+ * Accents are dropped rather than the whole letter ("Développé" → "developpe"), and a
+ * name with no Latin letters at all (Thai) gets "custom" instead of an empty slug, which
+ * made its id a bare "-1a2b".
+ */
+export function exerciseSlug(name: string): string {
+	const slug = name
+		.normalize('NFD')
+		.replace(/\p{M}+/gu, '')
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, '-')
+		.replace(/^-|-$/g, '');
+	return slug === '' ? 'custom' : slug;
 }
 
 /** Crude singular: drop one trailing "s" on tokens long enough for it to be a plural.

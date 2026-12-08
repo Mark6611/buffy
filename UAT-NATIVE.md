@@ -468,6 +468,81 @@ after the app had been killed. None of it has run on a real phone.*
   Face Pull.* *Check on the phone:* the same, and Done from the Lock Screen through one
   full round.
 
+## Next build — production polish (not on TestFlight yet)
+*Checked in the browser, the end-to-end suite (Chromium and WebKit at iPhone size) and the
+iOS simulator (iPhone 18 Pro, a real app build). Nothing here has run on a phone yet.*
+
+- **Sheets slide** up and back down (a fade with Reduce Motion), and the grabber drags
+  them away. Focus returns to the button that opened them.
+- **Ticking a set doesn't move the page.** Logging the next exercise used to pull its
+  table up under your thumb as the rest banner moved.
+- **Back keeps your place** in the workout, Home and History. For example, Add exercise
+  → back returns you to the same spot.
+- **Finish asks** when a set in an exercise you started is still unticked, and, if the
+  workout was left running for over 2 hours, offers to end it at your last set (so
+  Health doesn't get a 20-hour workout).
+- **Numbers fit their fields**: 82.5, 142.5 and 02:00 were cut off before. Weight
+  fields open the decimal pad, reps the number pad. The rest banner fits a small phone.
+- **The template editor asks before throwing away edits**, and keeps them across a
+  reload ("Unsaved changes restored").
+- **Data:**
+  - Restore no longer switches iCloud sync back on.
+  - Backup & restore is reachable from Settings, even with no workouts yet.
+  - Charts stay readable with years of history.
+  - Body weight is limited to 20–400 kg, and the latest entry can be removed (with Undo).
+- **Long workouts** show hours (1:15:12, not 75:12).
+- **Reopening the app mid-workout** takes you straight back into it. It never did on a
+  phone before: the check compared the app's start address with "/", and on iOS it is
+  empty.
+- **Sheets with a name field sit above the keyboard.** "Save as a new template" after
+  Finish opened its name field behind the keyboard, with the buttons hidden.
+- **A workout left open from an older build** (started before this one was installed)
+  now asks before Finish saves it: "Save a 7-hour workout?" — End now / Keep going.
+- **The forgotten last set**: come back hours later, tick the set you forgot, tap Finish —
+  it still asks "Your last set before the break was at 19:03" and offers to end there
+  (it used to save the whole gap, to Apple Health too). The gap is no longer recorded as
+  a three-hour rest either.
+- **Rest presets**: the rest banner has **1:00** and **1:30** buttons under the countdown —
+  one tap sets the rest to that length (the one in force is filled). Time already rested
+  still counts: 1:00 after 20 s leaves 40 s. ±15 and tapping "/ 1:30" still work.
+- **Play on Spotify**: paste a playlist link once in Settings → Music (in Spotify: share
+  the playlist → Copy link). The workout screen then shows "Play on Spotify" under the
+  gym; it opens the playlist in the Spotify app, and the workout keeps running. Albums,
+  artists and podcasts work too. Buffy doesn't sign in to Spotify.
+- **One buzz at rest end**: when the rest ran out while the phone was locked, coming back
+  to the app no longer buzzes a second time.
+- **"Are you sure?" questions are sheets**, not the plain system alert: the buttons say
+  what they do ("Delete set", "Discard workout", "Keep going" — never "OK"). Discarding a
+  workout, deleting a logged set (Remove or swipe), removing or swapping an exercise,
+  Finish with unticked sets, deleting a template, removing a gym. A swiped logged set
+  waits, pushed aside, for the answer; Cancel puts it back.
+- **Ticking a set at the top of the list** no longer pulls the next exercise up under your
+  thumb when the rest banner above it goes away (the space it leaves glides shut a moment
+  later, and waits if you are scrolling).
+- **Edit workout**: the Started/Finished date fields fit the card (a long date ran off the
+  edge), and the exercise picker stays on screen with the keyboard up.
+- **Web app** (not the iPhone app): reloading on a screen like Backup or a workout no
+  longer shows a blank page.
+- **Wording**: "1 session", "1 set", "1 exercise" (were "1 sessions" and so on), "Last
+  trained today", and the missing spaces in "1 set · target 10 reps", "480 kg · 🔥",
+  History's "… · gym" and "Unsaved changes restored. This device's…".
+- *Seen in the iOS simulator:* reopening mid-workout, the decimal and number pads,
+  a sheet dragged away by its grabber, the "sets aren't ticked" question, all three
+  keyboard-and-sheet cases, both older-build/forgotten-set Finish questions (and what
+  "End at" saves), ticking with the rest banner moving, the template editor's Discard
+  sheet from its Back button, the date fields, the wording above. Also: pasting a
+  Spotify link (it saves the tidy form), "Play on Spotify" on the workout screen handing
+  the link to iOS (the simulator has no Spotify app, so Safari opened the playlist; "◀
+  Buffy" came back to the same running workout), and the rest banner reading
+  "01:25 / 01:30" on one line with the 1:00 / 1:30 buttons under it.
+- *Still to check on the phone:* Back from the exercise picker (checked in WebKit at
+  iPhone size only), and the first tap after opening the app — in the simulator it was
+  sometimes lost (probably the simulator window taking focus; say if it happens on the
+  phone). **Play on Spotify with the Spotify app installed** should open the playlist in
+  the app, not Safari. **One buzz at rest end**: lock the phone mid-rest, let the rest
+  run out (the notification buzzes), unlock — no second buzz (the simulator has no
+  haptics).
+
 ## Open questions for you
 - iCloud toggle in build 6: does it now show "unavailable" instead of crashing? (It should.)
 - Anything off in the Live Activity styling (color, layout, what it shows, button placement)?

@@ -1,39 +1,68 @@
+<script lang="ts" module>
+	import type { Template, Exercise, WorkoutSession } from '$lib/types';
+
+	// What Home last read, kept for the life of the app. Home used to re-read everything
+	// on every visit behind skeleton cards, and then the "This week" card arrived and
+	// pushed My Templates ~75pt down — on every return from a template or a workout. Now
+	// a return paints the last read at once and refreshes it in the background; only the
+	// first visit waits. Memory only: nothing here is written anywhere.
+	// `writes` is the repository's write count at the read: anything written since (a
+	// template edited, a workout finished) and the cache is not used — painting it, then
+	// reordering it a few frames later, was its own jump.
+	let cache: { templates: Template[]; sessions: WorkoutSession[]; exercises: Exercise[]; writes: number } | null = null;
+</script>
+
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import type { Snapshot } from './$types';
-	import { ensureSeeded, getRepository } from '$lib/db';
+	import { ensureSeeded, getRepository, writeCount } from '$lib/db';
 	import { templateDerived } from '$lib/compute';
-	import { durationLabel, mmss, relativeDay, volK } from '$lib/format';
+	import { countOf, durationLabel, elapsedClock, relativeDayInline, volK } from '$lib/format';
 	import { kpis } from '$lib/analytics';
 	import { syncWidget } from '$lib/widgetSync';
 	import { templateStats } from '$lib/templateStats';
 	import { recovery } from '$lib/stores/recovery.svelte';
 	import { whoop } from '$lib/stores/whoop.svelte';
 	import { workout } from '$lib/stores/workout.svelte';
-	import type { Template, Exercise, WorkoutSession } from '$lib/types';
 	import Kpi from '$lib/components/Kpi.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import Thumb from '$lib/components/Thumb.svelte';
 	import EqChip from '$lib/components/EqChip.svelte';
 	import Button from '$lib/components/Button.svelte';
+	import LoadFailed from '$lib/components/LoadFailed.svelte';
 	import TemplatePreview from '$lib/components/TemplatePreview.svelte';
 	import { isSplitLayout, watchSplit } from '$lib/split';
 
-	let templates = $state<Template[]>([]);
-	let sessions = $state<WorkoutSession[]>([]);
-	let byId = $state<Map<string, Exercise>>(new Map());
-	let loaded = $state(false);
+	const fresh = cache !== null ? (cache.writes === writeCount() ? cache : null) : null;
+	let templates = $state<Template[]>(fresh?.templates ?? []);
+	let sessions = $state<WorkoutSession[]>(fresh?.sessions ?? []);
+	let byId = $state<Map<string, Exercise>>(new Map((fresh?.exercises ?? []).map((e) => [e.id, e])));
+	let loaded = $state(fresh !== null);
+	// storage could not be read and there is nothing earlier to show: say so, with a
+	// retry, instead of skeletons for ever
+	let loadFailed = $state(false);
 
-	onMount(async () => {
-		await ensureSeeded();
-		const repo = getRepository();
-		const [t, ex, s] = await Promise.all([repo.listTemplates(), repo.listExercises(), repo.listSessions()]);
-		templates = t;
-		sessions = s;
-		byId = new Map(ex.map((e) => [e.id, e]));
-		loaded = true;
-		void syncWidget(s, t); // keep the home-screen widget fresh (native no-op on web)
+	async function load() {
+		loadFailed = false;
+		try {
+			await ensureSeeded();
+			const repo = getRepository();
+			const writes = writeCount();
+			const [t, ex, s] = await Promise.all([repo.listTemplates(), repo.listExercises(), repo.listSessions()]);
+			cache = { templates: t, sessions: s, exercises: ex, writes };
+			templates = t;
+			sessions = s;
+			byId = new Map(ex.map((e) => [e.id, e]));
+			loaded = true;
+			void syncWidget(s, t); // keep the home-screen widget fresh (native no-op on web)
+		} catch {
+			// a failed refresh under data already on screen is not worth an alarm
+			if (!loaded) loadFailed = true;
+		}
+	}
+	onMount(() => {
+		void load();
 	});
 
 	const k = $derived(kpis(sessions));
@@ -60,6 +89,9 @@
 				return;
 			}
 			startError = 'That template is no longer there — it may have been deleted.';
+		} catch {
+			// a storage error: say so, rather than a Start button that silently does nothing
+			startError = 'Could not start this workout. Try again.';
 		} finally {
 			startingId = null;
 		}
@@ -190,7 +222,7 @@
 					<div style="flex:1;min-width:0">
 						<div style="font-size:calc(var(--dt-base)*13/17);font-weight:600">Workout in progress</div>
 						<div class="txt-sm mono" style="margin-top:2px">
-							{workout.session?.title ?? 'Workout'} · {mmss(workout.elapsedSec)}
+							{workout.session?.title ?? 'Workout'} · {elapsedClock(workout.elapsedSec)}
 						</div>
 					</div>
 					<span class="chip accent" style="font-size:calc(var(--dt-base)*11/17)">
@@ -214,7 +246,22 @@
 			</Button>
 		</div>
 
-		{#if sessions.length}
+		{#if !loaded}
+			{#if !loadFailed}
+				<!-- First visit only (later ones paint the cached read): hold the "This week"
+				     card's place, built from the same lines so it is the same height at any
+				     text size, so My Templates does not jump down when the data lands. -->
+				<div class="pad" style="margin-bottom:18px" aria-hidden="true">
+					<div class="card card-pad" style="display:flex;align-items:center;gap:13px">
+						<span class="skel" style="width:38px;height:38px;border-radius:9px;flex:0 0 auto"></span>
+						<div style="flex:1;min-width:0">
+							<div style="font-size:calc(var(--dt-base)*13/17);font-weight:600"><span class="skel" style="color:transparent">This week</span></div>
+							<div class="txt-sm mono" style="margin-top:2px"><span class="skel" style="color:transparent">0 sessions · 0 kg</span></div>
+						</div>
+					</div>
+				</div>
+			{/if}
+		{:else if sessions.length}
 			<div class="pad" style="margin-bottom:18px">
 				<button
 					class="card card-pad"
@@ -227,8 +274,9 @@
 					<div style="flex:1;min-width:0">
 						<div style="font-size:calc(var(--dt-base)*13/17);font-weight:600">This week</div>
 						<div class="txt-sm mono" style="margin-top:2px">
-							{k.sessionsThisWeek} sessions · {volK(k.volThisWeek)} kg{#if k.streakDays > 0}
-								· <span style="color:var(--accent-ink)"><span aria-hidden="true">🔥</span> {k.streakDays}-day streak</span>{/if}
+							{countOf(k.sessionsThisWeek, 'session')} · <span style="white-space:nowrap">{volK(k.volThisWeek)} kg</span>{#if k.streakDays > 0}{'\u00a0· '}<span
+									style="color:var(--accent-ink);white-space:nowrap"><span aria-hidden="true">🔥</span> {k.streakDays}-day streak</span
+								>{/if}
 						</div>
 					</div>
 					<span class="chip" style="font-size:calc(var(--dt-base)*11/17)">Trends<Icon name="chevR" size={13} /></span>
@@ -251,7 +299,9 @@
 		{/if}
 
 		<div class="pad" style="display:flex;flex-direction:column;gap:12px;padding-bottom:28px">
-			{#if !loaded}
+			{#if loadFailed}
+				<LoadFailed noun="templates" onretry={() => void load()} />
+			{:else if !loaded}
 				<!-- The catalog and templates come from an async onMount, so the header
 				     used to paint over nothing. Skeletons of the real card shape, not a
 				     spinner: the layout is known before the data arrives. -->
@@ -305,8 +355,8 @@
 								{/if}
 							</div>
 							<div class="ex-meta" style="margin-top:4px;display:flex;gap:12px;flex-wrap:wrap">
-								<span><span class="num">{t.exercises.length}</span> exercises</span>
-								<span><span class="num">{d.setCount}</span> sets</span>
+								<span><span class="num">{t.exercises.length}</span> {t.exercises.length === 1 ? 'exercise' : 'exercises'}</span>
+								<span><span class="num">{d.setCount}</span> {d.setCount === 1 ? 'set' : 'sets'}</span>
 								<span style="display:inline-flex;align-items:center;gap:4px">
 									<Icon name="clock" size={13} color="var(--ink-3)" />{durationLabel(d.estDurationSec)}
 								</span>
@@ -320,7 +370,7 @@
 							     and identical whether you have run it 50 times or never. -->
 							<div class="ex-meta" style="margin-top:3px">
 								{#if st?.lastPerformedAt}
-									Last trained {relativeDay(st.lastPerformedAt)} · <span class="num">{st.timesCompleted}</span
+									Last trained {relativeDayInline(st.lastPerformedAt)} · <span class="num">{st.timesCompleted}</span
 									>&nbsp;{st.timesCompleted === 1 ? 'time' : 'times'}
 								{:else}
 									Not trained yet

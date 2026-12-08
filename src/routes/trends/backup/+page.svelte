@@ -2,8 +2,10 @@
 	import { onMount } from 'svelte';
 	import { getRepository } from '$lib/db';
 	import { exportJSON, exportCSV, parseBackup, importBackup, replaceBackup, ReplaceIncompleteError, type BuffyBackup, type ImportMode } from '$lib/data';
-	import { relativeDay } from '$lib/format';
+	import { countOf, relativeDay } from '$lib/format';
 	import { settings } from '$lib/stores/settings.svelte';
+	import { isNative } from '$lib/native';
+	import { sheetOut, backdropOut, sheetDrag, dialogFocus } from '$lib/sheet';
 	import TopBar from '$lib/components/TopBar.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import Icon from '$lib/components/Icon.svelte';
@@ -21,8 +23,12 @@
 	let exportFirst = $state(true);
 	let backupDownloaded = $state(false);
 
-	// move focus into the confirm sheet so assistive tech lands on the dialog
-	function autofocusNode(n: HTMLElement) { n.focus(); }
+	/** Dismiss the replace sheet (Cancel, backdrop, drag, Escape) — refused while the
+	 *  safety export or the replace itself is running. */
+	function closeReplace() {
+		if (busy) return;
+		pending = null;
+	}
 
 	onMount(async () => {
 		// the replace sheet has to say whether iCloud sync will undo the wipe
@@ -89,8 +95,8 @@
 			try {
 				const r = await importBackup(backup, 'merge');
 				message =
-					`Merged — added ${r.sessions} sessions, ${r.templates} templates, ${r.exercises} exercises` +
-					(r.bodyweights ? `, ${r.bodyweights} body-weight entries.` : '.');
+					`Merged — added ${countOf(r.sessions, 'session')}, ${countOf(r.templates, 'template')}, ${countOf(r.exercises, 'exercise')}` +
+					(r.bodyweights ? `, ${countOf(r.bodyweights, 'body-weight entry', 'body-weight entries')}.` : '.');
 				await refresh();
 			} catch (err) {
 				message = err instanceof Error ? `Import failed — ${err.message}` : 'Import failed.';
@@ -121,8 +127,8 @@
 			const r = result.imported;
 			pending = null;
 			message =
-				`Replaced — loaded ${r.sessions} sessions, ${r.templates} templates` +
-				(r.bodyweights ? `, ${r.bodyweights} body-weight entries.` : '.');
+				`Replaced — loaded ${countOf(r.sessions, 'session')}, ${countOf(r.templates, 'template')}` +
+				(r.bodyweights ? `, ${countOf(r.bodyweights, 'body-weight entry', 'body-weight entries')}.` : '.');
 			await refresh();
 		} catch (err) {
 			if (err instanceof ReplaceIncompleteError) {
@@ -209,27 +215,34 @@
 
 			<div class="card card-pad" style="background:var(--surface-2);border-color:transparent;display:flex;gap:10px">
 				<Icon name="alert" size={18} color="var(--ink-3)" style="flex:0 0 auto" />
-				<div class="txt-sm" style="color:var(--ink-2)">Buffy keeps everything in your browser (IndexedDB). Clearing site data or uninstalling the PWA <b style="color:var(--ink)">erases it</b> — export regularly to stay safe.</div>
+				<!-- browsers and PWAs mean nothing to someone using the iPhone app -->
+				{#if isNative}
+					<div class="txt-sm" style="color:var(--ink-2)">Buffy keeps your data on this device. Deleting the app <b style="color:var(--ink)">erases it</b> — export a backup regularly to stay safe.</div>
+				{:else}
+					<div class="txt-sm" style="color:var(--ink-2)">Buffy keeps everything in your browser (IndexedDB). Clearing site data or uninstalling the PWA <b style="color:var(--ink)">erases it</b> — export regularly to stay safe.</div>
+				{/if}
 			</div>
 		</div>
 	</div>
 
 	{#if pending}
-		<button class="sheet-backdrop" aria-label="Cancel" onclick={() => (pending = null)} disabled={busy}></button>
+		<button class="sheet-backdrop" aria-label="Cancel" onclick={closeReplace} disabled={busy} out:backdropOut></button>
 		<div
 			class="sheet"
 			role="dialog"
 			aria-modal="true"
 			aria-labelledby="replace-title"
 			tabindex="-1"
-			use:autofocusNode
+			use:dialogFocus={closeReplace}
+			use:sheetDrag={closeReplace}
+			out:sheetOut
 		>
 			<div class="sheet-grip" aria-hidden="true"></div>
 			<span class="stat-ic" style="width:46px;height:46px;background:var(--warn-tint);margin-bottom:14px"><Icon name="alert" size={24} color="var(--warn)" /></span>
 			<div class="h-card" id="replace-title" style="font-size:calc(var(--dt-base)*19/17);margin-bottom:6px">Replace all data?</div>
 			<div class="txt" style="margin-bottom:14px">
-				This wipes your current <b style="color:var(--ink)">{counts.sessions} sessions</b> and
-				<b style="color:var(--ink)">{counts.templates} templates</b>{#if pending.backup.bodyweights} and your
+				This wipes your current <b style="color:var(--ink)">{countOf(counts.sessions, 'session')}</b> and
+				<b style="color:var(--ink)">{countOf(counts.templates, 'template')}</b>{#if pending.backup.bodyweights}{' '}and your
 					<b style="color:var(--ink)">body-weight log</b>{/if}, then loads
 				<span class="mono">{pending.name}</span>.
 			</div>
@@ -259,7 +272,7 @@
 				<div class="txt-sm" role="status" style="color:var(--warn);margin-bottom:14px">{replaceMessage}</div>
 			{/if}
 			<div style="display:flex;gap:10px">
-				<Button variant="bordered" style="flex:1" onclick={() => (pending = null)} disabled={busy}>Cancel</Button>
+				<Button variant="bordered" style="flex:1" onclick={closeReplace} disabled={busy}>Cancel</Button>
 				<Button style="flex:1.3;background:var(--warn);color:#fff" onclick={confirmReplace} disabled={busy}>{busy ? 'Working…' : backupDownloaded ? 'Backup saved — replace' : 'Replace'}</Button>
 			</div>
 		</div>

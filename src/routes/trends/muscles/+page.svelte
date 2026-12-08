@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { countOf } from '$lib/format';
 	import { onMount } from 'svelte';
 	import { ensureSeeded, getRepository } from '$lib/db';
 	import { muscleSets, bodyMap, pushPull, type TrendWindow } from '$lib/analytics';
@@ -11,26 +12,38 @@
 	import HBars from '$lib/components/charts/HBars.svelte';
 	import LineChart from '$lib/components/charts/LineChart.svelte';
 	import BodyMap from '$lib/components/charts/BodyMap.svelte';
+	import LoadFailed from '$lib/components/LoadFailed.svelte';
 
 	let sessions = $state<WorkoutSession[]>([]);
 	let byId = $state<Map<string, Exercise>>(new Map());
 	let win = $state<TrendWindow>('12w');
 	let view = $state<'bars' | 'map'>('bars');
 	let loaded = $state(false);
+	// a failed read is not "no logged sets" — say so, with a retry
+	let failed = $state(false);
 
-	onMount(async () => {
-		await ensureSeeded();
-		const repo = getRepository();
-		const [s, ex] = await Promise.all([repo.listSessions(), repo.listExercises()]);
-		sessions = s;
-		byId = new Map(ex.map((e) => [e.id, e]));
-		loaded = true;
-	});
+	onMount(load);
+	async function load() {
+		failed = false;
+		loaded = false;
+		try {
+			await ensureSeeded();
+			const repo = getRepository();
+			const [s, ex] = await Promise.all([repo.listSessions(), repo.listExercises()]);
+			sessions = s;
+			byId = new Map(ex.map((e) => [e.id, e]));
+		} catch {
+			failed = true;
+		} finally {
+			loaded = true;
+		}
+	}
 
 	const muscles = $derived(muscleSets(sessions, byId, win));
 	const map = $derived(bodyMap(sessions, byId, win));
 	const pp = $derived(pushPull(sessions, byId, win));
 	const low = $derived(muscles.filter((m) => m.low));
+	const lowest = $derived(low.length ? low[low.length - 1] : undefined);
 	const ramp = [0, 0.33, 0.66, 1];
 </script>
 
@@ -49,7 +62,9 @@
 			</div>
 		</div>
 
-		{#if loaded && !muscles.length}
+		{#if failed}
+			<LoadFailed noun="workouts" onretry={load} />
+		{:else if loaded && !muscles.length}
 			<div class="pad" style="padding-top:30px">
 				<div class="card card-pad txt" style="text-align:center">No logged sets in this window yet.</div>
 			</div>
@@ -61,8 +76,8 @@
 					<div class="card card-pad" style="display:flex;gap:10px;background:var(--warn-tint);border-color:transparent;margin-bottom:16px">
 						<Icon name="alert" size={18} color="var(--warn)" />
 						<div class="txt-sm" style="color:var(--ink-2)">
-							<b style="color:var(--ink)">{low.map((m) => m.l).join(' & ')} trailing.</b> Lowest is {low.at(-1)?.l}
-							({low.at(-1)?.v} sets) vs {muscles[0].v} for {muscles[0].l} — consider balancing it out.
+							<b style="color:var(--ink)">{low.map((m) => m.l).join(' & ')} trailing.</b> Lowest is {lowest?.l}
+							({countOf(lowest?.v ?? 0, 'set')}) vs {muscles[0].v} for {muscles[0].l} — consider balancing it out.
 						</div>
 					</div>
 				{/if}

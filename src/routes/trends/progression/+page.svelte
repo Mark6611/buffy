@@ -11,6 +11,7 @@
 	import WindowSeg from '$lib/components/WindowSeg.svelte';
 	import LineChart from '$lib/components/charts/LineChart.svelte';
 	import DotTrend from '$lib/components/charts/DotTrend.svelte';
+	import LoadFailed from '$lib/components/LoadFailed.svelte';
 
 	let sessions = $state<WorkoutSession[]>([]);
 	let exAll = $state<Exercise[]>([]);
@@ -18,19 +19,29 @@
 	let win = $state<TrendWindow>('12w');
 	let selectedId = $state('');
 	let loaded = $state(false);
+	// a failed read is not "no exercise history" — say so, with a retry
+	let failed = $state(false);
 
-	onMount(async () => {
-		await ensureSeeded();
-		const repo = getRepository();
-		const [s, ex] = await Promise.all([repo.listSessions(), repo.listExercises()]);
-		sessions = s;
-		exAll = ex;
-		byId = new Map(ex.map((e) => [e.id, e]));
-		const ids = new Set<string>();
-		for (const ss of s) for (const e of ss.exercises) ids.add(e.exerciseId);
-		selectedId = progressionPreview(s, byId, '12w')?.exercise.id ?? [...ids][0] ?? '';
-		loaded = true;
-	});
+	onMount(load);
+	async function load() {
+		failed = false;
+		loaded = false;
+		try {
+			await ensureSeeded();
+			const repo = getRepository();
+			const [s, ex] = await Promise.all([repo.listSessions(), repo.listExercises()]);
+			sessions = s;
+			exAll = ex;
+			byId = new Map(ex.map((e) => [e.id, e]));
+			const ids = new Set<string>();
+			for (const ss of s) for (const e of ss.exercises) ids.add(e.exerciseId);
+			selectedId = progressionPreview(s, byId, '12w')?.exercise.id ?? [...ids][0] ?? '';
+		} catch {
+			failed = true;
+		} finally {
+			loaded = true;
+		}
+	}
 
 	const logged = $derived.by(() => {
 		const ids = new Set<string>();
@@ -65,7 +76,9 @@
 <div class="screen">
 	<TopBar title="Progression" />
 	<div class="screen-body">
-		{#if loaded && selected && p}
+		{#if failed}
+			<LoadFailed noun="workouts" onretry={load} />
+		{:else if loaded && selected && p}
 			<div class="pad" style="margin-bottom:14px">
 				<div class="card" style="display:flex;align-items:center;gap:12px;padding:11px 14px;position:relative">
 					<Thumb equip={selected.equipment} size="sm" />

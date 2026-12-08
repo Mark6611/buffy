@@ -54,6 +54,19 @@ export function navMotion(
 	};
 }
 
+// A screen change that goes UP to a parent without being a history step back — the
+// workout's minimize chevron, which opens Home as a new entry — still moves "back":
+// the caller marks it just before navigating, and the layout takes the mark once.
+let nextIsBack = false;
+export function markNextNavBack(): void {
+	nextIsBack = true;
+}
+export function takeNextNavBack(): boolean {
+	const was = nextIsBack;
+	nextIsBack = false;
+	return was;
+}
+
 /** No transition between two states of the same screen (query-only changes, tabs). */
 export function shouldAnimateNav(fromRoute: string | null | undefined, toRoute: string | null | undefined): boolean {
 	if (toRoute == null) return false; // leaving the app

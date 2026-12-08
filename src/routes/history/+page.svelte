@@ -12,20 +12,33 @@
 	import Kpi from '$lib/components/Kpi.svelte';
 	import SessionPreview from '$lib/components/SessionPreview.svelte';
 	import { isSplitLayout, watchSplit } from '$lib/split';
+	import { sessionsThisWeek } from '$lib/analytics';
+	import { markNextNavBack } from '$lib/navMotion';
+	import LoadFailed from '$lib/components/LoadFailed.svelte';
 
 	let sessions = $state<WorkoutSession[]>([]);
 	let loaded = $state(false);
+	// a failed read is not "0 sessions" — say so, with a retry
+	let failed = $state(false);
 
-	onMount(async () => {
-		await ensureSeeded();
-		const repo = getRepository();
-		// together: the preview pane names exercises, and a pane drawn before the names
-		// arrive showed every block as "Removed exercise" for a beat on each visit
-		const [all, exercises] = await Promise.all([repo.listSessions(), repo.listExercises()]);
-		byId = new Map(exercises.map((e) => [e.id, e]));
-		sessions = all;
-		loaded = true;
-	});
+	onMount(load);
+	async function load() {
+		failed = false;
+		loaded = false;
+		try {
+			await ensureSeeded();
+			const repo = getRepository();
+			// together: the preview pane names exercises, and a pane drawn before the names
+			// arrive showed every block as "Removed exercise" for a beat on each visit
+			const [all, exercises] = await Promise.all([repo.listSessions(), repo.listExercises()]);
+			byId = new Map(exercises.map((e) => [e.id, e]));
+			sessions = all;
+		} catch {
+			failed = true;
+		} finally {
+			loaded = true;
+		}
+	}
 
 	// ── Unfolded iPhone Duo: sessions on the right, the picked one on the left
 	// ("DUO SPLIT" in app.css). There a tap picks; everywhere else it opens the
@@ -53,8 +66,8 @@
 		restore: (v) => (pickedId = v)
 	};
 
-	const weekAgo = Date.now() - 7 * 86_400_000;
-	const thisWeek = $derived(sessions.filter((s) => Date.parse(s.startedAt) >= weekAgo).length);
+	// the calendar week from Monday, the same "this week" as Trends and the widget
+	const thisWeek = $derived(sessionsThisWeek(sessions));
 	const totalSec = $derived(sessions.reduce((a, s) => a + (sessionDurationSec(s) ?? 0), 0));
 	const totalVol = $derived(sessions.reduce((a, s) => a + sessionVolume(s), 0));
 	// hoursMinutes, not a hand-rolled floor/round pair: flooring the hours while
@@ -66,19 +79,30 @@
 	<div class="screen-body">
 		<div style="display:flex;align-items:flex-end;justify-content:space-between;padding:8px 20px 14px">
 			<div>
-				<div class="txt-sm" style="margin-bottom:2px">{sessions.length} sessions</div>
+				<div class="txt-sm" style="margin-bottom:2px">{#if loaded && !failed}{sessions.length} {sessions.length === 1 ? 'session' : 'sessions'}{:else}&nbsp;{/if}</div>
 				<h1 class="h-app" style="font-size:calc(var(--dt-base)*28/17)">History</h1>
 			</div>
-			<button class="icon-btn" onclick={() => goto('/')} aria-label="Home"><Icon name="back" size={18} /></button>
+			<button
+				class="icon-btn"
+				onclick={() => {
+					markNextNavBack(); // up to Home: it slides in from the left, like going back
+					goto('/');
+				}}
+				aria-label="Home"><Icon name="back" size={18} /></button
+			>
 		</div>
 
+		{#if failed}
+			<LoadFailed noun="workouts" onretry={load} />
+		{:else}
 		<div class="pad" style="margin-bottom:14px">
 			<div class="card card-pad" style="display:flex;justify-content:space-between">
 				<Kpi v={String(thisWeek)} l="this week" />
 				<span style="width:1px;background:var(--line)"></span>
-				<Kpi v={totalTime} l="time" mono />
+				<!-- every workout ever, unlike the first figure — the labels say so -->
+				<Kpi v={totalTime} l="time, all-time" mono />
 				<span style="width:1px;background:var(--line)"></span>
-				<Kpi v={volK(totalVol)} l="volume kg" mono />
+				<Kpi v={volK(totalVol)} l="kg, all-time" mono />
 			</div>
 		</div>
 
@@ -106,10 +130,10 @@
 							{#if adhoc}<span class="chip" style="font-size:calc(var(--dt-base)*10/17);padding:2px 7px">ad-hoc</span>{/if}
 						</div>
 						<div class="txt-sm mono" style="margin-top:3px">
-							{dayWithYear(s.startedAt)} · {hhmm(s.startedAt)} · {durationLabel(sessionDurationSec(s) ?? 0)}{#if s.gym} · {s.gym}{/if}
+							{dayWithYear(s.startedAt)} · {hhmm(s.startedAt)} · {durationLabel(sessionDurationSec(s) ?? 0)}{#if s.gym}{' '}· {s.gym}{/if}
 						</div>
 						<div style="display:flex;gap:12px;margin-top:7px;align-items:center">
-							<span class="txt-sm"><span class="num" style="color:var(--ink)">{sessionSetCount(s)}</span> sets</span>
+							<span class="txt-sm"><span class="num" style="color:var(--ink)">{sessionSetCount(s)}</span> {sessionSetCount(s) === 1 ? 'set' : 'sets'}</span>
 							<span class="txt-sm"><span class="num" style="color:var(--ink)">{volK(sessionVolume(s))}</span> kg vol</span>
 							{#if s.note}<span class="suggest" style="font-size:calc(var(--dt-base)*10.5/17)">{s.note}</span>{/if}
 						</div>
@@ -120,6 +144,7 @@
 				</button>
 			{/each}
 		</div>
+		{/if}
 	</div>
 </div>
 
@@ -128,6 +153,8 @@
 	<div class="split-aside-body">
 		{#if shown}
 			<SessionPreview session={shown} {byId} onopen={() => goto(`/history/${shown.id}`)} />
+		{:else if failed}
+			<div class="txt">Couldn’t load your workouts.</div>
 		{:else if loaded}
 			<div class="txt">No workouts logged yet — finish one and it'll show up here.</div>
 		{/if}

@@ -6,6 +6,8 @@ import type { BodyWeightEntry, Exercise, Settings, Template, WorkoutSession } fr
 import type { TextFileSaveResult } from '$lib/native';
 
 const exportMocks = vi.hoisted(() => ({ saveTextFile: vi.fn<(...args: string[]) => Promise<TextFileSaveResult>>() }));
+// the in-memory settings store the screens read; a restore must reload it
+const storeMocks = vi.hoisted(() => ({ load: vi.fn(async () => {}) }));
 
 // In-memory stand-in for the repository. Mirrors the real semantics the importer
 // depends on: addBodyWeight is a put (id-keyed), deleteBodyWeight hard-deletes, and
@@ -54,8 +56,20 @@ vi.mock('$lib/native', () => ({
 	saveTextFile: exportMocks.saveTextFile,
 	writeAutoBackup: async () => true
 }));
+vi.mock('$lib/stores/settings.svelte', () => ({ settings: { load: storeMocks.load } }));
 
-const { buildBackup, parseBackup, importBackup, exportJSON, exportCSV, replaceBackup, fileStamp, ReplaceIncompleteError } = await import('$lib/data');
+const {
+	buildBackup,
+	parseBackup,
+	importBackup,
+	exportJSON,
+	exportCSV,
+	replaceBackup,
+	fileStamp,
+	localDateTime,
+	restoredSettings,
+	ReplaceIncompleteError
+} = await import('$lib/data');
 
 const bw = (id: string, at: string, kg: number): BodyWeightEntry => ({ id, at, kg });
 const session = (id: string): WorkoutSession => ({
@@ -67,6 +81,7 @@ const session = (id: string): WorkoutSession => ({
 
 beforeEach(() => {
 	exportMocks.saveTextFile.mockReset().mockResolvedValue({ status: 'shared' });
+	storeMocks.load.mockClear();
 	const metadata = new Map([['buffy:lastBackup', '2026-01-01T00:00:00.000Z']]);
 	vi.stubGlobal('localStorage', {
 		getItem: (key: string) => metadata.get(key) ?? null,
@@ -103,6 +118,37 @@ describe('backup export outcomes', () => {
 		await exportCSV();
 		expect(exportMocks.saveTextFile.mock.calls[0][0]).toMatch(/^buffy-sessions-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.csv$/);
 		expect(exportMocks.saveTextFile.mock.calls[0][3]).toEqual({ keep: 'temporary' });
+	});
+
+	it('adds the device-time date as the LAST CSV column, leaving the UTC `date` first', async () => {
+		tables.exercises = [
+			{ id: 'x', name: 'Bench', equipment: 'barbell', primaryMuscles: [], secondaryMuscles: [], trackingType: 'weight_reps', loadType: 'total' } as Exercise
+		];
+		tables.sessions = [
+			{
+				...session('s1'),
+				startedAt: '2026-03-01T16:30:00.000Z',
+				exercises: [{ exerciseId: 'x', groupId: null, sets: [{ index: 0, completed: true, reps: 5, weight: 100 }] }]
+			} as WorkoutSession
+		];
+		await exportCSV();
+		const [header, row] = (exportMocks.saveTextFile.mock.calls[0][1] as string).split('\n');
+		const cols = header.split(',');
+		// every column a spreadsheet already reads keeps its position
+		expect(cols.slice(0, 13)).toEqual([
+			'date', 'workout', 'exercise', 'equipment', 'set', 'reps', 'weight_kg', 'per_side', 'duration_s', 'rest_s', 'volume_kg', 'gym', 'set_type'
+		]);
+		expect(cols[cols.length - 1]).toBe('date_local');
+		const cells = row.split(',');
+		expect(cells).toHaveLength(cols.length);
+		expect(cells[0]).toBe('2026-03-01T16:30:00.000Z');
+		expect(cells[cells.length - 1]).toBe(localDateTime('2026-03-01T16:30:00.000Z'));
+	});
+
+	it('formats the local date as "YYYY-MM-DD HH:MM" in device time', () => {
+		const d = new Date(2026, 0, 5, 7, 9, 30); // local 5 Jan 2026, 07:09
+		expect(localDateTime(d.toISOString())).toBe('2026-01-05 07:09');
+		expect(localDateTime('not a date')).toBe('');
 	});
 
 	it.each(['cancelled', 'download-started'] as const)('does not change the last completed export date for %s', async (status) => {
@@ -202,6 +248,78 @@ describe('a replace that fails after the old data was cleared', () => {
 		expect(noExport.message).not.toContain('safety backup');
 		expect(noExport.cause).toBeInstanceOf(Error);
 		write.mockRestore();
+	});
+});
+
+describe('a replace restores settings, but not this device’s own switches', () => {
+	const device = {
+		defaultRestSec: 90,
+		autoProgression: true,
+		hapticAtRestEnd: true,
+		cloudSyncEnabled: false,
+		writeToHealth: false,
+		readRecoveryFromHealth: true
+	} as unknown as Settings;
+	const fromFile = {
+		defaultRestSec: 150,
+		autoProgression: false,
+		hapticAtRestEnd: false,
+		trackRpe: true,
+		maxHr: 188,
+		cloudSyncEnabled: true,
+		writeToHealth: true,
+		readRecoveryFromHealth: false
+	} as unknown as Settings;
+	const backupWith = (settings: Settings) => ({
+		app: 'buffy' as const,
+		version: 1 as const,
+		exportedAt: 'x',
+		exercises: [],
+		templates: [],
+		sessions: [session('restored')],
+		settings
+	});
+
+	it('keeps iCloud sync and the Health switches as they are on this device', async () => {
+		tables.settings = { ...device };
+		await importBackup(backupWith(fromFile), 'replace');
+		// a backup taken with sync on must not turn it on: the next sync would pull the
+		// wiped data straight back
+		expect(tables.settings.cloudSyncEnabled).toBe(false);
+		expect(tables.settings.writeToHealth).toBe(false);
+		expect(tables.settings.readRecoveryFromHealth).toBe(true);
+		// everything else is the backup's
+		expect(tables.settings).toMatchObject({ defaultRestSec: 150, autoProgression: false, hapticAtRestEnd: false, trackRpe: true, maxHr: 188 });
+	});
+
+	it('reloads the in-memory settings store after the replace', async () => {
+		tables.settings = { ...device };
+		await replaceBackup(backupWith(fromFile), false);
+		expect(storeMocks.load).toHaveBeenCalledOnce();
+	});
+
+	it('a failed store reload does not turn a finished restore into a failed one', async () => {
+		storeMocks.load.mockRejectedValueOnce(new Error('read failed'));
+		await expect(replaceBackup(backupWith(fromFile), false)).resolves.toMatchObject({ status: 'replaced' });
+		expect(tables.sessions.map((s) => s.id)).toEqual(['restored']);
+	});
+
+	it('a merge leaves settings alone', async () => {
+		tables.settings = { ...device };
+		await importBackup(backupWith(fromFile), 'merge');
+		expect(tables.settings).toEqual(device);
+	});
+
+	it('a backup without a settings object leaves them alone', async () => {
+		tables.settings = { ...device };
+		await importBackup({ ...backupWith(fromFile), settings: undefined as unknown as Settings }, 'replace');
+		expect(tables.settings).toEqual(device);
+	});
+
+	it('restoredSettings copies exactly the three device switches', () => {
+		const next = restoredSettings(fromFile, device);
+		expect(next).toEqual({ ...fromFile, cloudSyncEnabled: false, writeToHealth: false, readRecoveryFromHealth: true });
+		expect(fromFile.cloudSyncEnabled).toBe(true); // inputs untouched
 	});
 });
 

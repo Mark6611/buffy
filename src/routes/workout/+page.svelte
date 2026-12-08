@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { flushSync, onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { workout } from '$lib/stores/workout.svelte';
 	import { suggestionLastLabel, suggestionTargetLabel, suggestionVerdict } from '$lib/progression';
-	import { mmss, parseMmss } from '$lib/format';
+	import { countOf, durationLabel, elapsedClock, mmss, parseMmss } from '$lib/format';
 	import { cardioSplit500Sec } from '$lib/compute';
 	import Button from '$lib/components/Button.svelte';
 	import { platesPerSide, formatPerSide } from '$lib/plates';
@@ -37,11 +37,16 @@
 	import { setNames } from '$lib/setKind';
 	import { plannedSetLabel } from '$lib/workoutNow';
 	import { holdsRest, restsMidRound } from '$lib/workoutOrder';
+	import { clockAt, endQuestion, untickedInStarted, type EndQuestion } from '$lib/finishCheck';
+	import { backdropOut, dialogFocus, sheetDrag, sheetOut } from '$lib/sheet';
+	import { markNextNavBack } from '$lib/navMotion';
 	import { loadKnownGyms } from '$lib/gymList';
 	import { normalizeGym, sameGym, type KnownGym } from '$lib/gyms';
 	import WorkoutNow from '$lib/components/WorkoutNow.svelte';
 	import { isShown } from '$lib/split';
 	import { nextTargetLabel, type HistoryScope } from '$lib/exerciseHistory';
+	import { spotifyLink } from '$lib/spotify';
+	import { confirmSheet } from '$lib/stores/confirm.svelte';
 
 	// ── Exercise history: the left half of the unfolded iPhone Duo, a sheet anywhere
 	// else (see "DUO SPLIT" in app.css). Finished sessions are read once on mount; the
@@ -129,6 +134,11 @@
 	let gymBusy = $state(false);
 	let gymOpener: HTMLElement | null = null;
 	const showGymRow = $derived(workout.session?.gym ? true : gyms.length > 0);
+
+	// ── Music: the Spotify link from Settings → Music, opened in the Spotify app. Read
+	// back through spotifyLink so only a Spotify link can ever be opened from here (the
+	// setting also arrives from backup files). Not set → no row.
+	const musicUrl = $derived(spotifyLink(settings.current.spotifyUrl));
 	function openGymSheet(e: MouseEvent) {
 		gymOpener = e.currentTarget as HTMLElement;
 		gymDraft = workout.session?.gym ?? '';
@@ -215,7 +225,10 @@
 
 	const fullSyncCost = $derived.by(() => {
 		const d = syncPrompt?.diff;
-		if (!d || (!d.droppedExercises && !d.droppedSets)) return '';
+		if (!d) return '';
+		if (!d.droppedExercises) {
+			if (!d.droppedSets) return '';
+		}
 		const ex = d.droppedExercises === 1 ? '1 exercise' : `${d.droppedExercises} exercises`;
 		const sets = d.droppedSets === 1 ? '1 set' : `${d.droppedSets} sets`;
 		return d.droppedExercises
@@ -240,28 +253,106 @@
 		return '';
 	});
 
+	// "When did you finish?" — asked when the workout was left running for hours after
+	// its last set ($lib/finishCheck endQuestion). Resolves to the time to end at,
+	// undefined for now, null to cancel. `at` null: the last set's time is unknown (a
+	// workout from an older build) — then it can only warn that ending now saves every
+	// hour it has been open. `afterBreak`: a set was just ticked after the gap, so `at`
+	// is the last set BEFORE it.
+	let endAsk = $state<{ at: number | null; afterBreak: boolean; hours: number; open: string } | null>(null);
+	let endResolve: ((v: number | undefined | null) => void) | null = null;
+	function askEndTime(q: NonNullable<EndQuestion>, startedAtMs: number): Promise<number | undefined | null> {
+		endAsk = {
+			at: q.kind === 'lastSet' ? q.at : null,
+			afterBreak: q.kind === 'lastSet' ? q.afterBreak : false,
+			hours: Math.round((Date.now() - startedAtMs) / 3_600_000),
+			open: durationLabel((Date.now() - startedAtMs) / 1000) // "3 hr 31 min", as History says it
+		};
+		return new Promise((resolve) => (endResolve = resolve));
+	}
+	function answerEnd(v: number | undefined | null) {
+		endAsk = null;
+		endResolve?.(v);
+		endResolve = null;
+	}
+
 	async function finish() {
 		if (finishing) return; // double-tap would double-write Health + race two syncs
+		if (endAsk) return; // already asking when the workout ended
+		// Two questions can follow each other (unticked sets, then the end time): each
+		// sheet hands focus back to what opened IT, and the second was opened by the first,
+		// gone by then. On "keep going", focus goes back to Finish itself.
+		const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		const backToOpener = () => void tick().then(() => opener?.isConnected && opener.focus({ preventScroll: true }));
+		const live = workout.session;
+		// A set done but not ticked — the last one, typically — is not saved. Ask, rather
+		// than drop it silently; exercises never started and skipped warm-ups don't count.
+		const unticked = live ? untickedInStarted(live.exercises) : 0;
+		if (unticked > 0) {
+			const sets = unticked === 1 ? '1 set isn’t ticked' : `${unticked} sets aren’t ticked`;
+			const ok = await confirmSheet.ask({
+				title: 'Finish with sets unticked?',
+				message: `${sets} in exercises you started. Unticked sets aren’t saved.`,
+				confirm: 'Finish anyway',
+				cancel: 'Keep going'
+			});
+			if (!ok) return;
+		}
+		let endedAtMs: number | undefined;
+		if (live) {
+			const startedAtMs = Date.parse(live.startedAt);
+			const anySetLogged = live.exercises.some((le) => le.sets.some((set) => set.completed));
+			const question = endQuestion(
+				{
+					lastSetAtMs: workout.lastSetAtMs,
+					idleFromMs: workout.idleFromMs,
+					resumedAtMs: workout.resumedAtMs,
+					lastSetUnknown: workout.lastSetUnknown,
+					startedAtMs,
+					anySetLogged
+				},
+				Date.now()
+			);
+			if (question) {
+				const choice = await askEndTime(question, startedAtMs);
+				if (choice === null) {
+					backToOpener();
+					return;
+				}
+				endedAtMs = choice;
+			}
+		}
 		finishing = true;
 		finishError = '';
+		// Once the workout is saved, any later failure must not strand the user on an
+		// empty /workout with "couldn't save" (the session is already gone): go to it.
+		let savedId: string | null = null;
 		try {
 			const wasTemplateSourced = workout.session?.sourceTemplateId ?? null;
-			const res = await workout.finish();
+			const res = await workout.finish(endedAtMs);
 			if (res.status === 'empty') {
-				goto('/');
+				goto('/', { replaceState: true });
 				return;
 			}
 			if (res.status === 'nothing-logged') {
 				// The store deliberately kept the workout alive here: discarding it also
 				// takes the session note and the resume snapshot, and Finish used to do
 				// that with no message at all.
-				if (confirm('No sets are marked complete, so nothing will be saved. Discard this workout?')) {
+				const discard = await confirmSheet.ask({
+					title: 'Discard this workout?',
+					message: 'No sets are marked complete, so nothing will be saved.',
+					confirm: 'Discard workout',
+					cancel: 'Keep going',
+					destructive: true
+				});
+				if (discard && workout.session === live) {
 					workout.cancel();
-					goto('/');
+					goto('/', { replaceState: true });
 				}
 				return;
 			}
 			const id = res.id;
+			savedId = id;
 			void autoBackup(); // native: snapshot all data to Documents after a logged workout
 			void refreshWidget();
 			if (!settings.loaded) await settings.load(); // e.g. quick-log never loads settings itself
@@ -286,14 +377,14 @@
 			}
 			if (!saved) {
 				triggerCloudSync();
-				goto(`/history/${id}`);
+				goto(`/history/${id}`, { replaceState: true });
 				return;
 			}
 			if (wasTemplateSourced) {
 				const tpl = await repo.getTemplate(wasTemplateSourced);
 				if (!tpl) {
 					triggerCloudSync();
-					goto(`/history/${id}`); // source template was deleted mid-workout — nothing to sync
+					goto(`/history/${id}`, { replaceState: true }); // source template was deleted mid-workout — nothing to sync
 					return;
 				}
 				const exById = new Map((await repo.listExercises()).map((e) => [e.id, e]));
@@ -302,7 +393,7 @@
 					// You did exactly what the template says — there is nothing to offer,
 					// and asking anyway is what turned this sheet into a nag.
 					triggerCloudSync();
-					goto(`/history/${id}`);
+					goto(`/history/${id}`, { replaceState: true });
 					return;
 				}
 				syncPrompt = { savedId: id, session: saved, template: tpl, diff };
@@ -311,6 +402,12 @@
 				syncPrompt = { savedId: id, session: saved, template: null, diff: null };
 			}
 		} catch (e) {
+			if (savedId) {
+				// saved; something after it (a read for the template offer) failed
+				triggerCloudSync();
+				goto(`/history/${savedId}`, { replaceState: true });
+				return;
+			}
 			// The store builds the finished record on a snapshot and only clears the live
 			// session AFTER the write resolves, so a failure here (storage full / WebKit
 			// eviction) has cost the user nothing — say so, because the only other signal
@@ -344,7 +441,9 @@
 		syncPrompt = null;
 		fork = null;
 		triggerCloudSync();
-		goto(`/history/${id}`);
+		// replace the spent /workout entry: Back from the summary used to land on a blank
+		// workout screen easing in, which then bounced to Home
+		goto(`/history/${id}`, { replaceState: true });
 	}
 	async function chooseTemplateSync(mode: 'full' | 'weightsOnly' | 'none') {
 		if (syncPrompt?.template && mode !== 'none') {
@@ -445,7 +544,17 @@
 				const repo = getRepository();
 				const exById = new Map((await repo.listExercises()).map((e) => [e.id, e]));
 				const session = $state.snapshot(syncPrompt.session);
-				await repo.upsertTemplate(buildTemplateFromSession(session, exById, newTemplateName.trim() || 'New Template'));
+				const made = buildTemplateFromSession(session, exById, newTemplateName.trim() || 'New Template');
+				await repo.upsertTemplate(made);
+				// The workout now belongs to the template it became (as the fork path does):
+				// otherwise the new template said "Not trained yet" and its history left out
+				// the very workout it was made from. Best effort, re-read first.
+				try {
+					const fresh = await repo.getSession(syncPrompt.savedId);
+					if (fresh) await repo.upsertSession({ ...fresh, sourceTemplateId: made.id, title: made.name });
+				} catch {
+					/* the template exists; only this workout's attribution was not moved */
+				}
 			} catch (e) {
 				syncError = e instanceof Error ? e.message : 'Could not save the template.';
 				return; // sheet stays up (and dismissable) for retry
@@ -455,50 +564,90 @@
 		}
 		finalizeSync();
 	}
-	// the sync sheet is modal — move focus into it so VoiceOver/keyboard land inside
-	function autofocusNode(n: HTMLElement) {
-		n.focus();
+	// Escape / a drag on the grabber close a sheet the same way its backdrop does —
+	// never while it is busy writing.
+	function closeGymIfIdle() {
+		if (!gymBusy) closeGymSheet();
+	}
+	function dismissSyncIfIdle() {
+		if (!syncBusy) finalizeSync();
 	}
 	// The chevron MINIMIZES: the workout keeps running (the store is a singleton and
 	// its resume snapshot stays current), and home shows a resume bar to get back in.
 	// Discarding is a separate, explicit action at the bottom of the screen — it used
 	// to be what this button did, which is why the glyph promised something else.
 	function minimize() {
+		markNextNavBack(); // down to Home: it slides in from the left, like going back
 		goto('/');
 	}
-	function discardWorkout() {
-		if (confirm('Discard this workout? Nothing will be saved.')) {
+	async function discardWorkout() {
+		const live = workout.session;
+		const ok = await confirmSheet.ask({
+			title: 'Discard this workout?',
+			message: 'Nothing in it will be saved.',
+			confirm: 'Discard workout',
+			cancel: 'Keep going',
+			destructive: true
+		});
+		if (ok && workout.session === live) {
 			workout.cancel();
-			goto('/');
+			goto('/', { replaceState: true });
 		}
 	}
 	// Removing the last set is normally the intended one-tap "abandon this set", so it
 	// stays unconfirmed — but once that set is LOGGED it's real data with no undo, and
 	// the exercise-level delete right next to it has confirmed all along.
-	function removeLastSet(exIndex: number) {
+	// Each question below names what it acts on, and acts on that same thing after the
+	// answer — found again by identity: the list may have moved while the sheet was up
+	// (a Lock Screen "Done" replayed on return).
+	async function removeLastSet(exIndex: number) {
 		const le = workout.session?.exercises[exIndex];
-		const last = le?.sets.at(-1);
+		const last = le ? le.sets[le.sets.length - 1] : undefined;
 		const name = workout.meta[exIndex]?.name ?? 'this exercise';
 		// named as the screen names it: "Set 3", not its row number among the warm-ups
-		const which = (le ? setNames(le.sets).at(-1)?.name : undefined) ?? 'last set';
-		if (last?.completed && !confirm(`Delete the logged ${which.toLowerCase()} of ${name}?`)) return;
-		workout.removeSet(exIndex);
+		const names = le ? setNames(le.sets) : [];
+		const which = names[names.length - 1]?.name ?? 'Last set';
+		if (last?.completed) {
+			const ok = await confirmSheet.ask({
+				title: `Delete ${which}?`,
+				message: `It’s logged for ${name}, and this can’t be undone.`,
+				confirm: 'Delete set',
+				destructive: true
+			});
+			if (!ok) return;
+		}
+		const at = le ? (workout.session?.exercises.indexOf(le) ?? -1) : -1;
+		// still the last set of the same exercise, or nothing happens
+		if (at >= 0 && le && le.sets[le.sets.length - 1] === last) workout.removeSet(at);
 	}
-	function removeExercise(exIndex: number) {
+	async function removeExercise(exIndex: number) {
 		const le = workout.session?.exercises[exIndex];
 		const hasLoggedSets = !!le?.sets.some((s) => s.completed);
 		const name = workout.meta[exIndex]?.name ?? 'this exercise';
-		const msg = hasLoggedSets
-			? `Remove ${name}? Sets you've already logged for it will be lost.`
-			: `Remove ${name} from this workout?`;
-		if (confirm(msg)) workout.removeExercise(exIndex);
+		const ok = await confirmSheet.ask({
+			title: `Remove ${name}?`,
+			message: hasLoggedSets ? 'Sets you’ve already logged for it will be lost.' : 'It comes out of this workout.',
+			confirm: 'Remove',
+			destructive: true
+		});
+		const at = ok && le ? (workout.session?.exercises.indexOf(le) ?? -1) : -1;
+		if (at >= 0) workout.removeExercise(at);
 	}
-	function swapExercise(exIndex: number) {
+	async function swapExercise(exIndex: number) {
 		const le = workout.session?.exercises[exIndex];
 		const hasLoggedSets = !!le?.sets.some((s) => s.completed);
 		const name = workout.meta[exIndex]?.name ?? 'this exercise';
-		if (hasLoggedSets && !confirm(`Swap ${name}? Sets you've already logged for it will be lost.`)) return;
-		goto(`/picker?to=workout&swap=${exIndex}`);
+		if (hasLoggedSets) {
+			const ok = await confirmSheet.ask({
+				title: `Swap ${name}?`,
+				message: 'Sets you’ve already logged for it will be lost.',
+				confirm: 'Swap',
+				destructive: true
+			});
+			if (!ok) return;
+		}
+		const at = le ? (workout.session?.exercises.indexOf(le) ?? -1) : -1;
+		if (at >= 0) goto(`/picker?to=workout&swap=${at}`);
 	}
 
 	// Swipeable exercise-header rows: opening one closes any other that's open.
@@ -517,6 +666,143 @@
 		});
 	}
 
+	/**
+	 * Tick a set without the page moving under the thumb. Logging B's first set moves the
+	 * rest banner from under A to under B: A's banner unmounting pulled B's table up by
+	 * the banner's height (~100pt) mid-tap. Measure the row before, put it back after.
+	 */
+	// Blank space above the list that holds a tapped row in place when the scroller can't:
+	// with the list at its top, the rest banner leaving the space ABOVE the row (the next
+	// exercise begins, mid-superset, nothing to rest for) pulled the row ~120pt up under
+	// the thumb — seen in the iOS simulator; scrollTop cannot go below 0 to make up for it.
+	// Given back two ways: on a touch while scrolled, invisibly (the spacer and scrollTop
+	// shrink together); and a moment after the thumb lifts, as a glide — a touch freezes
+	// the glide where it is, so nothing moves under a finger.
+	let keepPlaceTop = $state(0);
+	let bodyEl = $state<HTMLElement>();
+	let keepEl = $state<HTMLElement>();
+	const KEEP_PLACE_HOLD_MS = 800;
+	let keepTimer: ReturnType<typeof setTimeout> | null = null;
+	let keepAnim: Animation | null = null;
+	// A finger is on the list. Not ended by pointercancel: iOS cancels the pointer the
+	// moment it turns the touch into a pan, with the finger still down (and maybe still).
+	let keepTouching = false;
+	function scheduleKeepPlaceRelease() {
+		if (keepTimer) clearTimeout(keepTimer);
+		keepTimer = keepPlaceTop > 0 ? setTimeout(releaseKeepPlace, KEEP_PLACE_HOLD_MS) : null;
+	}
+	function releaseKeepPlace() {
+		keepTimer = null;
+		if (keepAnim) return;
+		// a finger still down (held still mid-drag sends no scroll events): nothing moves under it
+		if (keepTouching) {
+			scheduleKeepPlaceRelease();
+			return;
+		}
+		// what a scroll since the tap has put above the screen goes invisibly (the spacer
+		// and scrollTop shrink together); only what still shows glides
+		absorbKeepPlace();
+		const el = keepEl;
+		const from = keepPlaceTop;
+		if (!(from > 0)) return;
+		const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		if (!el || still || typeof el.animate !== 'function') {
+			keepPlaceTop = 0;
+			return;
+		}
+		keepAnim = el.animate([{ height: `${from}px` }, { height: '0px' }], {
+			duration: 260,
+			easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
+			fill: 'forwards'
+		});
+		keepAnim.onfinish = () => {
+			keepAnim = null;
+			flushSync(() => (keepPlaceTop = 0));
+		};
+	}
+	function holdKeepPlace() {
+		if (keepTimer) clearTimeout(keepTimer);
+		keepTimer = null;
+		if (keepAnim && keepEl) {
+			const h = keepEl.getBoundingClientRect().height;
+			keepAnim.cancel();
+			keepAnim = null;
+			flushSync(() => (keepPlaceTop = h));
+		}
+	}
+	async function toggleKeepingPlace(exIndex: number, set: number, el: HTMLElement) {
+		const scroller = el.closest<HTMLElement>('.screen-body');
+		const before = el.getBoundingClientRect().top;
+		workout.toggleSet(exIndex, set);
+		await tick();
+		if (!scroller) return;
+		if (!el.isConnected) return;
+		let shift = el.getBoundingClientRect().top - before;
+		if (Math.abs(shift) <= 1) return;
+		// content above grew: hand back spacer from an earlier tap first
+		if (shift > 0 && keepPlaceTop > 0) {
+			const take = Math.min(keepPlaceTop, shift);
+			const top = scroller.scrollTop;
+			flushSync(() => (keepPlaceTop -= take));
+			scroller.scrollTop = top; // a shorter list may have clamped it
+			shift -= take;
+		}
+		const from = scroller.scrollTop;
+		scroller.scrollTop = from + shift;
+		// what the scroller could not take (it is at its top) the spacer holds
+		const left = shift - (scroller.scrollTop - from);
+		if (left < -1) flushSync(() => (keepPlaceTop += -left));
+		scheduleKeepPlaceRelease();
+	}
+	function absorbKeepPlace() {
+		if (!bodyEl) return;
+		const top = bodyEl.scrollTop;
+		const give = Math.min(keepPlaceTop, top);
+		if (!(give > 0)) return;
+		flushSync(() => (keepPlaceTop -= give));
+		// set, not -=: near the end of the list the shorter content has already clamped it
+		bodyEl.scrollTop = top - give;
+	}
+	// any touch on the list, before it scrolls or taps (passive: never delays the gesture)
+	$effect(() => {
+		const el = bodyEl;
+		if (!el) return;
+		const down = () => {
+			keepTouching = true;
+			holdKeepPlace();
+			absorbKeepPlace();
+		};
+		// the end of the touch, wherever the finger lifted (on the window: a drag can end off the list)
+		const up = () => {
+			keepTouching = false;
+			scheduleKeepPlaceRelease();
+		};
+		const touchUp = (e: TouchEvent) => {
+			if (!e.touches || e.touches.length === 0) up();
+		};
+		// still moving (a fling after the thumb lifted): give nothing back until it settles
+		const scrolled = () => {
+			if (keepTimer) scheduleKeepPlaceRelease();
+		};
+		el.addEventListener('pointerdown', down, { passive: true });
+		el.addEventListener('pointercancel', scheduleKeepPlaceRelease, { passive: true });
+		el.addEventListener('scroll', scrolled, { passive: true });
+		window.addEventListener('pointerup', up, { passive: true });
+		window.addEventListener('touchend', touchUp, { passive: true });
+		window.addEventListener('touchcancel', touchUp, { passive: true });
+		return () => {
+			el.removeEventListener('pointerdown', down);
+			el.removeEventListener('pointercancel', scheduleKeepPlaceRelease);
+			el.removeEventListener('scroll', scrolled);
+			window.removeEventListener('pointerup', up);
+			window.removeEventListener('touchend', touchUp);
+			window.removeEventListener('touchcancel', touchUp);
+			keepTouching = false;
+			if (keepTimer) clearTimeout(keepTimer);
+			keepAnim?.cancel();
+		};
+	});
+
 	// Swipe-left-to-delete on SET rows. Rows are real <tr>s inside the sets
 	// table, so the div-based SwipeActions can't wrap them — instead this is the
 	// iOS full-swipe pattern: drag past the threshold and release to delete (the
@@ -527,6 +813,9 @@
 	let setDragStart: { x: number; y: number; intent: boolean } | null = null;
 	function setRowPointerDown(ex: number, set: number, e: PointerEvent) {
 		if ((e.target as HTMLElement).closest('input, button')) return;
+		// the last set can't be deleted (Remove is disabled then too): don't let it turn red,
+		// ask, buzz — and then do nothing
+		if ((workout.session?.exercises[ex]?.sets.length ?? 0) <= 1) return;
 		setDragStart = { x: e.clientX, y: e.clientY, intent: false };
 		setDrag = { ex, set, x: 0, armed: false };
 	}
@@ -550,21 +839,58 @@
 			}
 		}
 		const x = Math.max(-120, Math.min(0, dx));
-		setDrag = { ...setDrag, x, armed: x < SET_DELETE_AT };
+		const armed = x < SET_DELETE_AT;
+		// the tick comes the moment the row turns red, as on iOS — not after letting go
+		if (armed && !setDrag.armed) void haptic('light');
+		setDrag = { ...setDrag, x, armed };
 	}
-	function setRowPointerUp(e: PointerEvent) {
+	async function setRowPointerUp(e: PointerEvent) {
 		if (!setDrag) return;
 		const el = e.currentTarget as HTMLElement;
 		if (el.hasPointerCapture?.(e.pointerId)) el.releasePointerCapture(e.pointerId);
 		if (setDragStart?.intent && setDrag.x < SET_DELETE_AT) {
-			const { ex, set } = setDrag;
+			const { ex, x } = setDrag;
+			let set = setDrag.set;
 			// same rule as the Remove button: a logged set is data, not a plan
 			const target = workout.session?.exercises[ex]?.sets[set];
 			const sets = workout.session?.exercises[ex]?.sets ?? [];
 			const which = setNames(sets)[set]?.name ?? `Set ${set + 1}`;
-			if (!target?.completed || confirm(`Delete logged ${which.toLowerCase()}?`)) {
-				void haptic('light');
-				workout.removeSetAt(ex, set);
+			let go = true;
+			if (target?.completed) {
+				// the row waits where it was pushed, red, while the question is up
+				setDragStart = null;
+				go = await confirmSheet.ask({
+					title: `Delete ${which}?`,
+					message: `It’s logged for ${workout.meta[ex]?.name ?? 'this exercise'}, and this can’t be undone.`,
+					confirm: 'Delete set',
+					destructive: true
+				});
+				set = workout.session?.exercises[ex]?.sets.indexOf(target) ?? -1;
+				if (set < 0) go = false;
+			}
+			if (go) {
+				setDragStart = null;
+				// the row leaves the way it was pushed, then the set goes (fade only with
+				// Reduce Motion — this is a Web Animation, out of reach of the CSS query)
+				const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+				const frames = reduce
+					? [{ opacity: 1 }, { opacity: 0 }]
+					: [{ transform: `translateX(${x}px)`, opacity: 1 }, { transform: 'translateX(-100%)', opacity: 0 }];
+				let anim: Animation | null = null;
+				const done = async () => {
+					setDrag = null;
+					workout.removeSetAt(ex, set);
+					await tick();
+					// still here (the store refused): undo the fade rather than leave it hidden
+					if (el.isConnected) anim?.cancel();
+				};
+				try {
+					anim = el.animate(frames, { duration: reduce ? 140 : 180, easing: 'ease-in', fill: 'forwards' });
+					anim.finished.then(done, done);
+				} catch {
+					void done();
+				}
+				return;
 			}
 		}
 		setDrag = null;
@@ -639,7 +965,7 @@
 		<!-- every pending set gets its own seed input, set 1 included: its rest is the
 		     one the timer uses most, and toggleSet reads plannedRest[ex][0] for it.
 		     Except mid-round in a superset: no rest there, the round's is on its last exercise. -->
-		{#if set.completed}{set.restTakenSec != null ? mmss(set.restTakenSec) : '—'}{:else if midRound(exIndex, s)}<span class="rest-none" style="width:66px"><span aria-hidden="true">—</span><span class="sr-only">{name}: no rest of its own, the round's rest is on the superset's last exercise</span></span>{:else}<input class="inp rest-inp" type="text" aria-label="{name} planned rest" value={mmss(workout.plannedRest[exIndex]?.[s] ?? 0)} onchange={(e) => workout.setPlannedRest(exIndex, s, parseMmss(e.currentTarget.value))} />{/if}
+		{#if set.completed}{set.restTakenSec != null ? mmss(set.restTakenSec) : '—'}{:else if midRound(exIndex, s)}<span class="rest-none"><span aria-hidden="true">—</span><span class="sr-only">{name}: no rest of its own, the round's rest is on the superset's last exercise</span></span>{:else}<input class="inp rest-inp" type="text" aria-label="{name} planned rest" onfocus={selectOnFocus} value={mmss(workout.plannedRest[exIndex]?.[s] ?? 0)} onchange={(e) => workout.setPlannedRest(exIndex, s, parseMmss(e.currentTarget.value))} />{/if}
 	</td>
 {/snippet}
 
@@ -652,7 +978,7 @@
 			<div style="text-align:center">
 				<div style="font-size:calc(var(--dt-base)*15/17);font-weight:600;letter-spacing:-0.2px">{workout.session.title}</div>
 				<div class="mono txt-sm" style="margin-top:1px">
-					{mmss(workout.elapsedSec)} · {workout.exerciseCount
+					{elapsedClock(workout.elapsedSec)} · {workout.exerciseCount
 						? `${workout.activeEx + 1}/${workout.exerciseCount}`
 						: 'no exercises'}
 					<!-- the rest banner lives inside one exercise block and scrolls away with
@@ -666,7 +992,8 @@
 			<div class="txt-sm" style="padding:0 16px 8px;color:var(--warn)">{finishError}</div>
 		{/if}
 
-		<div class="screen-body">
+		<div class="screen-body" bind:this={bodyEl}>
+			{#if keepPlaceTop > 0}<div aria-hidden="true" class="keep-place" bind:this={keepEl} style="height:{keepPlaceTop}px"></div>{/if}
 			<div class="pad" style="padding-bottom:40px">
 				{#if showGymRow}
 					<button class="gym-row" type="button" onclick={openGymSheet} aria-label={workout.session.gym ? `Gym: ${workout.session.gym}. Change gym` : 'Set the gym for this workout'}>
@@ -674,6 +1001,15 @@
 						<span class="gym-row-name">{workout.session.gym ?? 'No gym set'}</span>
 						<span class="gym-row-act">Change</span>
 					</button>
+				{/if}
+				{#if musicUrl}
+					<!-- target=_blank: in the app Capacitor hands it to iOS (UIApplication.open), so
+					     the Spotify app opens and the workout stays put; on the web, a new tab -->
+					<a class="music-row" href={musicUrl} target="_blank" rel="noopener noreferrer">
+						<Icon name="music" size={15} color="var(--ink-3)" />
+						<span class="music-row-name">Play on Spotify</span>
+						<Icon name="external" size={15} color="var(--accent-ink)" />
+					</a>
 				{/if}
 				<!-- keyed by object identity: the store splices on delete, so an index key
 				     would hand row N's SwipeActions (open/drag state) to the row shifting
@@ -697,7 +1033,7 @@
 									<div class="ex-title">
 										<div class="ex-name">{ex?.name}</div>
 										<div class="ex-meta">
-											{workCount} {workCount === 1 ? 'set' : 'sets'}{#if warmCount} + {warmCount} warm-up{/if}{#if tt === 'weight_reps' && !bw} · target {ex?.defaultTargetReps} reps{/if}
+											{countOf(workCount, 'set')}{#if warmCount}{' '}+ {countOf(warmCount, 'warm-up')}{/if}{#if tt === 'weight_reps' && !bw}{' '}· target {ex?.defaultTargetReps} reps{/if}
 											{#if tt === 'time_hold'}<span class="tt-badge" style="margin-left:6px">time-hold</span>{/if}
 											{#if tt === 'cardio'}<span class="tt-badge" style="margin-left:6px">cardio · log-only</span>{/if}
 											{#if bw}<span class="tt-badge" style="margin-left:6px">bodyweight</span>{/if}
@@ -760,11 +1096,14 @@
 								{:else if tt === 'time_hold'}
 									<tr><th scope="col" class="c" style="width:34px"></th><th scope="col" class="l" style="width:38px">Set</th><th scope="col">Rest</th><th scope="col">Hold</th></tr>
 								{:else}
-									<tr><th scope="col" class="c" style="width:34px"></th><th scope="col" class="l" style="width:38px">Set</th><th scope="col">Rest</th><th scope="col">Reps</th>{#if !bw}<th scope="col" style="width:{perSide ? 74 : 58}px">kg{#if perSide}<span class="col-x2"> ×2</span>{/if}</th>{/if}{#if settings.current.trackRpe}<th scope="col" style="width:44px">RPE</th>{/if}</tr>
+									<tr><th scope="col" class="c" style="width:34px"></th><th scope="col" class="l" style="width:38px">Set</th><th scope="col">Rest</th><th scope="col">Reps</th>{#if !bw}<th scope="col" style="width:{perSide ? 74 : 58}px">kg{#if perSide}<span class="col-x2">&nbsp;×2</span>{/if}</th>{/if}{#if settings.current.trackRpe}<th scope="col" style="width:44px">RPE</th>{/if}</tr>
 								{/if}
 							</thead>
 							<tbody>
-								{#each le.sets as set, s (s)}
+								<!-- keyed by the set itself, like the exercise blocks: keyed by index, a
+								     swipe-deleted row slid back into place wearing the NEXT set's numbers
+								     while the last row vanished -->
+								{#each le.sets as set, s (set)}
 									{@const isActive = exIndex === workout.activeEx && s === workout.activeSet && !set.completed}
 									<tr
 										class={set.completed ? 'row-done' : isActive ? 'row-active' : ''}
@@ -775,7 +1114,7 @@
 										onpointercancel={setRowPointerCancel}
 									>
 										<td class="c">
-											<button class="setcheck {set.completed ? 'done' : ''}" onclick={() => { spread = null; workout.toggleSet(exIndex, s); }} role="checkbox" aria-checked={set.completed} aria-label="{names[s]?.name ?? `Set ${s + 1}`} of {ex?.name} complete">
+											<button class="setcheck {set.completed ? 'done' : ''}" onclick={(e) => { spread = null; void toggleKeepingPlace(exIndex, s, e.currentTarget); }} role="checkbox" aria-checked={set.completed} aria-label="{names[s]?.name ?? `Set ${s + 1}`} of {ex?.name} complete">
 												{#if set.completed}<Icon name="check" size={14} sw={2.6} color="#fff" />{/if}
 											</button>
 										</td>
@@ -783,24 +1122,24 @@
 
 										{#if tt === 'cardio'}
 											{#if cardioDist}
-												<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} time" value={mmss(set.timeSec ?? 0)} onchange={(e) => { set.timeSec = parseMmss(e.currentTarget.value); offerSpread(exIndex, s, 'timeSec', mmss(set.timeSec ?? 0)); }} /></td>
+												<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} time" value={mmss(set.timeSec ?? 0)} onfocus={selectOnFocus} onchange={(e) => { set.timeSec = parseMmss(e.currentTarget.value); offerSpread(exIndex, s, 'timeSec', mmss(set.timeSec ?? 0)); }} /></td>
 												<td><input class="inp" type="number" inputmode="numeric" aria-label="{names[s]?.name ?? `Set ${s + 1}`} meters" value={set.distanceMeters ?? ''} oninput={(e) => (set.distanceMeters = numOrUndef(e.currentTarget.value))} /></td>
 												<td class="muted">{cardioSplit500Sec(set) != null ? mmss(cardioSplit500Sec(set)!) : '—'}</td>
 											{:else}
-												<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} time" value={mmss(set.timeSec ?? 0)} onchange={(e) => { set.timeSec = parseMmss(e.currentTarget.value); offerSpread(exIndex, s, 'timeSec', mmss(set.timeSec ?? 0)); }} /></td>
+												<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} time" value={mmss(set.timeSec ?? 0)} onfocus={selectOnFocus} onchange={(e) => { set.timeSec = parseMmss(e.currentTarget.value); offerSpread(exIndex, s, 'timeSec', mmss(set.timeSec ?? 0)); }} /></td>
 												<td><input class="inp" type="number" aria-label="{names[s]?.name ?? `Set ${s + 1}`} incline" value={set.incline ?? ''} oninput={(e) => (set.incline = numOrUndef(e.currentTarget.value))} /></td>
 												<td><input class="inp" type="number" aria-label="{names[s]?.name ?? `Set ${s + 1}`} speed" value={set.speed ?? ''} oninput={(e) => (set.speed = numOrUndef(e.currentTarget.value))} /></td>
 											{/if}
 										{:else if tt === 'time_hold'}
 											{@render restCell(exIndex, s, set, names[s]?.name ?? `Set ${s + 1}`)}
-											<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} hold time" value={mmss(set.durationSec ?? 0)} onchange={(e) => { set.durationSec = parseMmss(e.currentTarget.value); offerSpread(exIndex, s, 'durationSec', mmss(set.durationSec ?? 0)); }} /></td>
+											<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} hold time" value={mmss(set.durationSec ?? 0)} onfocus={selectOnFocus} onchange={(e) => { set.durationSec = parseMmss(e.currentTarget.value); offerSpread(exIndex, s, 'durationSec', mmss(set.durationSec ?? 0)); }} /></td>
 										{:else}
 											{@render restCell(exIndex, s, set, names[s]?.name ?? `Set ${s + 1}`)}
-											<td><input class="inp" type="number" aria-label="{names[s]?.name ?? `Set ${s + 1}`} reps" value={set.reps ?? ''} onfocus={selectOnFocus} oninput={(e) => (set.reps = numOrUndef(e.currentTarget.value))} /></td>
+											<td><input class="inp" type="number" inputmode="numeric" aria-label="{names[s]?.name ?? `Set ${s + 1}`} reps" value={set.reps ?? ''} onfocus={selectOnFocus} oninput={(e) => (set.reps = numOrUndef(e.currentTarget.value))} /></td>
 											{#if !bw}
 												<!-- on commit, the new load carries down to the later sets that still
 												     agreed with the old one (see workout.propagateWeight) -->
-												<td><input class="inp" type="number" step="0.5" aria-label="{names[s]?.name ?? `Set ${s + 1}`} weight in kilograms" value={set.weight ?? ''} onfocus={(e) => { weightBefore = set.weight; selectOnFocus(e); }} oninput={(e) => (set.weight = numOrUndef(e.currentTarget.value))} onchange={() => { workout.propagateWeight(exIndex, s, weightBefore); offerSpread(exIndex, s, 'weight', `${set.weight} kg`); }} /></td>
+												<td><input class="inp inp-kg" type="number" step="0.5" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} weight in kilograms" value={set.weight ?? ''} onfocus={(e) => { weightBefore = set.weight; selectOnFocus(e); }} oninput={(e) => (set.weight = numOrUndef(e.currentTarget.value))} onchange={() => { workout.propagateWeight(exIndex, s, weightBefore); offerSpread(exIndex, s, 'weight', `${set.weight} kg`); }} /></td>
 											{/if}
 											{#if settings.current.trackRpe}
 												<td><input class="inp" type="number" step="0.5" min="6" max="10" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} RPE" value={set.rpe ?? ''} oninput={(e) => (set.rpe = numOrUndef(e.currentTarget.value))} /></td>
@@ -935,8 +1274,8 @@
 {/if}
 
 {#if historySheet && workout.session}
-	<button class="sheet-backdrop hist-sheet" aria-label="Close history" onclick={closeHistory}></button>
-	<div class="sheet sheet-scroll hist-sheet" role="dialog" aria-modal="true" aria-labelledby="exhist-sheet-title" tabindex="-1" use:autofocusNode>
+	<button class="sheet-backdrop hist-sheet" aria-label="Close history" onclick={closeHistory} out:backdropOut></button>
+	<div class="sheet sheet-scroll hist-sheet" role="dialog" aria-modal="true" aria-labelledby="exhist-sheet-title" tabindex="-1" use:dialogFocus={closeHistory} use:sheetDrag={closeHistory} out:sheetOut>
 		<div class="sheet-grip" aria-hidden="true"></div>
 		<ExerciseHistory
 			exercise={historyExercise}
@@ -962,8 +1301,8 @@
 {/if}
 
 {#if gymSheet && workout.session}
-	<button class="sheet-backdrop" aria-label="Close gym" onclick={closeGymSheet}></button>
-	<div class="sheet sheet-scroll" role="dialog" aria-modal="true" aria-labelledby="gym-sheet-title" tabindex="-1" use:autofocusNode>
+	<button class="sheet-backdrop" aria-label="Close gym" onclick={closeGymSheet} out:backdropOut></button>
+	<div class="sheet sheet-scroll" role="dialog" aria-modal="true" aria-labelledby="gym-sheet-title" tabindex="-1" use:dialogFocus={closeGymIfIdle} use:sheetDrag={closeGymIfIdle} out:sheetOut>
 		<div class="sheet-grip" aria-hidden="true"></div>
 		<div class="h-card" id="gym-sheet-title" style="font-size:calc(var(--dt-base)*19/17);margin-bottom:6px">Where are you training?</div>
 		<div class="txt" style="margin-bottom:14px">Machine and cable exercises use your last numbers from this gym. Free weights are the same everywhere.</div>
@@ -975,9 +1314,33 @@
 	</div>
 {/if}
 
+{#if endAsk}
+	<button class="sheet-backdrop" aria-label="Cancel" onclick={() => answerEnd(null)} out:backdropOut></button>
+	<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="end-title" tabindex="-1" use:dialogFocus={() => answerEnd(null)} use:sheetDrag={() => answerEnd(null)} out:sheetOut>
+		<div class="sheet-grip" aria-hidden="true"></div>
+		<div class="h-card" id="end-title" style="font-size:calc(var(--dt-base)*19/17);margin-bottom:6px">{endAsk.at !== null ? 'When did you finish?' : `Save a ${endAsk.hours}-hour workout?`}</div>
+		<div class="txt" style="margin-bottom:16px">
+			{#if endAsk.at !== null}
+				Your last set{endAsk.afterBreak ? ' before the break' : ''} was at {clockAt(endAsk.at, Date.now())}. Ending now would save a workout of {endAsk.open}{settings.current.writeToHealth ? ', in Apple Health too' : ''}.
+			{:else if settings.current.writeToHealth}
+				This workout has been open for {endAsk.open}. Ending now saves all of it, in Apple Health too — and Apple Health keeps that even if you correct the times here later.
+			{:else}
+				This workout has been open for {endAsk.open}. Ending now saves all of it — you can correct the times afterwards with Edit workout.
+			{/if}
+		</div>
+		<div style="display:flex;flex-direction:column;gap:9px">
+			{#if endAsk.at !== null}
+				<Button full onclick={() => answerEnd(endAsk?.at ?? undefined)}>End at {clockAt(endAsk.at, Date.now())}</Button>
+			{/if}
+			<Button variant={endAsk.at !== null ? 'bordered' : undefined} full onclick={() => answerEnd(undefined)}>End now</Button>
+			<Button variant="plain" full onclick={() => answerEnd(null)}>Keep going</Button>
+		</div>
+	</div>
+{/if}
+
 {#if syncPrompt}
-	<button class="sheet-backdrop" aria-label="Dismiss" onclick={finalizeSync} disabled={syncBusy}></button>
-	<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1" bind:this={syncSheetEl} use:autofocusNode>
+	<button class="sheet-backdrop" aria-label="Dismiss" onclick={finalizeSync} disabled={syncBusy} out:backdropOut></button>
+	<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1" bind:this={syncSheetEl} use:dialogFocus={dismissSyncIfIdle} use:sheetDrag={dismissSyncIfIdle} out:sheetOut>
 		<div class="sheet-grip" aria-hidden="true"></div>
 		<span class="stat-ic" style="width:46px;height:46px;background:var(--accent-tint);margin-bottom:14px"><Icon name="swap" size={22} color="var(--accent-ink)" /></span>
 

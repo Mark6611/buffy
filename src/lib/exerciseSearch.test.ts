@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { filterCatalog, matchesExercise, normalizeName, sameExerciseName } from '$lib/exerciseSearch';
+import { exerciseSlug, filterCatalog, matchesExercise, normalizeName, sameExerciseName } from '$lib/exerciseSearch';
 import type { Exercise } from '$lib/types';
 
 // Real rows from the seed catalog — the point of these tests is that the way a
@@ -129,6 +129,57 @@ describe('normalizeName', () => {
 	it('collapses punctuation runs to single spaces', () => {
 		expect(normalizeName('Machine Lat Pull Down Wide-Grip')).toBe('machine lat pull down wide grip');
 		expect(normalizeName('  Concept2  Rower!! ')).toBe('concept2 rower');
+	});
+
+	it('keeps letters of every script, with their combining marks', () => {
+		// Thai vowel/tone marks are \p{M}: dropping them split one word into pieces
+		expect(normalizeName('ดัมเบล เพรส')).toBe('ดัมเบล เพรส');
+		expect(normalizeName('  ดัมเบล--เพรส! ')).toBe('ดัมเบล เพรส');
+		expect(normalizeName('Développé Couché')).toBe('développé couché');
+		// the same accent typed precomposed or as e + combining accent
+		expect(normalizeName('Café')).toBe(normalizeName('Café'));
+	});
+});
+
+// A non-Latin query used to normalize to '' — the "match everything" query.
+describe('non-Latin names', () => {
+	const thaiPress = ex({ id: 'th-press', name: 'ดัมเบล เพรส', equipment: 'dumbbell', primaryMuscles: ['Chest'] });
+	const thaiRow = ex({ id: 'th-row', name: 'บาร์เบล โรว์', equipment: 'barbell', primaryMuscles: ['Back'] });
+
+	it('a Thai query narrows the catalog instead of matching all of it', () => {
+		const all = [chestPress, plank, thaiPress, thaiRow];
+		expect(filterCatalog(all, 'All', 'เพรส')).toEqual([thaiPress]);
+		expect(filterCatalog(all, 'All', 'ดัม')).toEqual([thaiPress]); // a prefix, as you type
+		expect(filterCatalog(all, 'All', 'สควอท')).toEqual([]);
+		expect(matchesExercise(plank, 'เพรส')).toBe(false);
+	});
+
+	it('finds a word inside an unspaced Thai name', () => {
+		const unspaced = ex({ id: 'th-2', name: 'ดัมเบลเพรส' });
+		expect(matchesExercise(unspaced, 'เพรส')).toBe(true);
+	});
+
+	it('flags two Thai names that are the same, and only those', () => {
+		expect(sameExerciseName('ดัมเบล เพรส', ' ดัมเบล  เพรส ')).toBe(true);
+		expect(sameExerciseName('ดัมเบล เพรส', 'บาร์เบล โรว์')).toBe(false);
+	});
+});
+
+describe('exerciseSlug', () => {
+	it('is unchanged for plain Latin names', () => {
+		expect(exerciseSlug('Incline Press')).toBe('incline-press');
+		expect(exerciseSlug('  Pull-Ups (wide) ')).toBe('pull-ups-wide');
+		expect(exerciseSlug('Concept2 Rower')).toBe('concept2-rower');
+	});
+
+	it('drops accents instead of whole letters', () => {
+		expect(exerciseSlug('Développé couché')).toBe('developpe-couche');
+	});
+
+	it('never comes out empty, so an id is never a bare "-xxxx"', () => {
+		expect(exerciseSlug('ดัมเบล เพรส')).toBe('custom');
+		expect(exerciseSlug('!!!')).toBe('custom');
+		expect(exerciseSlug('Leg Press เครื่อง')).toBe('leg-press');
 	});
 });
 

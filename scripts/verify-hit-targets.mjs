@@ -116,6 +116,7 @@ await target('set-complete circle', 'button.setcheck', 44, 44);
 await target('set field (.inp)', 'table.settable.editable .inp', 44, 42);
 await target('rest -15 / +15 ctrl', '.rest-ctrl', 44, 44);
 await target('rest seed button', '.rest-seed-btn', 40, 40);
+await target('rest preset (1:00/1:30)', '.rest-preset', 44, 44);
 await target('Add set', '.tap-row', 44, 40);
 await target('.btn-rg (Finish)', '.btn-rg', 44, 44);
 

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { showAxisLabel } from '$lib/charts';
+
 	let {
 		series,
 		labels,
@@ -52,8 +54,9 @@
 		{/if}
 	{/each}
 	{#each labels as l, i (i)}
-		{#if i % 2 === 0}
-			<text x={x(i)} y={h - 6} text-anchor="middle" font-family="var(--font-mono)" font-size="9" fill="var(--ink-3)"
+		{#if showAxisLabel(i, labels.length)}
+			<!-- the last label (always drawn) is held inside the right edge, not centred off it -->
+			<text x={Math.min(x(i), w - 14)} y={h - 6} text-anchor="middle" font-family="var(--font-mono)" font-size="9" fill="var(--ink-3)"
 				>{l}</text
 			>
 		{/if}

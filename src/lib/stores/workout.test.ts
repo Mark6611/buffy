@@ -11,7 +11,7 @@ const h = vi.hoisted(() => {
 	const template: { value: unknown } = { value: undefined };
 	const lastSession: { value: unknown } = { value: undefined };
 	const upsertError: { value: Error | null } = { value: null };
-	const calls = { cancelRestEndAlert: 0, scheduled: [] as { atMs: number; label?: string }[] };
+	const calls = { cancelRestEndAlert: 0, haptics: 0, scheduled: [] as { atMs: number; label?: string }[] };
 	// what the Lock Screen did while the app was away, and what the app last told it
 	const pendingEvents: { value: unknown[] } = { value: [] };
 	const liveSyncs: unknown[] = [];
@@ -44,7 +44,9 @@ const h = vi.hoisted(() => {
 vi.mock('$lib/db', () => ({ getRepository: () => h.repo, ensureSeeded: async () => {} }));
 vi.mock('$lib/stores/settings.svelte', () => ({ settings: h.settings }));
 vi.mock('$lib/native', () => ({
-	haptic: async () => {},
+	haptic: async (kind?: string) => {
+		if (kind === 'heavy') h.calls.haptics++; // the rest-over buzz (taps use lighter ones)
+	},
 	isNative: false,
 	keepAwake: async () => {},
 	allowSleep: async () => {},
@@ -173,16 +175,83 @@ beforeEach(() => {
 	h.lastSession.value = undefined;
 	h.upsertError.value = null;
 	h.calls.cancelRestEndAlert = 0;
+	h.calls.haptics = 0;
 	h.calls.scheduled.length = 0;
 	h.pendingEvents.value = [];
 	h.liveSyncs.length = 0;
 	h.liveEnds.count = 0;
 	h.settings.current.autoProgression = false;
+	h.settings.current.hapticAtRestEnd = false;
 });
 
 afterEach(() => {
 	workout.cancel();
 	vi.useRealTimers();
+});
+
+describe('the buzz at the end of a rest', () => {
+	/** Out of sight and back, as WKWebView sees it: visibilityState flips, then the event. */
+	function setVisible(visible: boolean) {
+		vi.stubGlobal('document', { visibilityState: visible ? 'visible' : 'hidden', addEventListener: () => {} });
+	}
+	afterEach(() => vi.unstubAllGlobals());
+	function rest60() {
+		h.settings.current.hapticAtRestEnd = true;
+		workout.startAdhoc();
+		workout.addExercise(press);
+		workout.toggleSet(0, 0); // 60 s rest
+	}
+
+	it('buzzes once when the rest runs out with the app open', () => {
+		rest60();
+		vi.advanceTimersByTime(59_000);
+		expect(h.calls.haptics).toBe(0);
+		vi.advanceTimersByTime(5_000);
+		expect(h.calls.haptics).toBe(1);
+		vi.advanceTimersByTime(30_000);
+		expect(h.calls.haptics).toBe(1);
+	});
+	it('does not buzz again on coming back after the OS alert went off — timer first', () => {
+		rest60();
+		vi.advanceTimersByTime(10_000);
+		setVisible(false);
+		workout.visibilityChanged(); // the alert is handed to the OS…
+		expect(h.calls.scheduled).toHaveLength(1);
+		jumpClock(5 * 60); // …suspended: no ticks while it went off
+		setVisible(true);
+		vi.advanceTimersByTime(1_000); // the resumed timer can run before visibilitychange
+		workout.visibilityChanged();
+		vi.advanceTimersByTime(3_000);
+		expect(workout.restElapsedSec).toBeGreaterThan(60);
+		expect(h.calls.haptics).toBe(0);
+	});
+	it('does not buzz again on coming back after the OS alert went off — event first', () => {
+		rest60();
+		setVisible(false);
+		workout.visibilityChanged();
+		jumpClock(5 * 60);
+		setVisible(true);
+		workout.visibilityChanged();
+		vi.advanceTimersByTime(3_000);
+		expect(h.calls.haptics).toBe(0);
+	});
+	it('still buzzes when the app came back before the rest ran out', () => {
+		rest60();
+		setVisible(false);
+		workout.visibilityChanged();
+		jumpClock(30); // away for half of it: the OS alert never went off
+		setVisible(true);
+		workout.visibilityChanged();
+		vi.advanceTimersByTime(40_000);
+		expect(h.calls.haptics).toBe(1);
+	});
+	it('still buzzes after a stall in the foreground (a confirm() dialog), if late', () => {
+		rest60();
+		vi.advanceTimersByTime(10_000);
+		jumpClock(5 * 60); // the page never left the screen: nothing was handed to the OS
+		vi.advanceTimersByTime(1_000);
+		expect(h.calls.haptics).toBe(1);
+	});
 });
 
 describe('rest timer — wall-clock derived', () => {
@@ -243,6 +312,115 @@ describe('rest timer — wall-clock derived', () => {
 		expect(saved.exercises[0].sets).toHaveLength(1); // 2 unchecked sets dropped
 		expect(saved.exercises[0].sets[0].restTakenSec).toBe(30);
 		expect(backing.has(RESUME_KEY)).toBe(false); // resume state cleared
+	});
+});
+
+describe('the forgotten last set, ticked on the way out', () => {
+	it('remembers where a >2 h gap began', () => {
+		workout.startAdhoc();
+		workout.addExercise(press); // 3 prefilled sets
+		workout.toggleSet(0, 0);
+		const lastReal = Date.now();
+		jumpClock(3.5 * 3600); // left the app running
+		workout.toggleSet(0, 1); // ticked on coming back
+		expect(workout.idleFromMs).toBe(lastReal);
+		expect(workout.resumedAtMs).toBe(Date.now());
+		expect(workout.lastSetAtMs).toBe(Date.now());
+	});
+	it('restores the gap from the snapshot (0 from an older build’s)', () => {
+		backing.set(RESUME_KEY, JSON.stringify(resumeSnapshot({ lastSetAtMs: BASE - 60_000, idleFromMs: BASE - 3 * 3_600_000, resumedAtMs: BASE - 60_000 })));
+		workout.restore();
+		expect(workout.idleFromMs).toBe(BASE - 3 * 3_600_000);
+		expect(workout.resumedAtMs).toBe(BASE - 60_000);
+		workout.cancel();
+		backing.set(RESUME_KEY, JSON.stringify(resumeSnapshot()));
+		workout.restore();
+		expect(workout.idleFromMs).toBe(0);
+		expect(workout.resumedAtMs).toBe(0);
+	});
+	it('does not record the gap as the previous set’s rest', () => {
+		workout.startAdhoc();
+		workout.addExercise(press);
+		workout.toggleSet(0, 0); // a 60 s rest starts
+		jumpClock(3.5 * 3600);
+		workout.toggleSet(0, 1);
+		expect(workout.session!.exercises[0].sets[0].restTakenSec).toBeUndefined();
+	});
+	it('a normal gap between sets leaves nothing behind', () => {
+		workout.startAdhoc();
+		workout.addExercise(press);
+		workout.toggleSet(0, 0);
+		jumpClock(90);
+		workout.toggleSet(0, 1);
+		expect(workout.idleFromMs).toBe(0);
+		expect(workout.session!.exercises[0].sets[0].restTakenSec).toBe(90);
+	});
+	it('ending at an earlier last set records no rest for a set ticked after it', async () => {
+		workout.startAdhoc();
+		workout.addExercise(press);
+		workout.toggleSet(0, 0);
+		const lastReal = Date.now();
+		jumpClock(3.5 * 3600);
+		workout.toggleSet(0, 1); // its rest begins now, after the chosen end
+		const res = await workout.finish(lastReal);
+		expect(res.status).toBe('saved');
+		const saved = h.upserted[0] as WorkoutSession;
+		expect(saved.endedAt).toBe(new Date(lastReal).toISOString());
+		expect(saved.exercises[0].sets[1].restTakenSec).toBeUndefined();
+	});
+	it('ending now, hours after the last set, records no multi-hour rest on it', async () => {
+		workout.startAdhoc();
+		workout.addExercise(press);
+		workout.toggleSet(0, 0);
+		jumpClock(5 * 3600);
+		await workout.finish();
+		const saved = h.upserted[0] as WorkoutSession;
+		expect(saved.exercises[0].sets[0].restTakenSec).toBeUndefined();
+	});
+	it('Skip after hours away records no rest (and a short Skip still does)', () => {
+		workout.startAdhoc();
+		workout.addExercise(press);
+		workout.toggleSet(0, 0);
+		jumpClock(3 * 3600);
+		workout.skipRest();
+		expect(workout.session!.exercises[0].sets[0].restTakenSec).toBeUndefined();
+		workout.toggleSet(0, 1);
+		jumpClock(40);
+		workout.skipRest();
+		expect(workout.session!.exercises[0].sets[1].restTakenSec).toBe(40);
+	});
+	it('coming back with the app still in memory drops the stale rest', async () => {
+		workout.startAdhoc();
+		workout.addExercise(press);
+		workout.toggleSet(0, 0);
+		jumpClock(3 * 3600);
+		h.pendingEvents.value = [];
+		await (workout as unknown as { reconcileLiveEvents(): Promise<void> }).reconcileLiveEvents();
+		expect(workout.restForSet).toBeNull();
+		expect(workout.restRunning).toBe(false);
+	});
+	it('a workout from an older build keeps its last-set time unknown', () => {
+		backing.set(RESUME_KEY, JSON.stringify(resumeSnapshot({ restRunning: false, restForSet: null, restStartedAtMs: 0 })));
+		workout.restore();
+		expect(workout.lastSetUnknown).toBe(true);
+		workout.toggleSet(0, 1); // the forgotten set, ticked on the way out
+		expect(workout.lastSetUnknown).toBe(true);
+		workout.cancel();
+		expect(workout.lastSetUnknown).toBe(false);
+		// a running rest dates its last set: known enough
+		backing.set(RESUME_KEY, JSON.stringify(resumeSnapshot()));
+		workout.restore();
+		expect(workout.lastSetUnknown).toBe(false);
+	});
+	it('start and cancel clear the gap', () => {
+		workout.startAdhoc();
+		workout.addExercise(press);
+		workout.toggleSet(0, 0);
+		jumpClock(3 * 3600);
+		workout.toggleSet(0, 1);
+		workout.cancel();
+		expect(workout.idleFromMs).toBe(0);
+		expect(workout.resumedAtMs).toBe(0);
 	});
 });
 
@@ -1787,3 +1965,25 @@ describe('the Lock Screen activity', () => {
 	});
 });
 
+
+describe('starting before the layout has restored', () => {
+	// A route's onMount runs before the layout's restore(): a cold load of /quick used to
+	// start a fresh quick log over the saved workout, and the next save wrote over it.
+	it('a start reads the saved workout first and refuses to replace it', async () => {
+		const saved: WorkoutSession = {
+			id: 'saved', startedAt: new Date(BASE).toISOString(), sourceTemplateId: 't', title: 'Push Day',
+			exercises: [{ exerciseId: 'press', groupId: null, sets: [{ index: 0, completed: true, weight: 12, reps: 10 }] }]
+		};
+		backing.set(RESUME_KEY, JSON.stringify({
+			session: saved, plannedRest: [[60]], activeEx: 0, activeSet: 0,
+			restRunning: false, restSeedSec: 0, restForSet: null, restStartedAtMs: 0, restAccumSec: 0
+		}));
+		vi.resetModules();
+		const { workout: fresh } = await import('$lib/stores/workout.svelte');
+		expect(await fresh.startAdhoc()).toEqual({ ok: false, reason: 'in-progress' });
+		expect(fresh.session?.id).toBe('saved');
+		expect(await fresh.startFromTemplate('tpl-1')).toEqual({ ok: false, reason: 'in-progress' });
+		expect(fresh.session?.title).toBe('Push Day');
+		fresh.cancel();
+	});
+});

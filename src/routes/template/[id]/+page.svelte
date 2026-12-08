@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/stores';
+	import { confirmSheet } from '$lib/stores/confirm.svelte';
 	import { goto } from '$app/navigation';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { getRepository } from '$lib/db';
 	import { templateDerived } from '$lib/compute';
 	import { durationLabel, mmss, equipLabel } from '$lib/format';
@@ -82,16 +83,53 @@
 		return lo === hi ? `rest ${mmss(lo)} after each round` : `rest ${mmss(lo)}–${mmss(hi)} after each round`;
 	}
 
+	// Guarded like Home's Start: the start awaits several reads, so an un-disabled
+	// button could start twice. With a workout already running the store refuses to
+	// replace it and this button RESUMES it — it used to say Start and quietly open
+	// the other workout.
+	let starting = $state(false);
+	/** A workout from ANOTHER template (or a quick log) is running. */
+	const runningElsewhere = $derived(workout.active ? workout.session?.sourceTemplateId !== id : false);
+	/** An error raised while the page is scrolled down sits at its top: bring it into view. */
+	async function showError(message: string) {
+		libraryError = message;
+		await tick();
+		document.getElementById('template-error')?.scrollIntoView({ block: 'nearest' });
+	}
 	async function start() {
-		await workout.startFromTemplate(id);
-		goto('/workout');
+		if (starting) return;
+		if (workout.active) {
+			goto('/workout');
+			return;
+		}
+		starting = true;
+		libraryError = '';
+		try {
+			const r = await workout.startFromTemplate(id);
+			if (r.ok || r.reason === 'in-progress') {
+				goto('/workout');
+				return;
+			}
+			await showError('This template is no longer there — it may have been deleted.');
+		} catch {
+			await showError('Could not start this workout. Try again.');
+		} finally {
+			starting = false;
+		}
 	}
 
 	let libraryError = $state('');
 
 	async function del() {
 		if (!tpl) return;
-		if (!confirm(`Delete "${tpl.name}"? Workouts you already logged from it are kept.`)) return;
+		const which = tpl;
+		const ok = await confirmSheet.ask({
+			title: `Delete “${which.name}”?`,
+			message: 'Workouts you already logged from it are kept.',
+			confirm: 'Delete template',
+			destructive: true
+		});
+		if (!ok || tpl !== which) return;
 		try {
 			await getRepository().deleteTemplate(tpl.id);
 			// replaceState so Back can't land on the detail screen of a template that
@@ -142,10 +180,16 @@
 		{#if tpl && td}
 			<div class="pad">
 				{#if libraryError}
-					<div class="txt-sm" role="alert" style="color:var(--warn);margin-bottom:10px">{libraryError}</div>
+					<div class="txt-sm" role="alert" id="template-error" style="color:var(--warn);margin-bottom:10px">{libraryError}</div>
 				{/if}
 				<div class="hero" style="margin-bottom:16px"></div>
 				<h1 class="h-app" style="margin-bottom:14px">{tpl.name}</h1>
+				{#if runningElsewhere}
+					<!-- the button below says "Resume" (all the room there is): say which workout -->
+					<div class="txt-sm" role="status" style="margin:-6px 0 14px;color:var(--accent-ink)">
+						{workout.session?.title ?? 'Another workout'} is in progress — Resume goes back to it. Finish or discard it to start {tpl.name}.
+					</div>
+				{/if}
 
 				<div style="margin-bottom:8px">
 					<MetaStat icon="clock">{durationLabel(td.estDurationSec)}</MetaStat>
@@ -190,11 +234,16 @@
 
 	<!-- the 1.1 : 1.3 split lives in .actionbar-pair (app.css), content-aware -->
 	<div class="actionbar actionbar-pair">
-		<Button variant="dark" onclick={start}>
-			<Icon name="play" size={15} color="#fff" />Start
+		<!-- "Resume", not "Resume workout": the pair shares one line and neither half can
+		     shrink below its label — the longer one pushed Auto-Progression off a 375–390pt
+		     screen. The full meaning is in the accessible name. -->
+		<Button variant="dark" onclick={start} disabled={starting} label={workout.active ? 'Resume the workout in progress' : undefined}>
+			<Icon name="play" size={15} color="#fff" />{workout.active ? 'Resume' : 'Start'}
 		</Button>
-		<Button onclick={() => goto(`/template/${id}/progression`)}>
-			<Icon name="spark" size={17} color="#fff" />Auto-Progression
+		<!-- shortened while "Resume" sits beside it: the pair cannot shrink below its labels,
+		     and at larger text sizes the long one ran off a 375pt screen -->
+		<Button onclick={() => goto(`/template/${id}/progression`)} label={workout.active ? 'Auto-Progression' : undefined}>
+			<Icon name="spark" size={17} color="#fff" />{workout.active ? 'Progression' : 'Auto-Progression'}
 		</Button>
 	</div>
 </div>

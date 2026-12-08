@@ -2,6 +2,7 @@
 import { getRepository } from '$lib/db';
 import { setVolume } from '$lib/compute';
 import { saveTextFile, writeAutoBackup } from '$lib/native';
+import { settings as settingsStore } from '$lib/stores/settings.svelte';
 import type { Exercise, Template, WorkoutSession, Settings, BodyWeightEntry } from '$lib/types';
 
 export interface BuffyBackup {
@@ -48,6 +49,30 @@ function csv(s: string): string {
 }
 function n(x: number | undefined): string {
 	return x == null ? '' : String(x);
+}
+
+/** "2026-01-01 15:04" in DEVICE time, for the CSV's `date_local` column. `date` is the
+ *  stored UTC instant, which put an evening workout in Bangkok on the next morning in
+ *  a spreadsheet. This form is one that Numbers, Excel and Sheets all read as a date. */
+export function localDateTime(iso: string): string {
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return '';
+	const p = (v: number) => String(v).padStart(2, '0');
+	return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/**
+ * The settings a restore writes: the backup's, except the switches that belong to THIS
+ * device rather than to the data. A backup taken with iCloud sync on used to turn sync
+ * back on here — and the next sync pulled the data the replace had just wiped straight
+ * back. The two Health switches stand for this phone's Health permissions, which a file
+ * from another device (or from before a reinstall) knows nothing about.
+ */
+export const DEVICE_SETTINGS = ['cloudSyncEnabled', 'writeToHealth', 'readRecoveryFromHealth'] as const;
+export function restoredSettings(fromBackup: Settings, device: Settings): Settings {
+	const next: Settings = { ...fromBackup };
+	for (const key of DEVICE_SETTINGS) next[key] = device[key];
+	return next;
 }
 
 export async function buildBackup(): Promise<BuffyBackup> {
@@ -108,7 +133,9 @@ export async function exportCSV() {
 		// spreadsheet already reads by position.
 		// `set_type` ("warmup" or blank) is last for the same reason. volume_kg stays plain
 		// weight × reps on every row; the app's own totals leave warm-up rows out.
-		'date,workout,exercise,equipment,set,reps,weight_kg,per_side,duration_s,rest_s,volume_kg,gym,set_type'
+		// `date_local` (device time) is last for the same reason again: `date` stays the
+		// UTC instant it always was.
+		'date,workout,exercise,equipment,set,reps,weight_kg,per_side,duration_s,rest_s,volume_kg,gym,set_type,date_local'
 	];
 	for (const s of sessions) {
 		for (const le of s.exercises) {
@@ -128,7 +155,8 @@ export async function exportCSV() {
 						n(set.restTakenSec),
 						String(Math.round(setVolume(set))),
 						csv(s.gym ?? ''),
-						set.kind ?? ''
+						set.kind ?? '',
+						localDateTime(s.startedAt)
 					].join(',')
 				);
 			});
@@ -260,6 +288,22 @@ export async function importBackup(b: BuffyBackup, mode: ImportMode): Promise<Im
 		}
 	}
 
-	if (mode === 'replace' && b.settings) await repo.saveSettings(b.settings);
+	if (mode === 'replace') await restoreSettings(b.settings);
 	return res;
+}
+
+/** Write a replace's settings, keeping this device's own switches (DEVICE_SETTINGS), then
+ *  reload the in-memory store: screens read `settings.current`, and without the reload
+ *  they kept the pre-restore values until the next launch. */
+async function restoreSettings(fromBackup: Settings | undefined): Promise<void> {
+	const repo = getRepository();
+	// a backup with no settings object (or a hand-edited one) leaves them as they are
+	if (fromBackup && typeof fromBackup === 'object' && !Array.isArray(fromBackup)) {
+		await repo.saveSettings(restoredSettings(fromBackup, await repo.getSettings()));
+	}
+	try {
+		await settingsStore.load();
+	} catch {
+		// the data is restored; a failed re-read only leaves stale toggles on screen
+	}
 }

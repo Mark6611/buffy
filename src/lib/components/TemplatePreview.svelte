@@ -6,7 +6,7 @@
 	import type { Exercise, Template } from '$lib/types';
 	import type { TemplateStat } from '$lib/templateStats';
 	import { templateDerived } from '$lib/compute';
-	import { durationLabel, relativeDay } from '$lib/format';
+	import { countOf, durationLabel, relativeDayInline } from '$lib/format';
 	import { plannedLine } from '$lib/templateLine';
 	import Button from '$lib/components/Button.svelte';
 	import Icon from '$lib/components/Icon.svelte';
@@ -38,11 +38,11 @@
 	<h2 class="h-card pane-title" tabindex="-1" style="font-size:calc(var(--dt-base)*21/17);margin:0 0 4px">{template.name}</h2>
 	<div class="txt-sm" style="margin-bottom:2px">
 		{template.exercises.length}
-		{template.exercises.length === 1 ? 'exercise' : 'exercises'} · {d.setCount} sets · about {durationLabel(d.estDurationSec)}{#if template.gym} · {template.gym}{/if}
+		{template.exercises.length === 1 ? 'exercise' : 'exercises'} · {countOf(d.setCount, 'set')} · about {durationLabel(d.estDurationSec)}{#if template.gym}{' '}· {template.gym}{/if}
 	</div>
 	<div class="txt-sm" style="margin-bottom:14px">
 		{#if stat?.lastPerformedAt}
-			Last trained {relativeDay(stat.lastPerformedAt)} · {stat.timesCompleted}
+			Last trained {relativeDayInline(stat.lastPerformedAt)} · {stat.timesCompleted}
 			{stat.timesCompleted === 1 ? 'time' : 'times'}
 		{:else}
 			Not trained yet

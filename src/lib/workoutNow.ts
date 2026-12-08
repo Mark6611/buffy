@@ -2,7 +2,7 @@
 // wrong in its first version are pinned by tests.
 import type { LoggedExercise, LoggedSet } from '$lib/types';
 import type { ExerciseKind } from '$lib/exerciseHistory';
-import { kg, mmss } from '$lib/format';
+import { countOf, kg, mmss } from '$lib/format';
 
 /**
  * The next set to do. The store's active pointer when it rests on an open set;
@@ -39,9 +39,9 @@ export function plannedSetLabel(set: LoggedSet, ex: ExerciseKind): string {
 		return set.timeSec ? mmss(set.timeSec) : '';
 	}
 	const reps = set.reps != null ? `${set.reps}` : '';
-	if (ex.loadType === 'bodyweight') return reps ? `${reps} reps` : '';
+	if (ex.loadType === 'bodyweight') return set.reps != null ? countOf(set.reps, 'rep') : '';
 	const weight = set.weight != null ? kg(set.weight) : '';
 	if (weight && reps) return `${weight}×${reps}`;
 	if (weight) return `${weight} kg`;
-	return reps ? `${reps} reps` : '';
+	return set.reps != null ? countOf(set.reps, 'rep') : '';
 }

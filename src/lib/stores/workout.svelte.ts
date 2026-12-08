@@ -24,6 +24,7 @@ import {
 	type WorkoutLiveEvent
 } from '$lib/native';
 import { newId } from '$lib/id';
+import { IDLE_AFTER_LAST_SET_MS } from '$lib/finishCheck';
 
 // In-progress workouts are persisted here so a backgrounded or killed app (iOS
 // purges the WebView under memory pressure) resumes exactly where it left off,
@@ -31,6 +32,19 @@ import { newId } from '$lib/id';
 // record (sessions only reach the repository on finish()) — so localStorage is
 // the right store and the repository boundary doesn't apply.
 const RESUME_KEY = 'buffy:activeWorkout';
+
+/**
+ * Today's recovery band for the suggestions — but a start never waits more than a
+ * moment for it. With Whoop connected the refresh is a network call (CapacitorHttp's
+ * own timeout is 600 s), and on a gym's weak signal Start looked dead. Past 1.5 s the
+ * workout starts on the last band known; the refresh carries on and is there next time.
+ */
+async function recoveryInTime(): Promise<void> {
+	await Promise.race([
+		recovery.refresh().catch(() => {}),
+		new Promise<void>((resolve) => setTimeout(resolve, 1500))
+	]);
+}
 
 interface ResumeSnapshot {
 	session: WorkoutSession;
@@ -50,6 +64,16 @@ interface ResumeSnapshot {
 	restForSet: { ex: number; set: number } | null;
 	restStartedAtMs: number;
 	restAccumSec: number;
+	/** When the last set was logged (ms). Lets Finish notice a workout left running
+	 *  for hours after its last set. Absent in snapshots from older builds. */
+	lastSetAtMs?: number;
+	/** The last set before the most recent >2 h gap, and the tick that ended the gap —
+	 *  the forgotten last set, ticked on coming back to Finish (see completeSetAt). */
+	idleFromMs?: number;
+	resumedAtMs?: number;
+	/** Restored from a build that did not keep lastSetAtMs, with sets already logged: when
+	 *  the last of them happened is unknown for the rest of this workout. */
+	lastSetUnknown?: boolean;
 }
 
 /** The numeric fields "apply to the rest of this exercise" can spread. REPS are
@@ -131,33 +155,29 @@ class WorkoutStore {
 	/** restore() has run. Until it has, "no session" means "not read yet", not "no
 	 *  workout": nothing may end the Lock Screen activity or take its taps. */
 	private restored = false;
+	/** When the last set was logged, ms (0 = none yet). Persisted in the snapshot. */
+	lastSetAtMs = 0;
+	/** Where the most recent >2 h gap between sets began, and the tick that ended it
+	 *  (0 = no such gap). Persisted. Lets Finish still offer to end at the real last set
+	 *  after the forgotten one is ticked on the way out ($lib/finishCheck endQuestion). */
+	idleFromMs = 0;
+	resumedAtMs = 0;
+	/** See ResumeSnapshot.lastSetUnknown. Persisted. Keeps Finish's "open N hours" warning
+	 *  alive after the forgotten set is ticked on the way out (lastSetAtMs is then fresh). */
+	lastSetUnknown = false;
 	private liveSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
 	nowMs = $state(Date.now());
 	private interval: ReturnType<typeof setInterval> | null = null;
+	/** When the rest-over alert handed to the OS goes off, ms (0 = none handed off). */
+	private restAlertAtMs = 0;
 
 	constructor() {
 		if (typeof document !== 'undefined') {
 			// Returning to the foreground: refresh the clock immediately so both
 			// timers jump to the real elapsed time instead of waiting for the next
 			// tick (and the interval, which iOS suspended, resumes on its own).
-			document.addEventListener('visibilitychange', () => {
-				if (document.visibilityState === 'visible') {
-					this.nowMs = Date.now();
-					this.syncRestEndAlert(); // back in-app — the on-screen + haptic cue takes over
-					reacquireWakeLock();
-					// replay whatever was done from the Lock Screen while away (sets logged, +30 s, skip)
-					void this.reconcileLiveEvents();
-				} else {
-					// backgrounded mid-rest: hand the rest-over alert to the OS so it still
-					// fires (sound + system buzz) while the app is suspended/locked
-					this.syncRestEndAlert();
-					// Going out of sight is when the Lock Screen takes over. Hand it the rest of the
-					// workout as it stands NOW: a weight typed a moment ago changed a set's target
-					// without going through any method that syncs.
-					this.restLiveSync();
-				}
-			});
+			document.addEventListener('visibilitychange', () => this.visibilityChanged());
 		}
 		if (typeof window !== 'undefined') {
 			// A tap was just logged natively (the intents run in this process): replay it
@@ -182,7 +202,11 @@ class WorkoutStore {
 						restSeedSec: this.restSeedSec,
 						restForSet: this.restForSet ? { ...this.restForSet } : null,
 						restStartedAtMs: this.restStartedAtMs,
-						restAccumSec: this.restAccumSec
+						restAccumSec: this.restAccumSec,
+						lastSetAtMs: this.lastSetAtMs,
+						idleFromMs: this.idleFromMs,
+						resumedAtMs: this.resumedAtMs,
+						lastSetUnknown: this.lastSetUnknown
 					};
 					try {
 						localStorage.setItem(RESUME_KEY, JSON.stringify(snap));
@@ -229,15 +253,15 @@ class WorkoutStore {
 		if (this.interval) return;
 		this.interval = setInterval(() => {
 			this.nowMs = Date.now();
-			if (
-				this.restRunning &&
-				this.restForSet &&
-				!this.restHapticFired &&
-				this.restElapsedSec >= this.restSeedSec &&
-				settings.current.hapticAtRestEnd
-			) {
-				this.restHapticFired = true;
-				haptic('heavy'); // rest hit zero — native buzz on iOS; on-screen cue everywhere
+			if (this.restRunning && this.restForSet && !this.restHapticFired && this.restElapsedSec >= this.restSeedSec) {
+				// Handed to the OS (the app went out of sight — this tick is the suspended timer
+				// catching up, which can run before visibilitychange does): its alert was the
+				// buzz, and a second one on the way back in is noise.
+				if (this.restAlertAtMs > 0) this.restHapticFired = true;
+				else if (settings.current.hapticAtRestEnd) {
+					this.restHapticFired = true;
+					haptic('heavy'); // rest hit zero — native buzz on iOS; on-screen cue everywhere
+				}
 			}
 		}, 1000);
 	}
@@ -249,6 +273,7 @@ class WorkoutStore {
 	async startFromTemplate(templateId: string, applySuggestions = false): Promise<StartResult> {
 		// Never overwrite a live workout — same guard restore() has always had. The
 		// caller decides what to offer instead (resume, or cancel() then start).
+		this.restoreFirst();
 		if (this.session) return { ok: false, reason: 'in-progress' };
 		const repo = getRepository();
 		await settings.load();
@@ -305,7 +330,7 @@ class WorkoutStore {
 		const occurrences = new Map<string, number>();
 		// A workout starts at its template's gym; the gym row on the workout screen moves it.
 		const gym = normalizeGym(tpl.gym);
-		if (settings.current.autoProgression) await recovery.refresh(); // suggestions must see today's band, not last view's
+		if (settings.current.autoProgression) await recoveryInTime(); // suggestions must see today's band, not last view's
 		for (const [i, ex] of meta.entries()) {
 			const occurrence = occurrences.get(ex.id) ?? 0;
 			occurrences.set(ex.id, occurrence + 1);
@@ -313,11 +338,19 @@ class WorkoutStore {
 			sugg.push(sg);
 			if (sg && applySuggestions && settings.current.autoProgression) applySuggestion(exercises[i].sets, sg);
 		}
+		// Checked again after the reads: a start that waited on storage (or on Whoop) must
+		// not land on top of a workout begun meanwhile — a quick log started while this
+		// one loaded, with sets already in it, was replaced and its snapshot overwritten.
+		if (this.session) return { ok: false, reason: 'in-progress' };
 		this.acceptedSuggestions = applySuggestions && settings.current.autoProgression;
 
 		this.meta = meta;
 		this.plannedRest = plannedRest;
 		this.suggestions = sugg;
+		this.lastSetAtMs = 0;
+		this.idleFromMs = 0;
+		this.resumedAtMs = 0;
+		this.lastSetUnknown = false;
 		this.session = {
 			id: newId(),
 			startedAt: new Date().toISOString(),
@@ -337,12 +370,27 @@ class WorkoutStore {
 		return { ok: true, skippedExerciseIds };
 	}
 
+	/**
+	 * A start must see the saved workout before it decides there is none. A route's own
+	 * onMount runs BEFORE the layout's, which is where restore() normally happens: a cold
+	 * load of /quick started a fresh quick log, restore() then found a session and
+	 * stepped aside, and the next save wrote over the workout in progress.
+	 */
+	private restoreFirst() {
+		if (!this.restored) this.restore();
+	}
+
 	async startAdhoc(): Promise<StartResult> {
+		this.restoreFirst();
 		if (this.session) return { ok: false, reason: 'in-progress' };
 		this.meta = [];
 		this.plannedRest = [];
 		this.suggestions = [];
 		this.acceptedSuggestions = false;
+		this.lastSetAtMs = 0;
+		this.idleFromMs = 0;
+		this.resumedAtMs = 0;
+		this.lastSetUnknown = false;
 		this.session = {
 			id: newId(),
 			startedAt: new Date().toISOString(),
@@ -405,6 +453,14 @@ class WorkoutStore {
 		this.restForSet = snap.restForSet ?? null;
 		this.restStartedAtMs = snap.restStartedAtMs ?? 0;
 		this.restAccumSec = snap.restAccumSec ?? 0;
+		// A snapshot from before the field existed: when its last rest began is when its
+		// last set was logged (0 if no rest was running)
+		this.lastSetAtMs = snap.lastSetAtMs ?? (snap.restForSet ? snap.restStartedAtMs ?? 0 : 0);
+		this.idleFromMs = snap.idleFromMs ?? 0;
+		this.resumedAtMs = snap.resumedAtMs ?? 0;
+		this.lastSetUnknown =
+			snap.lastSetUnknown ??
+			(snap.lastSetAtMs === undefined && !snap.restForSet && snap.session.exercises.some((le) => le.sets.some((x) => x.completed)));
 		this.restRunning = snap.restRunning ?? false;
 		this.session = snap.session;
 		this.nowMs = Date.now();
@@ -421,7 +477,7 @@ class WorkoutStore {
 		// (Only in the foreground. A Done tap on the Lock Screen relaunches a killed app
 		// IN THE BACKGROUND to run the intent, and this code runs there too: cancelling
 		// then would drop the alert that tap just scheduled.)
-		if (!this.outOfSight) cancelRestEndAlert();
+		if (!this.outOfSight) this.dropRestAlert();
 		// …and replay what was done from the Lock Screen BEFORE the Activity is re-synced
 		// to our state (reconcileLiveEvents ends with that sync).
 		void this.reconcileLiveEvents();
@@ -442,7 +498,7 @@ class WorkoutStore {
 		const sugg = new Map<LoggedExercise, Suggestion | null>();
 		const tpl = s.sourceTemplateId ? await repo.getTemplate(s.sourceTemplateId) : undefined;
 		const occurrences = new Map<string, number>();
-		if (settings.current.autoProgression) await recovery.refresh(); // suggestions must see today's band, not last view's
+		if (settings.current.autoProgression) await recoveryInTime(); // suggestions must see today's band, not last view's
 		for (const le of rows) {
 			const preserved = saved.get(le);
 			if (preserved !== undefined) {
@@ -516,7 +572,7 @@ class WorkoutStore {
 
 		if (this.restForSet?.ex === exIndex) {
 			// the exercise we were resting for is gone — nothing left to record it against
-			cancelRestEndAlert();
+			this.dropRestAlert();
 			this.restRunning = false;
 			this.restAccumSec = 0;
 			this.restStartedAtMs = 0;
@@ -562,7 +618,7 @@ class WorkoutStore {
 
 		if (this.restForSet?.ex === exIndex) {
 			// the exercise identity changed mid-rest — nothing left to record the old rest against
-			cancelRestEndAlert();
+			this.dropRestAlert();
 			this.restRunning = false;
 			this.restAccumSec = 0;
 			this.restStartedAtMs = 0;
@@ -808,7 +864,7 @@ class WorkoutStore {
 		if (this.restForSet?.ex === exIndex) {
 			if (this.restForSet.set === setIndex) {
 				// the set we were resting after is gone — nothing to record the rest against
-				cancelRestEndAlert();
+				this.dropRestAlert();
 				this.restRunning = false;
 				this.restAccumSec = 0;
 				this.restStartedAtMs = 0;
@@ -837,7 +893,7 @@ class WorkoutStore {
 			// pointer goes stale and the next completed set's rest gets attributed to
 			// this now-incomplete set and then dropped at finish().
 			if (this.restForSet && this.restForSet.ex === exIndex && this.restForSet.set === setIndex) {
-				cancelRestEndAlert();
+				this.dropRestAlert();
 				this.restRunning = false;
 				this.restAccumSec = 0;
 				this.restStartedAtMs = 0;
@@ -850,7 +906,7 @@ class WorkoutStore {
 			return;
 		}
 		haptic('medium'); // tactile confirm of a logged set
-		cancelRestEndAlert(); // clear any pending alert from the rest we just ended
+		this.dropRestAlert(); // clear any pending alert from the rest we just ended
 		this.completeSetAt(exIndex, setIndex, Date.now());
 		this.restLiveSync();
 	}
@@ -866,10 +922,20 @@ class WorkoutStore {
 		const set = this.session?.exercises[exIndex]?.sets[setIndex];
 		if (!set) return;
 		set.completed = true;
+		// A set ticked long after the one before is usually the forgotten last set, ticked
+		// on coming back to Finish. Remember where that gap began: lastSetAtMs moving to
+		// now would otherwise hide the hours left running, and Finish would save them all
+		// (to Apple Health too) without asking.
+		if (this.lastSetAtMs > 0 && atMs - this.lastSetAtMs > IDLE_AFTER_LAST_SET_MS) {
+			this.idleFromMs = this.lastSetAtMs;
+			this.resumedAtMs = atMs;
+		}
+		this.lastSetAtMs = Math.max(this.lastSetAtMs, atMs);
 		// assign elapsed rest to whichever set we were resting on (read before reset)
 		if (this.restForSet) {
 			const prev = this.session!.exercises[this.restForSet.ex]?.sets[this.restForSet.set];
-			if (prev) prev.restTakenSec = Math.max(0, Math.round(this.restElapsedAt(atMs)));
+			const taken = this.restTakenAt(atMs);
+			if (prev && taken != null) prev.restTakenSec = taken;
 		}
 		// The timer starts after every logged set, except inside a superset round: there
 		// the workout goes straight on to the partner and the round's rest — planned on
@@ -918,6 +984,20 @@ class WorkoutStore {
 			this.restAccumSec = 0;
 			this.restStartedAtMs = 0;
 		}
+	}
+
+	/**
+	 * The rest to record for the set being rested on, as of `atMs` — or none: not a rest
+	 * gone stale (dropStaleRest's rule: over an hour past its plan — the app was left, and
+	 * the gap is not a rest), and not one that began after `atMs` (Finish ending at an
+	 * earlier last set).
+	 */
+	private restTakenAt(atMs: number): number | undefined {
+		if (this.restForSet == null) return undefined;
+		if (this.restRunning && atMs < this.restStartedAtMs) return undefined;
+		const elapsed = this.restElapsedAt(atMs);
+		if (elapsed > this.restSeedSec + 3600) return undefined;
+		return Math.max(0, Math.round(elapsed));
 	}
 
 	/** Rest elapsed as of `atMs` — the wall-clock getter, at a moment that may be past. */
@@ -1024,9 +1104,12 @@ class WorkoutStore {
 	skipRest() {
 		if (this.restForSet) {
 			const prev = this.session?.exercises[this.restForSet.ex]?.sets[this.restForSet.set];
-			if (prev) prev.restTakenSec = Math.max(0, Math.round(this.restElapsedSec));
+			// not a rest gone stale: Skip is the obvious way to clear the overage left by hours
+			// away, and it recorded the whole gap (then templates seeded a 3-hour rest from it)
+			const taken = this.restTakenAt(Date.now());
+			if (prev && taken != null) prev.restTakenSec = taken;
 		}
-		cancelRestEndAlert();
+		this.dropRestAlert();
 		this.restRunning = false;
 		this.restAccumSec = 0;
 		this.restStartedAtMs = 0;
@@ -1130,7 +1213,8 @@ class WorkoutStore {
 				// elapsed includes every minute the app stayed away after it and would inflate
 				// the previous set's recorded rest.
 				const prev = s.exercises[this.restForSet.ex]?.sets[this.restForSet.set];
-				if (prev) prev.restTakenSec = Math.max(0, Math.round(this.restElapsedAt(event.atMs)));
+				const taken = this.restTakenAt(event.atMs);
+				if (prev && taken != null) prev.restTakenSec = taken;
 				this.restRunning = false;
 				this.restAccumSec = 0;
 				this.restStartedAtMs = 0;
@@ -1158,8 +1242,33 @@ class WorkoutStore {
 			// The intents aimed the OS alert at the rest THEY started; the replay has just
 			// made that our rest, so the alert is ours to place again (or to drop, in front).
 			this.syncRestEndAlert();
+		} else if (this.restForSet) {
+			// Back from hours away with the app still in memory (no restore ran): drop a stale
+			// rest here too, or the banner shows a three-hour "overage" (applyLiveEvents ends
+			// with the same call when there were taps to replay).
+			this.dropStaleRest();
+			if (!this.restForSet) this.syncRestEndAlert();
 		}
 		this.restLiveSync();
+	}
+
+	/** The page went out of sight or came back (visibilitychange; public for the tests). */
+	visibilityChanged() {
+		if (!this.outOfSight) {
+			this.nowMs = Date.now();
+			this.syncRestEndAlert(); // back in-app — the on-screen + haptic cue takes over
+			reacquireWakeLock();
+			// replay whatever was done from the Lock Screen while away (sets logged, +30 s, skip)
+			void this.reconcileLiveEvents();
+		} else {
+			// backgrounded mid-rest: hand the rest-over alert to the OS so it still
+			// fires (sound + system buzz) while the app is suspended/locked
+			this.syncRestEndAlert();
+			// Going out of sight is when the Lock Screen takes over. Hand it the rest of the
+			// workout as it stands NOW: a weight typed a moment ago changed a set's target
+			// without going through any method that syncs.
+			this.restLiveSync();
+		}
 	}
 
 	/** True when the page is not on screen: backgrounded, locked, or launched in the
@@ -1180,9 +1289,17 @@ class WorkoutStore {
 		if (this.outOfSight && this.restRunning && rest != null && remaining > 0) {
 			const endMs = this.restStartedAtMs + (this.restSeedSec - this.restAccumSec) * 1000;
 			scheduleRestEndAlert(endMs, this.meta[rest.ex]?.name);
+			this.restAlertAtMs = endMs;
 		} else {
-			cancelRestEndAlert();
+			// Back after the handed-off alert went off: it buzzed for this rest, so the
+			// in-app buzz must not come a second time.
+			if (this.restAlertAtMs > 0 && this.restAlertAtMs <= Date.now()) this.restHapticFired = true;
+			this.dropRestAlert();
 		}
+	}
+	private dropRestAlert() {
+		this.restAlertAtMs = 0;
+		cancelRestEndAlert();
 	}
 
 	private groupBounds(exIndex: number): { start: number; end: number } {
@@ -1206,9 +1323,16 @@ class WorkoutStore {
 		this.activeSet = at.set;
 	}
 
-	async finish(): Promise<FinishResult> {
+	/**
+	 * Save the workout. `endedAtMs` ends it earlier than now — the page offers the time
+	 * of the last set when the workout was left running for hours after it, so a
+	 * forgotten Finish does not save (and write to Apple Health) a 20-hour workout.
+	 */
+	async finish(endedAtMs?: number): Promise<FinishResult> {
 		const s = this.session;
 		if (!s) return { status: 'empty' };
+		const startMs = Date.parse(s.startedAt);
+		const endMs = endedAtMs != null && Number.isFinite(endedAtMs) ? Math.max(endedAtMs, startMs) : Date.now();
 		// Build the finished record on a SNAPSHOT — never mutate the live $state session
 		// before the await. If upsert throws (storage full / WebKit eviction), the
 		// in-progress workout and its localStorage resume snapshot must stay intact and
@@ -1220,9 +1344,10 @@ class WorkoutStore {
 		// fold the final running rest into its set
 		if (this.restForSet) {
 			const prev = out.exercises[this.restForSet.ex]?.sets[this.restForSet.set];
-			if (prev) prev.restTakenSec = Math.max(0, Math.round(this.restElapsedSec));
+			const taken = this.restTakenAt(endMs);
+			if (prev && taken != null) prev.restTakenSec = taken;
 		}
-		out.endedAt = new Date().toISOString();
+		out.endedAt = new Date(endMs).toISOString();
 		// keep only completed sets (drop prefilled-but-unchecked ones), then drop empty exercises
 		out.exercises = out.exercises
 			.map((e) => ({ ...e, sets: e.sets.filter((x) => x.completed) }))
@@ -1248,13 +1373,17 @@ class WorkoutStore {
 	cancel() {
 		this.stopInterval();
 		allowSleep();
-		cancelRestEndAlert();
+		this.dropRestAlert();
 		endWorkoutLiveActivity();
 		this.session = null;
 		this.meta = [];
 		this.plannedRest = [];
 		this.suggestions = [];
 		this.acceptedSuggestions = false;
+		this.lastSetAtMs = 0;
+		this.idleFromMs = 0;
+		this.resumedAtMs = 0;
+		this.lastSetUnknown = false;
 		this.resetTimerState();
 		try {
 			if (typeof localStorage !== 'undefined') localStorage.removeItem(RESUME_KEY);

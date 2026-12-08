@@ -2,6 +2,7 @@
 	import { onMount, tick } from 'svelte';
 	import { page } from '$app/stores';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
+	import { skipNextRestore } from '$lib/scrollMemory';
 	import { getRepository } from '$lib/db';
 	import type { Exercise, WorkoutSession } from '$lib/types';
 	import { createSessionEditDraft, createSessionEditExercise, appendSessionEditSet, isSessionEditDraft, resetDraftTimesForZone, sessionEditTimeZone, validateSessionEdit, type SessionEditDraft, type DraftExercise, type DraftSet } from '$lib/sessionEdit';
@@ -19,6 +20,7 @@
 	import { loadKnownGyms } from '$lib/gymList';
 	import type { KnownGym } from '$lib/gyms';
 	import { setNames } from '$lib/setKind';
+	import { sheetOut, backdropOut, sheetDrag, dialogFocus } from '$lib/sheet';
 
 	const id = $derived($page.params.id ?? '');
 	const cacheKey = $derived(`buffy:historyEdit:${id}`);
@@ -47,7 +49,8 @@
 	let timesReset = $state(false);
 	/** Path of the page that opened the editor ('' on a cold load of this URL). */
 	let openedFrom = '';
-	afterNavigate((navigation) => { openedFrom = navigation.from?.url.pathname ?? ''; });
+	// a cold load arrives with a `from` whose url is null — that threw here on every reload
+	afterNavigate((navigation) => { openedFrom = navigation.from?.url?.pathname ?? ''; });
 	const detailPath = $derived(`/history/${id}`);
 	const UPDATED_KEY = 'buffy:historyUpdated';
 	let pickerOpen = $state(false);
@@ -216,8 +219,13 @@
 		errors = {};
 		await tick();
 		document.getElementById(row.key)?.scrollIntoView({ block: 'start', behavior: 'auto' });
+		// focus now, still inside the tap — iOS only raises the keyboard for a focus made
+		// in response to the user's touch. The picker, still sliding out, leaves it alone
+		// (dialogFocus only restores focus that is still its own).
 		document.getElementById(row.key)?.querySelector<HTMLInputElement>('.inp')?.focus();
 	}
+	function closePicker() { pickerOpen = false; }
+	function closeDiscard() { discardOpen = false; }
 	async function updateRelatedData() {
 		const repo = getRepository();
 		await Promise.allSettled([
@@ -273,6 +281,9 @@
 			const viaBack = openedFrom === detailPath;
 			if (viaBack) {
 				try { sessionStorage.setItem(UPDATED_KEY, id); } catch { /* the banner is a courtesy */ }
+				// the "Workout updated." line sits at the top of the workout: arrive there, not
+				// at the scroll position the workout was left at
+				skipNextRestore();
 			}
 			try { await leaveTo(`${detailPath}?updated=1`, viaBack); }
 			catch {
@@ -284,23 +295,6 @@
 		} finally { saving = false; }
 	}
 
-	/** Trap keyboard focus and return it to the opener when a sheet closes. */
-	function dialogFocus(node: HTMLElement) {
-		const previous = document.activeElement as HTMLElement | null;
-		node.focus();
-		function keydown(event: KeyboardEvent) {
-			if (event.key === 'Escape') { event.preventDefault(); pickerOpen = false; discardOpen = false; }
-			if (event.key !== 'Tab') return;
-			const controls = [...node.querySelectorAll<HTMLElement>('button:not(:disabled), input, textarea, [tabindex="0"]')];
-			const first = controls[0];
-			const last = controls.at(-1);
-			if (event.shiftKey) {
-				if (document.activeElement === first || document.activeElement === node) { event.preventDefault(); last?.focus(); }
-			} else if (document.activeElement === last || document.activeElement === node) { event.preventDefault(); first?.focus(); }
-		}
-		node.addEventListener('keydown', keydown);
-		return { destroy() { node.removeEventListener('keydown', keydown); if (previous?.isConnected) previous.focus(); } };
-	}
 </script>
 
 <svelte:head><title>Edit workout · Buffy</title></svelte:head>
@@ -314,7 +308,7 @@
 			{:else if draft}
 				<form id="workout-edit" class="editor-content pad" onsubmit={(event) => { event.preventDefault(); void save(); }}>
 					<fieldset disabled={saving}>
-						{#if restored}<p class="notice" role="status">Unsaved changes restored.{#if timesReset} This device’s time zone has changed, so the date and times were reset to the saved ones.{/if}</p>{/if}
+						{#if restored}<p class="notice" role="status">Unsaved changes restored.{#if timesReset}{' '}This device’s time zone has changed, so the date and times were reset to the saved ones.{/if}</p>{/if}
 						{#if cacheError}<p class="notice" role="status">Draft recovery is unavailable. Keep this screen open until you save.</p>{/if}
 						<div class="intro"><p class="eyebrow">CORRECT YOUR LOG</p><p class="txt-sm">Changes apply to this workout. Your routine stays as planned.</p></div>
 						<div class="card card-pad session-fields">
@@ -357,15 +351,15 @@
 		{/if}
 	</div>
 	{#if discardOpen}
-		<button class="sheet-backdrop" aria-label="Keep editing" onclick={() => (discardOpen = false)}></button>
-		<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="discard-title" tabindex="-1" use:dialogFocus>
-			<div class="sheet-grip" aria-hidden="true"></div><h2 class="h-card" id="discard-title">Discard changes?</h2><p class="txt dialog-copy">{reloadRequested ? 'Your draft will be replaced with the latest saved workout.' : 'Your saved workout will stay as it was. These edits will be removed.'}</p><div class="dialog-actions"><Button variant="bordered" onclick={() => (discardOpen = false)}>Keep editing</Button><Button variant="destructive" onclick={discard}>Discard changes</Button></div>
+		<button class="sheet-backdrop" aria-label="Keep editing" onclick={closeDiscard} out:backdropOut></button>
+		<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="discard-title" tabindex="-1" use:dialogFocus={closeDiscard} use:sheetDrag={closeDiscard} out:sheetOut>
+			<div class="sheet-grip" aria-hidden="true"></div><h2 class="h-card" id="discard-title">Discard changes?</h2><p class="txt dialog-copy">{reloadRequested ? 'Your draft will be replaced with the latest saved workout.' : 'Your saved workout will stay as it was. These edits will be removed.'}</p><div class="dialog-actions"><Button variant="bordered" onclick={closeDiscard}>Keep editing</Button><Button variant="destructive" onclick={discard}>Discard changes</Button></div>
 		</div>
 	{/if}
 	{#if pickerOpen}
-		<button class="sheet-backdrop" aria-label="Close exercise picker" onclick={() => (pickerOpen = false)}></button>
-		<div class="sheet picker" role="dialog" aria-modal="true" aria-labelledby="picker-title" tabindex="-1" use:dialogFocus>
-			<div class="sheet-grip" aria-hidden="true"></div><div class="picker-heading"><h2 class="h-card" id="picker-title">Add exercise</h2><Button variant="plain" size="regular" onclick={() => (pickerOpen = false)}>Done</Button></div>
+		<button class="sheet-backdrop" aria-label="Close exercise picker" onclick={closePicker} out:backdropOut></button>
+		<div class="sheet picker" role="dialog" aria-modal="true" aria-labelledby="picker-title" tabindex="-1" use:dialogFocus={closePicker} use:sheetDrag={closePicker} out:sheetOut>
+			<div class="sheet-grip" aria-hidden="true"></div><div class="picker-heading"><h2 class="h-card" id="picker-title">Add exercise</h2><Button variant="plain" size="regular" onclick={closePicker}>Done</Button></div>
 			<input class="inp search-input" type="search" aria-label="Search exercises" placeholder="Search exercises…" bind:value={query} />
 			<div class="picker-results">{#each matches as exercise (exercise.id)}<button type="button" class="picker-row" aria-label={exercise.name} onclick={() => addExercise(exercise)}><Thumb equip={exercise.equipment} size="sm" /><span>{exercise.name}<small>{exercise.equipment}</small></span><Icon name="plus" size={18} /></button>{:else}<p class="txt empty-results">No exercises found. Try another name.</p>{/each}</div>
 		</div>
@@ -385,6 +379,12 @@
 	.session-fields { display:flex; flex-direction:column; gap:16px; }
 	.field { display:flex; flex-direction:column; gap:7px; font-size:calc(var(--dt-base)*12/17); color:var(--ink-2); min-width:0; }
 	.field .inp { width:100%; min-width:0; min-height:46px; font-size:max(16px,var(--dt-base)); padding:10px 12px; text-align:left; }
+	/* iOS sizes a native date field to its text and ignores width:100%: "5 Dec BE 2569 at
+	   21:56" (a Buddhist-calendar locale) ran past the card's edge in the simulator.
+	   Without the native appearance it takes the column's width; tapping still opens
+	   the system date picker. */
+	.field .inp[type='datetime-local'] { display:block; -webkit-appearance:none; appearance:none; max-width:100%; }
+	.field .inp[type='datetime-local']::-webkit-date-and-time-value { text-align:left; }
 	.field textarea { resize:vertical; font-family:var(--font-ui); }
 	.title-input { font-weight:500; }
 	.timing { border-top:1px solid var(--line); padding-top:4px; }

@@ -7,7 +7,7 @@ import {
   sessionDurationSec,
   cardioDistanceKm,
 } from "$lib/compute";
-import { kg, volK, mmss } from "$lib/format";
+import { countOf, kg, volK, mmss } from "$lib/format";
 import { workSets } from "$lib/setKind";
 // PR dates are ALL-TIME, so they can be years old — dayWithYear keeps "Sat 31 May"
 // from meaning two different years (relativeDay never prints one).
@@ -97,6 +97,21 @@ export interface Kpis {
   timeThisWeekSec: number;
   timeDeltaPct: number | null;
 }
+/** Sessions started this calendar week (from Monday 00:00, local) — THE "this week".
+ *  History, Trends and the widget must all count the same week: History used to count
+ *  the last 7 days, so the two screens disagreed on any day but Sunday. */
+export function sessionsThisWeek(
+  sessions: WorkoutSession[],
+  now = new Date()
+): number {
+  const from = startOfWeek(now).getTime();
+  const to = addDays(startOfWeek(now), 7).getTime();
+  return sessions.filter((s) => {
+    const t = Date.parse(s.startedAt);
+    return t >= from && t < to;
+  }).length;
+}
+
 export function kpis(sessions: WorkoutSession[], now = new Date()): Kpis {
   const tw0d = startOfWeek(now);
   const tw0 = tw0d.getTime();
@@ -171,19 +186,28 @@ export function weeklyVolume(
 }
 
 // ---- Consistency heatmap: weeks × 7 (Mon..Sun), intensity 0..3 --------------
+/** The heatmap never draws more than a year: on "All" with three years of history the
+ *  grid was 157 columns of 1.6px cells. The header counts what the grid shows. */
+export const HEATMAP_MAX_WEEKS = 52;
 export interface Heat {
   weeks: number[][];
   sessions: number;
   perWeek: number;
+  /** the window was longer than HEATMAP_MAX_WEEKS — only the most recent are shown */
+  capped: boolean;
 }
 export function heatmap(
   sessions: WorkoutSession[],
   win: TrendWindow,
   now = new Date()
 ): Heat {
-  const n = weeksInWindow(sessions, win, now);
+  const full = weeksInWindow(sessions, win, now);
+  const n = Math.min(full, HEATMAP_MAX_WEEKS);
   const base = windowStart(n, now);
-  const list = inWindow(sessions, win, now);
+  const cut = base.getTime();
+  const list = inWindow(sessions, win, now).filter(
+    (s) => Date.parse(s.startedAt) >= cut
+  );
   const dayVol = new Map<number, number>();
   const daysTrained = new Set<number>();
   for (const s of list) {
@@ -216,6 +240,7 @@ export function heatmap(
     weeks,
     sessions: list.length,
     perWeek: Math.round((list.length / n) * 10) / 10,
+    capped: full > n,
   };
 }
 
@@ -391,14 +416,14 @@ export function progression(
       prs.push({
         ic: "arrowU",
         l: "All-time most reps",
-        v: `${bestReps} reps`,
+        v: countOf(bestReps, "rep"),
         when: dayWithYear(bestRepsDate, now),
       });
     if (bestVol)
       prs.push({
         ic: "chart",
         l: "All-time most reps in a session",
-        v: `${bestVol} reps`,
+        v: countOf(bestVol, "rep"),
         when: dayWithYear(bestVolDate, now),
       });
   } else if (isTime) {
@@ -412,7 +437,7 @@ export function progression(
   }
 
   const first = topset[0] ?? 0;
-  const last = topset.at(-1) ?? 0;
+  const last = topset[topset.length - 1] ?? 0;
   const pct = first > 0 ? Math.round(((last - first) / first) * 100) : 0;
   const fmt = (n: number) =>
     hasWeight ? `${kg(n)}` : isTime ? mmss(n) : `${n}`;
@@ -500,7 +525,7 @@ export function recentPRs(
       v: isTime
         ? mmss(best)
         : bw
-        ? `${best} reps`
+        ? countOf(best, "rep")
         : isCardio
         ? dist(best)
         : `${kg(best)} kg`,

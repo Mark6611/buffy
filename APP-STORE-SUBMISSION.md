@@ -102,6 +102,11 @@ Optional integrations (the app is fully functional without them):
   connected flow on request.
 • iCloud Sync — optional, off by default; mirrors workouts (never health data) to the reviewer's
   own private iCloud.
+• Spotify — optional. Paste a Spotify playlist link in Settings → Music and a "Play on Spotify"
+  button appears on the workout screen; it simply opens that link (the Spotify app if installed,
+  otherwise Spotify's web page). There is no Spotify sign-in, no Spotify API use, and Buffy never
+  reads or sends what the user plays. To try it: Settings → Music → paste
+  https://open.spotify.com/playlist/37i9dQZF1DX76Wlfdnj7AP, then start any workout.
 
 No login, no ads, no analytics. Privacy policy: https://buffy-six.vercel.app/privacy
 ```

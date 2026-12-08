@@ -29,6 +29,27 @@
 		open = dragX < 0;
 	});
 
+	// When the drawer last opened. For the moment it is still sliding open (0.2 s) its
+	// buttons sit under the sliding row, so a quick tap aimed at "Move down" lands on the
+	// row — that must not count as "tap the open row to close it", nor may a scroll
+	// started by the same tap.
+	let openedAt = 0;
+	const settling = () => performance.now() - openedAt < 300;
+
+	// An open drawer shuts when the list scrolls, as iOS rows do — it used to stay open
+	// under the finger for the rest of the workout. (Scroll does not bubble: listen in
+	// the capture phase to hear the inner scroller.)
+	$effect(() => {
+		if (dragX >= 0) return;
+		const shut = () => {
+			if (dragging) return;
+			if (settling()) return;
+			dragX = 0;
+		};
+		document.addEventListener('scroll', shut, true);
+		return () => document.removeEventListener('scroll', shut, true);
+	});
+
 	/** Snap shut — called by the parent on every other row when one opens. */
 	export function close() {
 		dragX = 0;
@@ -41,7 +62,10 @@
 	export function toggle() {
 		const wasOpen = dragX < 0;
 		dragX = wasOpen ? 0 : -actionsWidth;
-		if (!wasOpen) onOpen?.();
+		if (!wasOpen) {
+			openedAt = performance.now();
+			onOpen?.();
+		}
 	}
 
 	function onPointerDown(e: PointerEvent) {
@@ -69,9 +93,24 @@
 	function onPointerUp(e: PointerEvent) {
 		if (!dragging) return;
 		endDrag(e);
+		// a tap on an open row (not on one of its buttons — the ⋯ trigger toggles itself)
+		// closes it; before, a tap that moved nothing left it open
+		const tapped = Math.abs(e.clientX - startX) < 6;
+		if (tapped && startDragX < 0 && !(e.target as HTMLElement).closest('button, a, input')) {
+			// still sliding open: the tap was aimed at a button not yet uncovered
+			if (settling()) {
+				dragX = -actionsWidth;
+				return;
+			}
+			dragX = 0;
+			return;
+		}
 		const shouldOpen = dragX < -actionsWidth / 2;
 		dragX = shouldOpen ? -actionsWidth : 0;
-		if (shouldOpen) onOpen?.();
+		if (shouldOpen) {
+			if (startDragX >= 0) openedAt = performance.now();
+			onOpen?.();
+		}
 	}
 	function onPointerCancel(e: PointerEvent) {
 		if (!dragging) return;
@@ -87,7 +126,9 @@
 	     .swipe-content is opaque and simply covers them — so inert is what actually
 	     hides them. Note inert is a no-op on iOS 15.0–15.4, where they are merely
 	     obscured. Safe to keep now that toggle() gives a non-gesture way in. -->
-	<div class="swipe-actions" inert={dragX >= 0}>{@render actions()}</div>
+	<!-- hidden, not just covered, while closed: the red Delete under the row bled
+	     through the anti-aliased rounded corner as a stray pink arc -->
+	<div class="swipe-actions" class:shown={dragX < 0} inert={dragX >= 0}>{@render actions()}</div>
 	<!-- role="group": a drag-to-reveal gesture surface, not a single actionable
 	     control. The gesture itself has no keyboard equivalent by design — the parent
 	     renders a visible trigger wired to toggle() instead. -->
@@ -117,6 +158,13 @@
 		display: flex;
 		justify-content: flex-end;
 		align-items: stretch;
+		/* hidden only once the row has slid shut (the 0.2s settle below) */
+		visibility: hidden;
+		transition: visibility 0s linear 0.2s;
+	}
+	.swipe-actions.shown {
+		visibility: visible;
+		transition-delay: 0s;
 	}
 	.swipe-content {
 		position: relative;
@@ -132,6 +180,9 @@
 	@media (prefers-reduced-motion: reduce) {
 		.swipe-content {
 			transition: none !important;
+		}
+		.swipe-actions {
+			transition: none;
 		}
 	}
 </style>

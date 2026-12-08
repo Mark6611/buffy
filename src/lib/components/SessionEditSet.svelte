@@ -54,7 +54,7 @@
 {#snippet input(field: Field)}
 	{@const error = errors[`${path}/${field.key}`]}
 	<label class="field">
-		<span>{field.label}{#if field.key === 'weight'}{#if set.perSide}<small> · each side</small>{/if}{/if}</span>
+		<span>{field.label}{#if field.key === 'weight'}{#if set.perSide}{' '}<small>· each side</small>{/if}{/if}</span>
 		<input class="inp" type="text" inputmode={field.time ? 'text' : field.key === 'reps' ? 'numeric' : 'decimal'}
 			aria-label={`${name} ${field.accessible}${field.key === 'weight' && set.perSide ? ', each side' : ''}`} aria-invalid={!!error}
 			aria-describedby={error ? `${path}/${field.key}/error` : undefined}

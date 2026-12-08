@@ -5,10 +5,42 @@ import { seedDatabase } from './seed';
 
 export type { Repository } from './repository';
 
-let repo: DexieRepository | null = null;
+let repo: Repository | null = null;
+
+// Every write goes through the repository, so it can count them: a screen that keeps
+// what it last read (Home paints its last read on return, instead of skeletons) asks
+// whether anything was written since, and reads afresh if so. Without it Home painted
+// the old list after a template was edited, then reordered it a few frames later.
+let writes = 0;
+const READS = /^(list|get|last)/;
+
+/** How many repository writes have started or finished — compare two readings. */
+export function writeCount(): number {
+	return writes;
+}
+
+function counting(target: DexieRepository): Repository {
+	return new Proxy(target, {
+		get(t, prop) {
+			const value = Reflect.get(t, prop, t);
+			if (typeof value !== 'function') return value;
+			if (typeof prop !== 'string' || READS.test(prop)) return value.bind(t);
+			return (...args: unknown[]) => {
+				writes++;
+				const result = value.apply(t, args);
+				// …and again once it lands, so a read made mid-write does not pass for fresh
+				void Promise.resolve(result).then(
+					() => void writes++,
+					() => void writes++
+				);
+				return result;
+			};
+		}
+	}) as unknown as Repository;
+}
 
 export function getRepository(): Repository {
-	if (!repo) repo = new DexieRepository();
+	if (!repo) repo = counting(new DexieRepository());
 	return repo;
 }
 

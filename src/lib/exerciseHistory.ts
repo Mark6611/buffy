@@ -19,7 +19,7 @@ import type { Exercise, ID, LoggedSet, WorkoutSession } from '$lib/types';
 import { gymKey, normalizeGym } from '$lib/gyms';
 import { workSets } from '$lib/setKind';
 import { est1RM } from '$lib/analytics';
-import { kg, mmss } from '$lib/format';
+import { countOf, kg, mmss } from '$lib/format';
 import type { Suggestion } from '$lib/progression';
 
 export type HistoryScope = 'template' | 'gym' | 'all';
@@ -169,7 +169,7 @@ export function bestSet(entries: HistoryEntry[], ex: ExerciseKind): { label: str
 	const s = best.set;
 	let label = setLabel(s, ex);
 	if (isLoaded(ex)) label = `${kg(s.weight ?? 0)} kg × ${s.reps ?? 0}`;
-	else if (ex.trackingType === 'weight_reps') label = `${s.reps ?? 0} reps`;
+	else if (ex.trackingType === 'weight_reps') label = countOf(s.reps ?? 0, 'rep');
 	else if (ex.trackingType === 'cardio' && ex.cardioMetric === 'distance') label = `${Math.round(s.distanceMeters ?? 0)} m`;
 	return { label, startedAt: best.startedAt };
 }
@@ -179,7 +179,7 @@ export function nextTargetLabel(sg: Suggestion | null | undefined): string {
 	if (!sg) return '';
 	const one = (t: { weight?: number; reps?: number; durationSec?: number }): string => {
 		if (t.weight != null) return `${kg(t.weight)} kg`;
-		if (t.reps != null) return `${t.reps} reps`;
+		if (t.reps != null) return countOf(t.reps, 'rep');
 		if (t.durationSec != null) return mmss(t.durationSec);
 		return '';
 	};
@@ -190,7 +190,7 @@ export function nextTargetLabel(sg: Suggestion | null | undefined): string {
 		const labels = training.map(one);
 		if (!labels.some((l) => l !== '')) return '';
 		if (labels.every((l) => l === labels[0])) return labels[0];
-		return labels.map((l) => (l === '' ? '—' : l.replace(/ (kg|reps)$/, ''))).join(' / ') + unitSuffix(training);
+		return labels.map((l) => (l === '' ? '—' : l.replace(/ (kg|reps?)$/, ''))).join(' / ') + unitSuffix(training);
 	}
 	return one({ weight: sg.nextWeight, reps: sg.nextReps, durationSec: sg.nextDurationSec });
 }

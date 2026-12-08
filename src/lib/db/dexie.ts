@@ -91,6 +91,12 @@ class BuffyDB extends Dexie {
     this.version(7)
       .stores({})
       .upgrade(() => {});
+    // v8: Settings gains the optional `spotifyUrl` (the workout screen's music link —
+    // see $lib/spotify). It lives inside the settings record; absent means "no link set",
+    // which is true on every existing device, so the upgrade is deliberately empty.
+    this.version(8)
+      .stores({})
+      .upgrade(() => {});
     // If another tab upgrades the schema, close this connection rather than block it.
     this.on("versionchange", () => this.close());
   }

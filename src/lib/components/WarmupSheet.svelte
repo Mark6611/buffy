@@ -4,6 +4,7 @@
 	// plain rows and get a toggle back, so this knows nothing about either store.
 	// See $lib/setKind for what marking a set changes.
 	import Button from '$lib/components/Button.svelte';
+	import { backdropOut, dialogFocus, sheetDrag, sheetOut } from '$lib/sheet';
 
 	let {
 		exerciseName,
@@ -24,20 +25,13 @@
 		onclose: () => void;
 	} = $props();
 
-	// the sheet is modal — move focus into it so VoiceOver / a keyboard land inside
-	function focusNode(node: HTMLElement) {
-		node.focus();
-	}
-	function keydown(e: KeyboardEvent) {
-		if (e.key === 'Escape') {
-			e.preventDefault();
-			onclose();
-		}
-	}
+	// Modal ($lib/sheet): focus moves in, Tab stays inside, Escape and a drag on the
+	// grabber close it, focus goes back to the button that opened it, and it slides
+	// out. The owner's {#if} around this component is what plays the out: transitions.
 </script>
 
-<button class="sheet-backdrop" aria-label="Close warm-up sets" onclick={onclose}></button>
-<div class="sheet sheet-scroll" role="dialog" aria-modal="true" aria-labelledby="warmup-sheet-title" tabindex="-1" use:focusNode onkeydown={keydown}>
+<button class="sheet-backdrop" aria-label="Close warm-up sets" onclick={onclose} out:backdropOut></button>
+<div class="sheet sheet-scroll" role="dialog" aria-modal="true" aria-labelledby="warmup-sheet-title" tabindex="-1" use:dialogFocus={onclose} use:sheetDrag={onclose} out:sheetOut>
 	<div class="sheet-grip" aria-hidden="true"></div>
 	<div class="warmup-head">
 		<div class="h-card" id="warmup-sheet-title" style="font-size:calc(var(--dt-base)*19/17)">Warm-up sets</div>

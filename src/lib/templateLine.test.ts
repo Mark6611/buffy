@@ -30,7 +30,7 @@ describe('plannedLine', () => {
 	});
 	it('describes the working sets, and notes the warm-ups instead of reading them as set 1', () => {
 		const ramped = te({ targetReps: 8, targetWeight: 40, kind: 'warmup' }, { targetReps: 5, targetWeight: 60, kind: 'warmup' }, { targetReps: 8, targetWeight: 80 }, { targetReps: 8, targetWeight: 80 });
-		expect(plannedLine(ramped, ex({}))).toBe('2 × 8 · 80kg + 2 warm-up');
+		expect(plannedLine(ramped, ex({}))).toBe('2 × 8 · 80kg + 2 warm-ups');
 		expect(plannedLine(te({ targetReps: 8, targetWeight: 40, kind: 'warmup' }), ex({}))).toBe('1 warm-up');
 	});
 });

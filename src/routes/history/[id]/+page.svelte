@@ -6,9 +6,10 @@
 	import { captureSessionIntensity } from '$lib/sessionIntensity';
 	import { sessionVolume, sessionSetCount, sessionDurationSec, cardioSplit500Sec } from '$lib/compute';
 	import { setNames } from '$lib/setKind';
-	import { hhmm, mmss, kg, volK } from '$lib/format';
+	import { hhmm, mmss, kg, volK, elapsedClock, durationLabel } from '$lib/format';
 	import { dayWithYear } from '$lib/historyFormat';
-	import { buildTemplateFromSession } from '$lib/templateSync';
+	import { buildTemplateFromSession, forkTemplateFromSession, suggestForkName, templateNameTaken } from '$lib/templateSync';
+	import { sheetOut, backdropOut, sheetDrag, dialogFocus } from '$lib/sheet';
 	import type { WorkoutSession, Exercise, LoggedExercise, SupersetGroup, Template } from '$lib/types';
 	import TopBar from '$lib/components/TopBar.svelte';
 	import Thumb from '$lib/components/Thumb.svelte';
@@ -92,26 +93,49 @@
 	let saveAsTemplate = $state(false);
 	let templateName = $state('');
 	let savedName = $state('');
+	/** Live template names, read when the sheet opens: two templates that read the same
+	 *  on the home screen are one too many ("Push copy" saved twice made two of them). */
+	let takenNames = $state<string[]>([]);
+	/** The template this workout was logged from, if it still exists. */
+	let sourceTemplate = $state<Template | undefined>(undefined);
+	const nameTaken = $derived(templateNameTaken(templateName, takenNames));
 
-	function openSaveTemplate() {
-		if (!s) return;
+	async function openSaveTemplate() {
+		const session = s;
+		if (!session) return;
 		sheetError = '';
-		// A session logged FROM a template usually sits next to a template of the same
-		// name, so offer the copy suffix rather than a confusing duplicate.
-		templateName = s.title ? (s.sourceTemplateId ? `${s.title} copy` : s.title) : 'New Template';
+		let names: string[] = [];
+		let source: Template | undefined;
+		try {
+			const repo = getRepository();
+			names = (await repo.listTemplates()).map((t) => t.name);
+			if (session.sourceTemplateId) source = await repo.getTemplate(session.sourceTemplateId);
+		} catch {
+			// can't read the list: still let the user name it; the save reports a real failure
+		}
+		takenNames = names;
+		sourceTemplate = source;
+		const title = session.title?.trim() || 'New Template';
+		// A workout logged FROM a template sits next to that template, so offer the next
+		// free "<name> copy"; a quick log keeps its own title unless a template has it.
+		if (source) templateName = suggestForkName(source.name, names);
+		else if (templateNameTaken(title, names)) templateName = suggestForkName(title, names);
+		else templateName = title;
 		saveAsTemplate = true;
+	}
+	function closeSaveTemplate() {
+		if (busy) return; // the save is in flight: the sheet stays until it lands
+		saveAsTemplate = false;
 	}
 
 	/** buildTemplateFromSession() was written for quick-log sessions, which never group,
 	 *  so it returns `groups: []`. A workout logged from a template CAN carry superset
 	 *  groupIds, and a template whose `groups` doesn't list them loses the round-based
-	 *  rest behaviour — so rebuild the groups from the ids that survived the mapping,
-	 *  preferring the source template's own rest value where it still exists. */
-	function rebuildGroups(t: Template, source: Template | undefined): SupersetGroup[] {
+	 *  rest behaviour — so rebuild the groups from the ids that survived the mapping.
+	 *  (Only reached when the source template is gone: a live one is forked instead.) */
+	function rebuildGroups(t: Template): SupersetGroup[] {
 		const ids = [...new Set(t.exercises.map((e) => e.groupId).filter((g): g is string => !!g))];
 		return ids.map((id) => {
-			const original = source?.groups.find((g) => g.id === id);
-			if (original) return { ...original };
 			const member = t.exercises.find((e) => e.groupId === id);
 			return { id, restSec: member?.plannedSets[0]?.targetRestSec ?? 60 };
 		});
@@ -120,14 +144,24 @@
 	async function doSaveAsTemplate() {
 		const name = templateName.trim();
 		if (!s || !name || busy) return;
+		// Enter in the name field reaches here past the disabled button
+		if (templateNameTaken(name, takenNames)) return;
 		busy = true;
 		sheetError = '';
 		try {
 			const repo = getRepository();
 			const exById = new Map((await repo.listExercises()).map((e) => [e.id, e]));
-			const t = buildTemplateFromSession($state.snapshot(s), exById, name);
-			const source = s.sourceTemplateId ? await repo.getTemplate(s.sourceTemplateId) : undefined;
-			await repo.upsertTemplate({ ...t, groups: rebuildGroups(t, source) });
+			const session = $state.snapshot(s);
+			const source = sourceTemplate ? $state.snapshot(sourceTemplate) : undefined;
+			if (source) {
+				// The routine still exists: fork it, as the finish sheet's "Save as a new
+				// template" does — its rests are the routine's, not the ones taken today
+				// (finish() stamps the few seconds after the last tick onto the last set).
+				await repo.upsertTemplate(forkTemplateFromSession(source, session, exById, name));
+			} else {
+				const t = buildTemplateFromSession(session, exById, name);
+				await repo.upsertTemplate({ ...t, groups: rebuildGroups(t) });
+			}
 			saveAsTemplate = false;
 			savedName = name;
 		} catch (e) {
@@ -137,9 +171,9 @@
 		}
 	}
 
-	// move focus into the sheet so VoiceOver/keyboard land inside the dialog
-	function autofocusNode(n: HTMLElement) {
-		n.focus();
+	function closeDelete() {
+		if (busy) return;
+		confirmDelete = false;
 	}
 </script>
 
@@ -170,7 +204,7 @@
 			{:else if tt === 'time_hold'}
 				<tr><th class="l" style="width:38px">Set</th><th>Rest</th><th>Hold</th></tr>
 			{:else}
-				<tr><th class="l" style="width:38px">Set</th><th>Rest</th><th>Reps</th>{#if !bw}<th>kg{#if perSide}<span class="col-x2"> ×2</span>{/if}</th>{/if}{#if hasRpe}<th>RPE</th>{/if}</tr>
+				<tr><th class="l" style="width:38px">Set</th><th>Rest</th><th>Reps</th>{#if !bw}<th>kg{#if perSide}<span class="col-x2">&nbsp;×2</span>{/if}</th>{/if}{#if hasRpe}<th>RPE</th>{/if}</tr>
 			{/if}
 		</thead>
 		<tbody>
@@ -202,14 +236,14 @@
 				{#if showUpdated}<p class="txt-sm" role="status" style="color:var(--accent-ink);margin-bottom:12px">Workout updated.</p>{/if}
 				<h1 class="h-app" style="font-size:calc(var(--dt-base)*26/17)">{s.title ?? 'Workout'}</h1>
 				<div class="txt-sm mono" style="margin-top:4px;margin-bottom:12px">
-					{dayWithYear(s.startedAt)} · {hhmm(s.startedAt)} · {mmss(sessionDurationSec(s) ?? 0)}{#if s.gym} · {s.gym}{/if}
+					{dayWithYear(s.startedAt)} · {hhmm(s.startedAt)} · {durationLabel(sessionDurationSec(s) ?? 0)}{#if s.gym}{' '}· {s.gym}{/if}
 				</div>
 				<div class="card card-pad" style="display:flex;justify-content:space-between;margin-bottom:16px">
 					<Kpi v={String(sessionSetCount(s))} l="sets" />
 					<span style="width:1px;background:var(--line)"></span>
 					<Kpi v={volK(sessionVolume(s))} l="volume kg" mono />
 					<span style="width:1px;background:var(--line)"></span>
-					<Kpi v={mmss(sessionDurationSec(s) ?? 0)} l="duration" mono />
+					<Kpi v={elapsedClock(sessionDurationSec(s) ?? 0)} l="duration" mono />
 				</div>
 
 				{#if s.intensity || s.whoop || s.calories}
@@ -236,7 +270,7 @@
 						<div style="display:flex;gap:1px;height:8px;border-radius:var(--r-pill);overflow:hidden;background:var(--surface-2)">
 							{#each [wi.zones.z1, wi.zones.z2, wi.zones.z3, wi.zones.z4, wi.zones.z5] as frac, zi (zi)}
 								{#if frac > 0}
-									<span style="width:{frac * 100}%;background:color-mix(in oklch, var(--accent) {15 + zi * 21}%, var(--surface-2))"></span>
+									<span style="width:{frac * 100}%;background:rgb(var(--accent-rgb) / {(15 + zi * 21) / 100})"></span>
 								{/if}
 							{/each}
 						</div>
@@ -291,16 +325,35 @@
 	</div>
 
 	{#if saveAsTemplate}
-		<button class="sheet-backdrop" aria-label="Cancel" onclick={() => (saveAsTemplate = false)} disabled={busy}></button>
-		<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="tpl-title" tabindex="-1" use:autofocusNode>
+		<button class="sheet-backdrop" aria-label="Cancel" onclick={closeSaveTemplate} disabled={busy} out:backdropOut></button>
+		<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="tpl-title" tabindex="-1" use:dialogFocus={closeSaveTemplate} use:sheetDrag={closeSaveTemplate} out:sheetOut>
 			<div class="sheet-grip" aria-hidden="true"></div>
 			<span class="stat-ic" style="width:46px;height:46px;background:var(--accent-tint);margin-bottom:14px"><Icon name="copy" size={22} color="var(--accent-ink)" /></span>
 			<div class="h-card" id="tpl-title" style="font-size:calc(var(--dt-base)*19/17);margin-bottom:6px">Save as a template?</div>
 			<div class="txt" style="margin-bottom:14px">Turn this workout into a reusable template. Nothing about the workout itself changes.</div>
-			<input class="inp" style="width:100%;height:44px;margin-bottom:16px" type="text" aria-label="Template name" placeholder="Template name" bind:value={templateName} />
+			<input
+				class="inp"
+				style="width:100%;height:44px"
+				type="text"
+				aria-label="Template name"
+				placeholder="Template name"
+				aria-invalid={nameTaken}
+				aria-describedby="tpl-name-hint"
+				enterkeyhint="done"
+				bind:value={templateName}
+				onkeydown={(e) => {
+					if (e.key === 'Enter') {
+						e.preventDefault();
+						void doSaveAsTemplate();
+					}
+				}}
+			/>
+			<div id="tpl-name-hint" class="txt-sm" aria-live="polite" style="min-height:1.4em;margin:6px 4px 10px;color:var(--warn)">
+				{#if nameTaken}You already have a template with this name.{/if}
+			</div>
 			<div style="display:flex;gap:10px">
-				<Button variant="bordered" style="flex:1" onclick={() => (saveAsTemplate = false)} disabled={busy}>Cancel</Button>
-				<Button style="flex:1.3" onclick={doSaveAsTemplate} disabled={busy || !templateName.trim()}>
+				<Button variant="bordered" style="flex:1" onclick={closeSaveTemplate} disabled={busy}>Cancel</Button>
+				<Button style="flex:1.3" onclick={doSaveAsTemplate} disabled={busy || !templateName.trim() || nameTaken}>
 					{busy ? 'Saving…' : 'Save as template'}
 				</Button>
 			</div>
@@ -311,8 +364,8 @@
 	{/if}
 
 	{#if confirmDelete}
-		<button class="sheet-backdrop" aria-label="Cancel" onclick={() => (confirmDelete = false)} disabled={busy}></button>
-		<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="del-title" tabindex="-1" use:autofocusNode>
+		<button class="sheet-backdrop" aria-label="Cancel" onclick={closeDelete} disabled={busy} out:backdropOut></button>
+		<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="del-title" tabindex="-1" use:dialogFocus={closeDelete} use:sheetDrag={closeDelete} out:sheetOut>
 			<div class="sheet-grip" aria-hidden="true"></div>
 			<span class="stat-ic" style="width:46px;height:46px;background:var(--warn-tint);margin-bottom:14px"><Icon name="trash" size={22} color="var(--warn)" /></span>
 			<div class="h-card" id="del-title" style="font-size:calc(var(--dt-base)*19/17);margin-bottom:6px">Delete this workout?</div>
@@ -320,7 +373,7 @@
 				{s?.title ?? 'This workout'} and every set logged in it are removed from your history. This can't be undone.
 			</div>
 			<div style="display:flex;gap:10px">
-				<Button variant="bordered" style="flex:1" onclick={() => (confirmDelete = false)} disabled={busy}>Cancel</Button>
+				<Button variant="bordered" style="flex:1" onclick={closeDelete} disabled={busy}>Cancel</Button>
 				<Button style="flex:1.3;background:var(--warn);color:#fff" onclick={doDelete} disabled={busy}>{busy ? 'Deleting…' : 'Delete'}</Button>
 			</div>
 			{#if sheetError}

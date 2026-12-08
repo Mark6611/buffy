@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { streakDays, weeklyVolume, heatmap, progression, recentPRs } from './analytics';
+import { streakDays, weeklyVolume, heatmap, progression, recentPRs, sessionsThisWeek, kpis, HEATMAP_MAX_WEEKS } from './analytics';
 import type { Exercise, WorkoutSession } from '$lib/types';
 
 // Fixed reference point; fixtures are positioned relative to it via calendar steps
@@ -56,6 +56,50 @@ describe('heatmap', () => {
 		const h = heatmap([sess(daysAgo(0), [{ reps: 10, weight: 20 }])], '4w', now);
 		// 4 weeks × 7 days = 28 cells, exactly one trained
 		expect(h.weeks.flat().filter((c) => c === 0).length).toBe(27);
+	});
+	it('draws at most the most recent 52 weeks on "All", and says it was capped', () => {
+		// three years of history: 157 columns of 1.6px cells before the cap
+		const s = [sess(daysAgo(3 * 365), [{ reps: 5, weight: 50 }]), sess(daysAgo(400), [{ reps: 5, weight: 50 }]), sess(daysAgo(0), [{ reps: 5, weight: 50 }])];
+		const h = heatmap(s, 'all', now);
+		expect(h.weeks).toHaveLength(HEATMAP_MAX_WEEKS);
+		expect(h.capped).toBe(true);
+		// the header counts what the grid shows, not the sessions cut off the left
+		expect(h.sessions).toBe(1);
+		expect(h.weeks.flat().filter((c) => c > 0)).toHaveLength(1);
+	});
+	it('is not capped when the window fits', () => {
+		const h = heatmap([sess(daysAgo(0), [{ reps: 5, weight: 50 }])], '12w', now);
+		expect(h.weeks).toHaveLength(12);
+		expect(h.capped).toBe(false);
+		const all = heatmap([sess(daysAgo(100), [{ reps: 5, weight: 50 }])], 'all', now);
+		expect(all.capped).toBe(false);
+		expect(all.sessions).toBe(1);
+	});
+});
+
+// "This week" is the calendar week from Monday everywhere. History used to count the
+// last 7 days, so it disagreed with Trends (and the widget) on every day but Sunday.
+describe('sessionsThisWeek', () => {
+	it('counts from Monday 00:00, not the last seven days', () => {
+		expect(now.getDay()).toBe(1); // the fixture's "now" is a Monday morning
+		const s = [sess(daysAgo(0, 7), []), sess(daysAgo(1), []), sess(daysAgo(6), [])];
+		// Sunday and the Tuesday before are inside "the last 7 days" but last week
+		expect(sessionsThisWeek(s, now)).toBe(1);
+	});
+	it('counts the whole week by Sunday evening', () => {
+		const sunday = new Date(2026, 5, 21, 20, 0, 0);
+		const s = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => {
+			const d = new Date(sunday);
+			d.setDate(d.getDate() - n);
+			d.setHours(8, 0, 0, 0);
+			return sess(d.toISOString(), []);
+		});
+		// Mon 15th … Sun 21st; Sun 14th is last week's
+		expect(sessionsThisWeek(s, sunday)).toBe(7);
+	});
+	it('agrees with the Trends KPI', () => {
+		const s = [0, 1, 2, 8, 9].map((n) => sess(daysAgo(n), [{ reps: 5, weight: 10 }]));
+		expect(sessionsThisWeek(s, now)).toBe(kpis(s, now).sessionsThisWeek);
 	});
 });
 

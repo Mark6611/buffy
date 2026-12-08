@@ -322,9 +322,111 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
 - Verify a native change on BOTH an iOS 27 and an iOS 26 simulator, polling the
   process for >10s — "compiles" and "launches" are different claims here.
 
+## Production polish rules (the 2026-12 pass: every process and animation)
+- **Sheets** are one pattern, `$lib/sheet.ts` (read its header): `out:backdropOut` on
+  `.sheet-backdrop`; `out:sheetOut`, `use:dialogFocus={close}` (focus in, Tab trap,
+  Escape, focus back to the opener — only if focus is still the sheet's to give) and
+  `use:sheetDrag={close}` (the grabber drags it down) on `.sheet`. Entry is a CSS
+  animation in app.css. A busy sheet passes a close fn that refuses while busy.
+- **Motion** reaches Reduce Motion in two places: CSS (the reduced-motion block in
+  app.css) and JS for anything Svelte or WAAPI animates (navMotion, sheet.ts, the set-row
+  delete). A new animation needs both thought about.
+- **Scroll position** on Back is the layout's job (`$lib/scrollMemory`, per history
+  entry, saved under the key recorded on ARRIVAL — on popstate history.state is already
+  the destination's; a restore is cancelled by the next navigation or any input). A
+  screen with something to show at its top on return calls `skipNextRestore()` first
+  (the workout editor's "Workout updated."). Screens scroll in `.screen-body`, never
+  the window.
+- **Loading** never fails silently: a screen that reads in onMount catches and renders
+  `<LoadFailed noun="…" onretry={load} />`. Unknown routes AND a component that throws
+  while rendering land on `src/routes/+error.svelte` (logged by `src/hooks.client.ts`)
+  — the second only because `kit.experimental.handleRenderingErrors` is on in
+  svelte.config.js; without it a render throw left the screen half-swapped.
+- **iOS 15.0 floor** is a test: `src/lib/iosFloor.test.ts` fails on `.at(`, `findLast`,
+  `structuredClone`, `randomUUID(` (outside `$lib/id`) or `color-mix(` in app code. Use
+  `a[a.length - 1]`, `$lib/clone`, `$lib/id`, `rgb(var(--x-rgb) / a)`.
+- **Inputs** that hold up to five characters (a weight like 142.5, a rest like 02:00) are
+  sized in `ch` (`input.inp[type=text]`, `.inp-kg`); weight fields carry
+  `inputmode="decimal"`, reps `inputmode="numeric"` (type=number alone opens the small
+  punctuation keyboard on iOS).
+- **Repository writes are counted** (`writeCount()` in `$lib/db`): Home paints its last
+  read on return only when nothing was written since.
+- **Finish** asks about working sets left unticked in started exercises, and offers to
+  end at the last set when the workout was left running >2 h (`$lib/finishCheck`
+  `endQuestion`, `workout.lastSetAtMs`, `finish(endedAtMs)`). A snapshot from build ≤26
+  has no `lastSetAtMs`: restore falls back to a running rest's start, and with no time at
+  all Finish still warns before saving a workout open >6 h ("Save a N-hour workout?" —
+  End now / Keep going). After saving, navigations REPLACE the spent /workout entry.
+- **Keyboard over sheets**: WKWebView never resizes the page for the keyboard. A tap on a
+  field makes WebKit pan the whole page up to it, but a sheet that opens straight onto
+  its field (focused by the app) is left wholly behind the keyboard. `+layout.svelte`
+  publishes the visual viewport's keyboard overlap as `--kb-inset` (0 when WebKit has
+  panned) and `[data-kb]` on `<html>` while a keyboard is up; `.sheet` sits at
+  `bottom: var(--kb-inset)` and drops its home-indicator padding under `[data-kb]`. A new
+  fixed bottom surface with a text field needs the same.
+- **Cold-launch resume** compares `navigation.to.url.pathname || '/'`: the iOS app's first
+  URL is `capacitor://localhost` with an EMPTY path, which is why "reopen mid-workout →
+  straight back into it" never worked on a phone through build 26.
+- **Spaces at the edge of a block or inline element** are dropped by Svelte 5 (leading
+  and trailing ASCII whitespace of `{#if}`/`{:else}`/`{#each}` content and of `<span>`
+  etc.): `kg{#if x} · y{/if}` renders "kg· y" (it shipped in eight places). Write
+  `{#if x}{' '}· y{/if}` (or `&nbsp;`, which is kept); `src/lib/templateWhitespace.test.ts`
+  walks the parsed markup and fails on a dropped space between inline pieces. Counts use
+  `countOf(n, 'set')` and mid-sentence days `relativeDayInline` (`$lib/format`).
+- **Finish's end question** also covers the forgotten last set ticked on the way out:
+  `completeSetAt` records `idleFromMs`/`resumedAtMs` when a set lands >2 h after the one
+  before, and Finish within 15 min of that tick offers to end at the last set before the
+  break. A rest gone stale (>1 h past plan) or begun after the chosen end is never
+  recorded as `restTakenSec` (`restTakenAt`).
+- **Ticking keeps the row under the thumb** (`toggleKeepingPlace`): the scroller absorbs
+  the shift, and when it can't (list at its top — scrollTop can't go negative) a spacer
+  above the list (`keepPlaceTop`) holds it; the next touch hands it back invisibly
+  (spacer and scrollTop shrink together — SET scrollTop from the value read first: a
+  shorter list clamps it). What is left glides away 800 ms after the thumb lifts — and
+  the release first absorbs whatever a scroll has since put off screen, is pushed back
+  by every scroll event (nothing glides mid-fling), and waits while a finger is down
+  (`keepTouching`, ended by touchend/pointerup on the window — NOT by pointercancel,
+  which iOS fires when it turns a touch into a pan with the finger still down). Pinned in e2e/polish.spec.ts;
+  a test of anything that changes size ABOVE the viewport needs
+  `overflow-anchor: none` (Chromium's scroll anchoring hides the jump; iOS WebKit has
+  none) and a list long enough that scrollTop doesn't clamp.
+- **The rest-over buzz** is the OS alert's job once it has been handed off (out of
+  sight, `syncRestEndAlert` records `restAlertAtMs`): the interval never buzzes while
+  one is outstanding (the resumed timer can tick before visibilitychange runs), and
+  coming back after its time marks the rest as buzzed. A stall in the foreground (a
+  `confirm()` dialog) hands nothing off, so it still buzzes. Not tick spacing — that
+  swallowed the foreground case. Visibility handling is `workout.visibilityChanged()`.
+- **Music** is one Spotify link (Settings → Music, `settings.spotifyUrl`, `$lib/spotify`),
+  opened by "Play on Spotify" on the workout screen as a plain `<a target="_blank">`:
+  Capacitor hands any off-app navigation to `UIApplication.open`, and an
+  open.spotify.com link opens the Spotify app (Safari when it isn't installed). No
+  sign-in, no Web API (Dev Mode caps it at 5 allow-listed users and playback control
+  needs Premium), and never `Browser.open` (an in-app Safari sheet). The workout screen
+  re-validates the stored link through `spotifyLink` — the setting also arrives from
+  backup files. Spotify content is never an alert tone (Spotify Developer Terms).
+- **"Are you sure?" is `confirmSheet.ask({ title, message, confirm, destructive })`**
+  (`$lib/stores/confirm.svelte`, rendered once by `ConfirmSheet` in the root layout), never
+  `window.confirm` — in the app that is a system alert reading "Cancel / OK". The confirm
+  button names the action ("Delete set", "Discard workout"); every other way out answers
+  no. After the await, act on the same thing found again BY IDENTITY (the list can move
+  while the sheet is up). `src/lib/nativeDialogs.test.ts` fails on confirm/alert/prompt;
+  e2e answers it with `answerConfirm(page, title, button)` from e2e/fresh.ts.
+- **A control that removes itself** (Settings → Music's Remove) hands focus to its
+  container first (`tabindex="-1"`, no ring) — never to a text field, which would open
+  the keyboard — and says what happened in a `role="status"` line.
+- **`kit.paths.relative = false`** (svelte.config.js): the web service worker serves the
+  cached "/" shell for every navigation, and with page-relative asset paths a reload or
+  deep link into any nested route (/trends/backup, /history/<id>) went blank once the
+  worker was active. The native fallback page was always absolute. Pinned in
+  e2e/polish.spec.ts (waits for an ACTIVE worker — `navigator.serviceWorker.ready`
+  alone did not reproduce it).
+- **Native date fields** take `appearance:none` to obey `width:100%`: iOS sizes them to
+  their text, and a Buddhist-calendar locale ("5 Dec BE 2569 at 21:56") ran past the card.
+
 ## Svelte gotchas (both have shipped real crashes)
 - `$state` objects are Proxies: `$state.snapshot()` before ANY IndexedDB write,
-  structured clone, or native bridge call.
+  structured clone, or native bridge call. That includes a value kept for an Undo —
+  assigning a snapshot to a `$state` variable proxies it again; use `$state.raw`.
 - **Build-time paren drop:** mixed `||` / `&&` logic in a `.svelte` or `.svelte.ts`
   file ships with its grouping parentheses stripped — `(a || b) && c` becomes
   `a || (b && c)`. Verified (2026-09-05) to be Rolldown's handling of

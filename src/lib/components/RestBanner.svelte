@@ -29,6 +29,15 @@
 		workout.setRestSeed(parseMmss(draft));
 		editing = false;
 	}
+	// One tap to the two rests that get used, instead of a run of ±15s. They set the
+	// rest's LENGTH, like ±15 and the "/ 1:30" field: time already rested still counts
+	// (and is what gets recorded), so 1:00 after 20s leaves 40s.
+	// Named by their visible text (label-in-name: Voice Control's "tap 1:30" must find
+	// them); the group's "Rest length" says what the numbers are.
+	const PRESETS = [
+		{ sec: 60, label: '1:00' },
+		{ sec: 90, label: '1:30' }
+	];
 	function focusSelect(node: HTMLInputElement) {
 		node.focus();
 		node.select();
@@ -36,9 +45,9 @@
 </script>
 
 <div class="rest-banner {over ? 'warn' : 'accent'}" role="timer" aria-label="Rest timer">
-	<div style="flex:1;min-width:0">
+	<div class="rest-main">
 		<div class="rest-label">{over ? 'Next set — logging rest overage' : 'Rest'}</div>
-		<div style="display:flex;align-items:baseline;gap:10px;margin:4px 0 9px">
+		<div class="rest-time-row">
 			<span class="rest-time" aria-hidden="true">{mmss(workout.restRemaining)}</span>
 			{#if editing}
 				<input
@@ -54,8 +63,17 @@
 			{/if}
 		</div>
 		<div class="rest-progress"><i style="width:{pct * 100}%"></i></div>
+		<div class="rest-presets" role="group" aria-label="Rest length">
+			{#each PRESETS as p (p.sec)}
+				<button
+					class="rest-preset"
+					aria-pressed={workout.restSeedSec === p.sec}
+					onclick={() => workout.setRestSeed(p.sec)}>{p.label}</button
+				>
+			{/each}
+		</div>
 	</div>
-	<div style="display:flex;gap:7px">
+	<div class="rest-ctrls">
 		<button class="rest-ctrl" onclick={() => workout.adjustRest(-15)}>−15</button>
 		<button
 			class="rest-ctrl"

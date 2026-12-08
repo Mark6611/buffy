@@ -34,7 +34,7 @@ const h = vi.hoisted(() => {
 });
 vi.mock('$lib/db', () => ({ getRepository: () => h.repo, ensureSeeded: async () => {} }));
 
-import { editor, duplicateTemplate } from '$lib/stores/editor.svelte';
+import { editor, duplicateTemplate, clearOldGymWeights, parseTemplateDraftCache } from '$lib/stores/editor.svelte';
 
 function ex(id: string, over: Partial<Exercise> = {}): Exercise {
 	return {
@@ -670,5 +670,429 @@ describe('duplicateTemplate', () => {
 		const twice = duplicateTemplate(once);
 		expect(twice.name).toBe('Push Day copy copy');
 		expect(twice.id).not.toBe(once.id);
+	});
+});
+
+// ── Unsaved changes: the dirty flag, the localStorage draft the edit page keeps, and
+// what load() does with it. The page only wires these to a guard and a sheet.
+describe('unsaved changes and the recovered draft', () => {
+	const iso = '2026-03-01T10:00:00.000Z';
+	const stored = (over: Partial<Template> = {}): Template => ({
+		id: 'tpl', name: 'Pull', groups: [], createdAt: iso, updatedAt: iso,
+		exercises: [{ exerciseId: 'a', plannedSets: [{ targetReps: 8, targetWeight: 40 }, { targetReps: 8, targetWeight: 40 }] }],
+		...over
+	});
+	/** What the page writes to localStorage, read back the way the page reads it. */
+	const roundTrip = (routeId: string) => parseTemplateDraftCache(JSON.stringify(editor.draftCache()), routeId);
+
+	it('is clean as loaded, dirty once edited, clean again once saved', async () => {
+		h.templates.set('tpl', stored());
+		expect(await editor.load('tpl')).toBe('loaded');
+		expect(editor.dirty).toBe(false);
+		editor.draft!.exercises[0].plannedSets[0].targetWeight = 42.5;
+		expect(editor.dirty).toBe(true);
+		editor.draft!.exercises[0].plannedSets[0].targetWeight = 40;
+		expect(editor.dirty).toBe(false); // edited back: nothing to lose
+		editor.draft!.name = 'Pull Heavy';
+		await editor.save();
+		expect(editor.dirty).toBe(false);
+		// a new template is clean until something is put in it
+		await editor.load('new');
+		expect(editor.dirty).toBe(false);
+		editor.addExercise(A);
+		expect(editor.dirty).toBe(true);
+	});
+
+	it('restores an unsaved draft of a stored template after a reload', async () => {
+		h.templates.set('tpl', stored());
+		await editor.load('tpl');
+		editor.openedFrom = '/template/tpl';
+		editor.draft!.name = 'Pull (edited)';
+		const cached = roundTrip('tpl');
+		expect(cached).not.toBeNull();
+		expect(cached!.openedFrom).toBe('/template/tpl');
+
+		// the WebView reloads: a fresh load with the cached draft
+		expect(await editor.load('tpl', cached)).toBe('restored');
+		expect(editor.draft!.name).toBe('Pull (edited)');
+		expect(editor.dirty).toBe(true); // still unsaved, measured against what was stored
+		expect(editor.isNew).toBe(false);
+		await editor.save();
+		expect(h.templates.get('tpl')!.name).toBe('Pull (edited)');
+	});
+
+	it('a restored draft keeps the reset-weights switch as it was left', async () => {
+		h.templates.set('tpl', stored({ gym: 'Fitnes Frist' }));
+		await editor.load('tpl');
+		editor.draft!.gym = 'Fitness First'; // a corrected spelling: same gym, keep the weights
+		editor.resetGymWeights = false;
+		const cached = roundTrip('tpl');
+		expect(cached!.resetGymWeights).toBe(false);
+		expect(await editor.load('tpl', cached)).toBe('restored');
+		expect(editor.resetGymWeights).toBe(false);
+		// an older cache without the field restores with the switch on, as before
+		const old = { ...cached!, resetGymWeights: undefined };
+		expect(parseTemplateDraftCache(JSON.stringify(old), 'tpl')!.resetGymWeights).toBe(true);
+	});
+
+	it('never puts a draft over a template that has changed in storage since', async () => {
+		h.templates.set('tpl', stored());
+		await editor.load('tpl');
+		editor.draft!.name = 'old edit';
+		const cached = roundTrip('tpl');
+		// a finished workout (or iCloud) rewrote the template meanwhile
+		h.templates.set('tpl', stored({ name: 'Pull v2', updatedAt: '2026-03-02T10:00:00.000Z' }));
+		expect(await editor.load('tpl', cached)).toBe('loaded');
+		expect(editor.draft!.name).toBe('Pull v2');
+		expect(editor.dirty).toBe(false);
+	});
+
+	it('restores a new template\'s draft under "new", and only there', async () => {
+		editor.addExercise(A);
+		editor.draft!.name = 'Legs';
+		const uuid = editor.draft!.id;
+		const raw = JSON.stringify(editor.draftCache());
+		expect(parseTemplateDraftCache(raw, 'tpl')).toBeNull(); // not a stored template's draft
+		const cached = parseTemplateDraftCache(raw, 'new');
+		expect(await editor.load('new', cached)).toBe('restored');
+		expect(editor.draft!.id).toBe(uuid);
+		expect(editor.draft!.name).toBe('Legs');
+		expect(editor.isNew).toBe(true);
+	});
+
+	it('ignores a cached draft that is malformed, old, or another template\'s', async () => {
+		expect(parseTemplateDraftCache(null, 'tpl')).toBeNull();
+		expect(parseTemplateDraftCache('{not json', 'tpl')).toBeNull();
+		expect(parseTemplateDraftCache(JSON.stringify({ version: 0 }), 'tpl')).toBeNull();
+		h.templates.set('tpl', stored());
+		await editor.load('tpl');
+		const raw = JSON.stringify(editor.draftCache());
+		expect(parseTemplateDraftCache(raw, 'other')).toBeNull();
+		expect(parseTemplateDraftCache(raw, 'new')).toBeNull();
+		const broken = JSON.parse(raw);
+		broken.draft.exercises[0].plannedSets = 'nope';
+		expect(parseTemplateDraftCache(JSON.stringify(broken), 'tpl')).toBeNull();
+	});
+
+	it('reports a template that is no longer stored', async () => {
+		expect(await editor.load('gone')).toBe('missing');
+		expect(editor.draft).toBeNull();
+	});
+});
+
+// A failed load must not leave the LAST template's draft live: Save on the "New
+// Template" screen then overwrote that template.
+describe('a load that fails', () => {
+	it('clears the previous draft before reading, so Save has nothing to write over', async () => {
+		h.templates.set('tpl', {
+			id: 'tpl', name: 'Push', groups: [], createdAt: '', updatedAt: '',
+			exercises: [{ exerciseId: 'a', plannedSets: [{ targetReps: 8 }] }]
+		});
+		await editor.load('tpl');
+		editor.draft!.name = 'Push (half edited)';
+		const fail = vi.spyOn(h.repo, 'listExercises').mockRejectedValueOnce(new Error('IndexedDB is gone'));
+		await expect(editor.load('new')).rejects.toThrow('IndexedDB is gone');
+		expect(editor.draft).toBeNull();
+		expect(editor.isNew).toBe(true);
+		expect(editor.dirty).toBe(false);
+		expect(await editor.save()).toBeNull();
+		expect(h.templates.get('tpl')!.name).toBe('Push');
+		fail.mockRestore();
+		// and a retry opens normally
+		expect(await editor.load('new')).toBe('loaded');
+		expect(editor.draft!.exercises).toHaveLength(0);
+	});
+
+	it('an older load that resolves late does not replace a newer one', async () => {
+		h.templates.set('slow', { id: 'slow', name: 'Slow', groups: [], createdAt: '', updatedAt: '', exercises: [] });
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		const get = vi.spyOn(h.repo, 'getTemplate').mockImplementationOnce(async (id: string) => {
+			await gate;
+			return h.templates.get(id);
+		});
+		const first = editor.load('slow');
+		const second = editor.load('new');
+		expect(await second).toBe('loaded');
+		release();
+		await first;
+		expect(editor.isNew).toBe(true);
+		expect(editor.draft!.name).toBe('New Template');
+		get.mockRestore();
+	});
+});
+
+// The page scrolls the exercise just added on the picker trip into view when it comes
+// back; the store says which one, once.
+describe('the exercise to reveal after the picker', () => {
+	it('is the one just added, handed out once, and survives the keepDraft round trip', async () => {
+		editor.addExercise(A);
+		editor.addExercise(B);
+		editor.keepDraft = true;
+		expect(await editor.load('new')).toBe('kept');
+		expect(editor.takeReveal()).toBe(1);
+		expect(editor.takeReveal()).toBeNull();
+	});
+
+	it('is forgotten by a fresh load', async () => {
+		editor.addExercise(A);
+		await editor.load('new');
+		expect(editor.takeReveal()).toBeNull();
+	});
+});
+
+// Moving a template to another gym clears the old gym's machine weights — but not the
+// ones the user has just typed for the new gym.
+describe('moving gyms keeps the weights typed for the new gym', () => {
+	const cable = ex('cab', { equipment: 'cable', weightStep: 5 });
+	const stored = (): Template => ({
+		id: 'mv', name: 'Pull', gym: 'Home', groups: [], createdAt: '', updatedAt: '',
+		exercises: [{ exerciseId: 'cab', plannedSets: [{ targetWeight: 40, targetReps: 8 }, { targetWeight: 45, targetReps: 8 }, { targetWeight: 50, targetReps: 8 }] }]
+	});
+	const at = (gym: string, weight: number): WorkoutSession => ({
+		id: 'l', gym, startedAt: '2026-01-01T10:00:00.000Z', endedAt: '2026-01-01T11:00:00.000Z',
+		exercises: [{ exerciseId: 'cab', sets: [{ index: 0, completed: true, weight, reps: 8 }] }]
+	});
+	const weights = () => h.templates.get('mv')!.exercises[0].plannedSets.map((ps) => ps.targetWeight);
+	beforeEach(() => {
+		h.exercises.push(cable);
+		h.templates.set('mv', stored());
+	});
+
+	it('clears only what is still as stored, then fills the blanks from the new gym', async () => {
+		const lookup = vi.spyOn(h.repo, 'lastSessionForExercise').mockImplementation(async () => at('Jetts', 30));
+		await editor.load('mv');
+		editor.draft!.gym = 'Jetts';
+		editor.draft!.exercises[0].plannedSets[1].targetWeight = 35; // typed for Jetts
+		await editor.save();
+		expect(weights()).toEqual([30, 35, 30]);
+		lookup.mockRestore();
+	});
+
+	it('keeps every weight when all of them were retyped', async () => {
+		const lookup = vi.spyOn(h.repo, 'lastSessionForExercise').mockImplementation(async () => at('Jetts', 30));
+		await editor.load('mv');
+		editor.draft!.gym = 'Jetts';
+		// heavier stack: the old numbers shifted along by one must not read as "unchanged"
+		editor.draft!.exercises[0].plannedSets.forEach((ps, k) => (ps.targetWeight = [45, 50, 55][k]));
+		await editor.save();
+		expect(weights()).toEqual([45, 50, 55]);
+		lookup.mockRestore();
+	});
+
+	it('re-primes an exercise added BEFORE the gym changed, keeping what was typed', async () => {
+		const other = ex('m3', { equipment: 'machine' });
+		h.exercises.push(other);
+		const lookup = vi.spyOn(h.repo, 'lastSessionForExercise').mockImplementation(async (id, opts) => {
+			if (id !== 'm3') return undefined;
+			if (opts?.gym !== 'Home') return undefined; // never done at Jetts
+			return { ...at('Home', 60), exercises: [{ exerciseId: 'm3', sets: [{ index: 0, completed: true, weight: 60, reps: 8 }] }] };
+		});
+		await editor.load('mv');
+		editor.addExercise(other); // primed for Home, the gym the draft names now
+		await flush();
+		const added = () => editor.draft!.exercises[1].plannedSets.map((ps) => ps.targetWeight);
+		expect(added().every((w) => w === 60)).toBe(true);
+		editor.draft!.exercises[1].plannedSets[0].targetWeight = 65; // typed
+		editor.draft!.gym = 'Jetts';
+		await editor.save();
+		const saved = h.templates.get('mv')!.exercises[1].plannedSets.map((ps) => ps.targetWeight);
+		expect(saved[0]).toBe(65);
+		expect(saved.slice(1).every((w) => w === undefined)).toBe(true); // Home's 60 is not Jetts' plan
+		lookup.mockRestore();
+	});
+
+	it('still re-primes an added exercise after the draft is restored from a reload', async () => {
+		const other = ex('m5', { equipment: 'machine' });
+		h.exercises.push(other);
+		const lookup = vi.spyOn(h.repo, 'lastSessionForExercise').mockImplementation(async (id, opts) => {
+			if (id !== 'm5') return undefined;
+			if (opts?.gym !== 'Home') return undefined;
+			return { ...at('Home', 45), exercises: [{ exerciseId: 'm5', sets: [{ index: 0, completed: true, weight: 45, reps: 8 }] }] };
+		});
+		await editor.load('mv');
+		editor.addExercise(other);
+		await flush();
+		editor.draft!.gym = 'Jetts';
+		// the WebView reloads with the draft cached
+		const cached = parseTemplateDraftCache(JSON.stringify(editor.draftCache()), 'mv');
+		expect(await editor.load('mv', cached)).toBe('restored');
+		await editor.save();
+		const saved = h.templates.get('mv')!.exercises[1].plannedSets.map((ps) => ps.targetWeight);
+		expect(saved.every((w) => w === undefined)).toBe(true); // not Home's 45
+		lookup.mockRestore();
+	});
+
+	it('a second copy added in this edit and moved above the stored one is not paired with it', async () => {
+		const lookup = vi.spyOn(h.repo, 'lastSessionForExercise').mockImplementation(async (_id, opts) => (opts?.gym ? undefined : at('Home', 50)));
+		await editor.load('mv');
+		editor.addExercise(cable); // a second Cable Row
+		await flush();
+		editor.draft!.exercises[1].plannedSets.forEach((ps) => (ps.targetWeight = 25)); // typed for Jetts
+		editor.moveExercise(1, -1); // above the stored one
+		editor.draft!.gym = 'Jetts';
+		await editor.save();
+		const saved = h.templates.get('mv')!.exercises.map((te) => te.plannedSets.map((ps) => ps.targetWeight));
+		expect(saved[0].every((w) => w === 25)).toBe(true); // the added copy keeps what was typed
+		expect(saved[1].every((w) => w === undefined)).toBe(true); // the stored one is cleared (never at Jetts)
+		lookup.mockRestore();
+	});
+
+	/** A machine last lifted at Home (60) and at Jetts (40); anywhere = the Jetts one. */
+	const twoGyms = (id: string) =>
+		vi.spyOn(h.repo, 'lastSessionForExercise').mockImplementation(async (exId, opts) => {
+			if (exId !== id) return undefined;
+			const w = opts?.gym === 'Home' ? 60 : 40;
+			return { ...at(opts?.gym === 'Home' ? 'Home' : 'Jetts', w), exercises: [{ exerciseId: id, sets: [{ index: 0, completed: true, weight: w, reps: 8 }] }] };
+		});
+
+	it('an exercise added while the gym read Jetts is re-primed when the gym is moved BACK to Home', async () => {
+		const m = ex('m6', { equipment: 'machine' });
+		h.exercises.push(m);
+		const lookup = twoGyms('m6');
+		await editor.load('mv'); // stored at Home
+		editor.draft!.gym = 'Jetts';
+		editor.addExercise(m);
+		await flush();
+		expect(editor.draft!.exercises[1].plannedSets.every((ps) => ps.targetWeight === 40)).toBe(true);
+		editor.draft!.gym = 'Home'; // changed mind: not a move at all
+		await editor.save();
+		const saved = h.templates.get('mv')!.exercises[1].plannedSets.map((ps) => ps.targetWeight);
+		expect(saved.every((w) => w === 60)).toBe(true); // Home's numbers, not Jetts'
+		lookup.mockRestore();
+	});
+
+	it('a new template given its gym after an exercise was added primes it for that gym', async () => {
+		const m = ex('m7', { equipment: 'machine' });
+		h.exercises.push(m);
+		const lookup = twoGyms('m7');
+		await editor.load('new');
+		editor.draft!.name = 'Fresh';
+		editor.addExercise(m); // no gym yet: primed from anywhere (40)
+		await flush();
+		editor.draft!.gym = 'Home';
+		const id = await editor.save();
+		const saved = h.templates.get(id!)!.exercises[0].plannedSets.map((ps) => ps.targetWeight);
+		expect(saved.every((w) => w === 60)).toBe(true);
+		lookup.mockRestore();
+	});
+
+	it('an added exercise\'s suggested warm-ups are rebuilt from the new gym\'s weight', async () => {
+		const m = ex('m8', { equipment: 'machine', weightStep: 5 });
+		h.exercises.push(m);
+		const lookup = twoGyms('m8');
+		await editor.load('mv'); // Home
+		editor.addExercise(m); // primed 60 at Home
+		await flush();
+		expect(editor.addWarmupLadder(1)).toBe(true); // ramps to 60
+		const before = editor.draft!.exercises[1].plannedSets.filter((ps) => ps.kind === 'warmup').map((ps) => ps.targetWeight);
+		editor.draft!.gym = 'Jetts';
+		await editor.save();
+		const sets = h.templates.get('mv')!.exercises[1].plannedSets;
+		const warm = sets.filter((ps) => ps.kind === 'warmup').map((ps) => ps.targetWeight);
+		const work = sets.filter((ps) => ps.kind !== 'warmup').map((ps) => ps.targetWeight);
+		expect(work.every((w) => w === 40)).toBe(true);
+		expect(warm).not.toEqual(before); // not still ramping to Home's 60
+		expect(Math.max(...(warm as number[]))).toBeLessThan(40); // every rung under the working weight
+		lookup.mockRestore();
+	});
+
+	it('clears a set added in this edit that copied an old weight, and leaves a new exercise alone', async () => {
+		const lookup = vi.spyOn(h.repo, 'lastSessionForExercise').mockImplementation(async (_id, opts) => (opts?.gym ? undefined : at('Home', 50)));
+		await editor.load('mv');
+		editor.addSet(0); // copies 50, the old gym's
+		const other = ex('m2', { equipment: 'machine' });
+		h.exercises.push(other);
+		editor.addExercise(other);
+		await flush();
+		editor.draft!.exercises[1].plannedSets[0].targetWeight = 70; // typed for the new one
+		editor.draft!.gym = 'Jetts';
+		await editor.save();
+		expect(weights()).toEqual([undefined, undefined, undefined, undefined]); // never done at Jetts
+		expect(h.templates.get('mv')!.exercises[1].plannedSets[0].targetWeight).toBe(70);
+		lookup.mockRestore();
+	});
+
+	it('keeps warm-ups typed for the new gym instead of rebuilding the ladder', async () => {
+		h.templates.set('mv', {
+			...stored(),
+			exercises: [{ exerciseId: 'cab', plannedSets: [{ targetWeight: 20, targetReps: 8, kind: 'warmup' }, { targetWeight: 40, targetReps: 8 }] }]
+		});
+		const lookup = vi.spyOn(h.repo, 'lastSessionForExercise').mockImplementation(async () => at('Jetts', 60));
+		await editor.load('mv');
+		editor.draft!.gym = 'Jetts';
+		editor.draft!.exercises[0].plannedSets[0].targetWeight = 25;
+		await editor.save();
+		const sets = h.templates.get('mv')!.exercises[0].plannedSets;
+		expect(sets.map((ps) => [ps.kind ?? 'work', ps.targetWeight])).toEqual([['warmup', 25], ['work', 60]]);
+		lookup.mockRestore();
+	});
+
+	it('clearOldGymWeights pairs by kind, in order', () => {
+		const sets = [{ targetWeight: 20, kind: 'warmup' as const }, { targetWeight: 40 }, { targetWeight: 42.5 }, { targetWeight: 40 }];
+		const before = [{ targetWeight: 20, kind: 'warmup' as const }, { targetWeight: 40 }, { targetWeight: 40 }];
+		expect(clearOldGymWeights(sets, before)).toBe(3);
+		// the third working set is new in this edit and holds an old weight: cleared too
+		expect(sets.map((ps) => ps.targetWeight)).toEqual([undefined, undefined, 42.5, undefined]);
+	});
+});
+
+// Remove pops the last set. After a warm-up ladder (W W W 1) that was the only WORKING
+// set, leaving an exercise of warm-ups only.
+describe('working sets', () => {
+	const bar = ex('bar2', { equipment: 'barbell' });
+	beforeEach(() => {
+		h.exercises.push(bar);
+		h.templates.set('w', {
+			id: 'w', name: 'Bench', groups: [], createdAt: '', updatedAt: '',
+			exercises: [{ exerciseId: 'bar2', plannedSets: [
+				{ targetWeight: 40, targetReps: 8, kind: 'warmup' }, { targetWeight: 60, targetReps: 5, kind: 'warmup' }, { targetWeight: 80, targetReps: 5 }
+			] }]
+		});
+	});
+
+	it('Remove never takes the last working set', async () => {
+		await editor.load('w');
+		expect(editor.canRemoveSet(0)).toBe(false);
+		expect(editor.removeSet(0)).toBe(false);
+		expect(editor.draft!.exercises[0].plannedSets).toHaveLength(3);
+		editor.addSet(0); // a second working set: now one may go
+		expect(editor.canRemoveSet(0)).toBe(true);
+		expect(editor.removeSet(0)).toBe(true);
+		expect(editor.draft!.exercises[0].plannedSets.map((ps) => ps.kind ?? 'work')).toEqual(['warmup', 'warmup', 'work']);
+		expect(editor.canRemoveSet(9)).toBe(false);
+	});
+
+	it('Remove may take a trailing warm-up, but never the only set', async () => {
+		await editor.load('w');
+		editor.markWarmup(0, 0, false); // 40 is a working set again: 1 W 2
+		editor.markWarmup(0, 2, true); // and the last set a warm-up: 1 W W
+		expect(editor.canRemoveSet(0)).toBe(true);
+		expect(editor.removeSet(0)).toBe(true);
+		expect(editor.draft!.exercises[0].plannedSets.map((ps) => ps.kind ?? 'work')).toEqual(['work', 'warmup']);
+		expect(editor.canRemoveSet(0)).toBe(true); // the warm-up can go; set 1 stays
+		expect(editor.removeSet(0)).toBe(true);
+		expect(editor.canRemoveSet(0)).toBe(false);
+		await editor.load('new');
+		editor.addExercise(A);
+		while (editor.removeSet(0));
+		expect(editor.draft!.exercises[0].plannedSets).toHaveLength(1);
+	});
+
+	it('Save refuses an exercise with warm-ups only, and says which', async () => {
+		await editor.load('w');
+		expect(editor.saveProblem()).toBeNull();
+		editor.markWarmup(0, 2, true);
+		expect(editor.saveProblem()).toMatch(/^bar2 has only warm-up sets\./);
+		editor.addSet(0); // "Add set" after warm-ups adds a working set
+		expect(editor.saveProblem()).toBeNull();
+	});
+
+	it('Save still refuses a nameless or empty template', async () => {
+		await editor.load('new');
+		expect(editor.saveProblem()).toMatch(/name and at least one exercise/);
+		editor.addExercise(A);
+		editor.draft!.name = '   ';
+		expect(editor.saveProblem()).toMatch(/name and at least one exercise/);
 	});
 });

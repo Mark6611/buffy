@@ -11,8 +11,8 @@
 		recentPRs,
 		type TrendWindow
 	} from '$lib/analytics';
-	import { volK, hoursMinutes } from '$lib/format';
-	import { HEAT } from '$lib/charts';
+	import { countOf, volK, hoursMinutes } from '$lib/format';
+	import { HEAT, volumeTick } from '$lib/charts';
 	import type { WorkoutSession, Exercise } from '$lib/types';
 	import TopBar from '$lib/components/TopBar.svelte';
 	import Icon from '$lib/components/Icon.svelte';
@@ -25,20 +25,31 @@
 	import Spark from '$lib/components/charts/Spark.svelte';
 	import HBars from '$lib/components/charts/HBars.svelte';
 	import BodyWeightCard from '$lib/components/BodyWeightCard.svelte';
+	import LoadFailed from '$lib/components/LoadFailed.svelte';
 
 	let sessions = $state<WorkoutSession[]>([]);
 	let byId = $state<Map<string, Exercise>>(new Map());
 	let loaded = $state(false);
+	// a failed read is not "no workouts yet" — say so, with a retry
+	let failed = $state(false);
 	let win = $state<TrendWindow>('12w');
 
-	onMount(async () => {
-		await ensureSeeded();
-		const repo = getRepository();
-		const [s, ex] = await Promise.all([repo.listSessions(), repo.listExercises()]);
-		sessions = s;
-		byId = new Map(ex.map((e) => [e.id, e]));
-		loaded = true;
-	});
+	onMount(load);
+	async function load() {
+		failed = false;
+		loaded = false;
+		try {
+			await ensureSeeded();
+			const repo = getRepository();
+			const [s, ex] = await Promise.all([repo.listSessions(), repo.listExercises()]);
+			sessions = s;
+			byId = new Map(ex.map((e) => [e.id, e]));
+		} catch {
+			failed = true;
+		} finally {
+			loaded = true;
+		}
+	}
 
 	const enough = $derived(sessions.length >= 3);
 	const k = $derived(kpis(sessions));
@@ -57,7 +68,9 @@
 <div class="screen">
 	<TopBar title="Trends" />
 	<div class="screen-body">
-		{#if loaded && !enough}
+		{#if failed}
+			<LoadFailed noun="workouts" onretry={load} />
+		{:else if loaded && !enough}
 			<!-- early state — the same two columns as the full page, so a new install on the
 			     unfolded Duo is not one wide column across the fold -->
 			<div class="split-cols">
@@ -122,9 +135,9 @@
 			<div class="pad" style="margin-bottom:22px">
 				<SecHead>Volume / week · kg</SecHead>
 				<div class="card card-pad">
-					<BarsChart data={vol.weeks} />
+					<BarsChart data={vol.weeks} fmt={volumeTick} label="Weekly training volume in kilograms" />
 					<div class="txt-sm" style="margin-top:6px;text-align:center">
-						last {vol.weeks.length} weeks · <span class="num" style="color:var(--ink)">{vol.totalK}K</span> total
+						last {countOf(vol.weeks.length, 'week')} · <span class="num" style="color:var(--ink)">{vol.totalK}K</span> total
 					</div>
 				</div>
 			</div>
@@ -135,7 +148,7 @@
 				<div class="card card-pad">
 					<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
 						<span class="chip accent" style="font-size:calc(var(--dt-base)*11/17)"><Icon name="fire" size={12} color="var(--accent-ink)" />{k.streakDays}-day streak</span>
-						<span class="txt-sm">{heat.sessions} sessions · ~{heat.perWeek} / week</span>
+						<span class="txt-sm">{countOf(heat.sessions, 'session')} · ~{heat.perWeek} / week{#if heat.capped}{' '}· last 52 weeks{/if}</span>
 					</div>
 					<Heatmap weeks={heat.weeks} />
 					<div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-top:8px">
@@ -178,7 +191,7 @@
 						{#if low}
 							<div style="display:flex;align-items:center;gap:7px;margin-top:12px;padding:9px 11px;background:var(--warn-tint);border-radius:10px">
 								<Icon name="alert" size={15} color="var(--warn)" />
-								<span class="txt-sm" style="color:var(--ink-2)"><b style="color:var(--ink)">{low.l}</b> under-trained — {low.v} sets vs {muscles[0].v} for {muscles[0].l}.</span>
+								<span class="txt-sm" style="color:var(--ink-2)"><b style="color:var(--ink)">{low.l}</b> under-trained — {countOf(low.v, 'set')} vs {muscles[0].v} for {muscles[0].l}.</span>
 							</div>
 						{/if}
 					</div>
@@ -207,26 +220,31 @@
 					</div>
 				</div>
 			{/if}
-
-			<!-- D · data card -->
-			<div class="pad" style="margin-bottom:16px">
-				<button class="card card-pad" style="display:flex;align-items:center;gap:13px;width:100%;text-align:left" onclick={() => goto('/trends/backup')}>
-					<span class="stat-ic" style="width:40px;height:40px;background:var(--ink)"><Icon name="shield" size={20} color="#fff" /></span>
-					<div style="flex:1">
-						<div class="h-card" style="font-size:calc(var(--dt-base)*15/17)">Backup &amp; restore</div>
-						<div class="txt-sm" style="margin-top:1px">On-device only · keep your data safe</div>
-					</div>
-					<Icon name="chevR" size={18} color="var(--ink-3)" />
-				</button>
-			</div>
 			</div>
 			</div>
 		{/if}
 
-		<!-- Body weight — always available (independent of session count); local-only -->
-		{#if loaded}
-			<div class="pad split-first" style="margin-bottom:16px">
-				<BodyWeightCard />
+		<!-- Body weight and Backup & restore — always available, whatever the session count:
+		     a new or reinstalled install has no sessions, and restoring a backup is exactly
+		     what it needs (this card used to sit in the ≥3-sessions branch only). -->
+		{#if loaded && !failed}
+			<!-- ONE .split-first holding both: on the unfolded Duo it keeps them in the first
+			     column, clear of the fold -->
+			<div class="split-first">
+				<div class="pad" style="margin-bottom:16px">
+					<BodyWeightCard />
+				</div>
+				<!-- D · data card -->
+				<div class="pad" style="margin-bottom:16px">
+					<button class="card card-pad" style="display:flex;align-items:center;gap:13px;width:100%;text-align:left" onclick={() => goto('/trends/backup')}>
+						<span class="stat-ic" style="width:40px;height:40px;background:var(--ink)"><Icon name="shield" size={20} color="#fff" /></span>
+						<div style="flex:1">
+							<div class="h-card" style="font-size:calc(var(--dt-base)*15/17)">Backup &amp; restore</div>
+							<div class="txt-sm" style="margin-top:1px">On-device only · keep your data safe</div>
+						</div>
+						<Icon name="chevR" size={18} color="var(--ink-3)" />
+					</button>
+				</div>
 			</div>
 		{/if}
 	</div>

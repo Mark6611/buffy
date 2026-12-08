@@ -2,6 +2,7 @@ import { newId } from '$lib/id';
 import { stripSessionHealth } from '$lib/healthPrivacy';
 import { normalizeGym } from '$lib/gyms';
 import { isWarmup, setWarmup } from '$lib/setKind';
+import { clone } from '$lib/clone';
 import type { Exercise, LoggedExercise, LoggedSet, WorkoutSession } from '$lib/types';
 
 export const SESSION_EDIT_NUMERIC_FIELDS = [
@@ -93,7 +94,7 @@ export function createSessionEditExercise(exercise: Exercise): DraftExercise {
 /** A missed set starts with the preceding set's measurements; completion is explicit in the editor. */
 export function appendSessionEditSet(row: DraftExercise, exercise?: Exercise): void {
 	const index = Math.max(-1, ...row.reservedIndices, ...row.sets.map((set) => set.index)) + 1;
-	const previous = row.sets.at(-1);
+	const previous = row.sets[row.sets.length - 1];
 	const set = draftSet({
 		index, completed: true,
 		perSide: exercise?.loadType === 'per_side',
@@ -142,7 +143,7 @@ export function validateSessionEdit(
 ): SessionEditValidation {
 	const baseline = createSessionEditDraft(original);
 	const errors: Record<string, string> = {};
-	const result = structuredClone(original);
+	const result = clone(original);
 	if (original.deletedAt || !original.endedAt) errors.session = 'Only finished workouts can be edited.';
 	for (const field of ['title', 'note'] as const) {
 		if (draft[field] !== baseline[field]) {
@@ -195,7 +196,7 @@ export function validateSessionEdit(
 		if (originalRow && originalRow.exerciseId !== row.exerciseId) errors[path] = 'Remove the exercise and add its replacement.';
 		if (!originalRow && !exercise) errors[path] = 'Choose an exercise from the library.';
 		if (!row.sets.length) errors[path] = 'Add a set, or remove this exercise.';
-		const updatedRow: LoggedExercise = originalRow ? structuredClone(originalRow) : { exerciseId: row.exerciseId, sets: [] };
+		const updatedRow: LoggedExercise = originalRow ? clone(originalRow) : { exerciseId: row.exerciseId, sets: [] };
 		const usedSetKeys = new Set<string>();
 		const newIndices = new Set<number>();
 		const dropped = new Set<LoggedSet>();
@@ -211,7 +212,7 @@ export function validateSessionEdit(
 				if (!Number.isSafeInteger(set.index) || set.index < 0 || originalRow?.sets.some((old) => old.index === set.index) || newIndices.has(set.index)) errors[setPath] = 'The new set needs a unique set number.';
 				newIndices.add(set.index);
 			}
-			const updatedSet: LoggedSet = originalSet ? structuredClone(originalSet) : { index: set.index, completed: set.completed, perSide: set.perSide };
+			const updatedSet: LoggedSet = originalSet ? clone(originalSet) : { index: set.index, completed: set.completed, perSide: set.perSide };
 			updatedSet.completed = set.completed;
 			// only an explicit true/false is an edit: a draft cached before the field existed has none
 			if (typeof set.warmup === 'boolean') {

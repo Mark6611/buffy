@@ -10,6 +10,16 @@ export function mmss(totalSec: number): string {
 	return `${neg ? '+' : ''}${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 }
 
+/** An elapsed time: "mm:ss" under an hour, "h:mm:ss" from one — a long workout read
+ *  "75:12", and one left running overnight "2625:47". */
+export function elapsedClock(totalSec: number): string {
+	const s = Math.max(0, Math.round(totalSec));
+	if (s < 3600) return mmss(s);
+	const h = Math.floor(s / 3600);
+	const m = Math.floor((s % 3600) / 60);
+	return `${h}:${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
 /** "mm:ss" or "m:ss" → seconds (0 on blank/dash) */
 export function parseMmss(v: string): number {
 	const t = v.trim();
@@ -46,6 +56,19 @@ export function relativeDay(iso: string, now: Date = new Date()): string {
 	if (days === 1) return 'Yesterday';
 	if (days > 1 && days < 7) return `${days} days ago`;
 	return `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+
+/** relativeDay inside a sentence: "Last trained today", not "Last trained Today". */
+export function relativeDayInline(iso: string, now: Date = new Date()): string {
+	const day = relativeDay(iso, now);
+	if (day === 'Today') return 'today';
+	if (day === 'Yesterday') return 'yesterday';
+	return day;
+}
+
+/** "1 set", "2 sets" — the count with its noun, singular for exactly one. */
+export function countOf(n: number, one: string, many = `${one}s`): string {
+	return `${n} ${n === 1 ? one : many}`;
 }
 
 /** ISO → "15:24" */

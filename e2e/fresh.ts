@@ -115,3 +115,16 @@ export async function asDuo(page: Page, hinge?: 'closed' | 'partial' | 'open'): 
 			}).observe(document, { childList: true });
 	}, hinge);
 }
+
+/**
+ * Answer the app's "are you sure?" sheet ($lib/stores/confirm.svelte), which replaced
+ * window.confirm: check it asks what is expected, press the named button, and wait for
+ * it to go.
+ */
+export async function answerConfirm(page: Page, title: RegExp | string, button: string) {
+	const sheet = page.getByRole('alertdialog');
+	await expect(sheet).toBeVisible();
+	await expect(sheet.getByRole('heading')).toHaveText(title);
+	await sheet.getByRole('button', { name: button, exact: true }).click();
+	await expect(sheet).toHaveCount(0);
+}

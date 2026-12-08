@@ -1,10 +1,13 @@
 <script lang="ts">
+	import { niceTicks, showAxisLabel } from '$lib/charts';
+
 	let {
 		data,
 		w = 358,
 		h = 168,
 		highlightLast = true,
 		yticks = 3,
+		fmt = (v: number) => String(v),
 		label = 'Bar chart'
 	}: {
 		data: { l: string; v: number }[];
@@ -12,13 +15,17 @@
 		h?: number;
 		highlightLast?: boolean;
 		yticks?: number;
+		/** a gridline value as text, with its unit where the header has none */
+		fmt?: (v: number) => string;
 		label?: string;
 	} = $props();
 
 	const padL = 30,
 		padB = 22,
 		padT = 10;
-	const max = $derived(Math.max(0.1, ...data.map((d) => d.v)) * 1.1);
+	// round gridlines, and the bars scaled to the top one so they line up with them
+	const ticks = $derived(niceTicks(Math.max(0, ...data.map((d) => d.v)), yticks));
+	const max = $derived(ticks[ticks.length - 1] || 1);
 	const innerW = $derived(w - padL);
 	const innerH = $derived(h - padB - padT);
 	const slot = $derived(innerW / Math.max(1, data.length));
@@ -26,8 +33,7 @@
 </script>
 
 <svg viewBox="0 0 {w} {h}" width="100%" style="display:block" role="img" aria-label={label}>
-	{#each Array.from({ length: yticks + 1 }) as _, i (i)}
-		{@const val = (max / yticks) * i}
+	{#each ticks as val, i (i)}
 		{@const y = padT + innerH - (val / max) * innerH}
 		<line x1={padL} y1={y} x2={w} y2={y} stroke="var(--line-soft)" stroke-width="1" />
 		<text
@@ -37,7 +43,7 @@
 			font-family="var(--font-mono)"
 			font-size="9"
 			fill="var(--ink-3)"
-			style="font-variant-numeric:tabular-nums">{val >= 1 ? Math.round(val) : ''}</text
+			style="font-variant-numeric:tabular-nums">{fmt(val)}</text
 		>
 	{/each}
 	{#each data as d, i (i)}
@@ -55,9 +61,11 @@
 			stroke={hot ? 'none' : 'var(--line)'}
 			stroke-width="1"
 		/>
-		{#if i % 2 === 0 || data.length <= 8}
+		{#if showAxisLabel(i, data.length)}
+			<!-- held inside the right edge: on a long window the last bar is a sliver at
+			     the edge, and a label centred on it ran out of the chart -->
 			<text
-				x={x + barW / 2}
+				x={Math.min(x + barW / 2, w - 14)}
 				y={h - 6}
 				text-anchor="middle"
 				font-family="var(--font-mono)"

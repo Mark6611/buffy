@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { getRepository } from '$lib/db';
 	import { settings } from '$lib/stores/settings.svelte';
 	import { workout } from '$lib/stores/workout.svelte';
@@ -40,9 +40,38 @@
 		rows = out;
 	});
 
+	// As the template screen's Start: guarded against a double tap, and with a workout
+	// already running it resumes that one — saying so — instead of claiming the
+	// suggestions were accepted into a workout that never started.
+	let starting = $state(false);
+	let startError = $state('');
+	/** The message sits at the end of the list: bring it into view, or the button just
+	 *  seemed to do nothing. */
+	async function showStartError(message: string) {
+		startError = message;
+		await tick();
+		document.getElementById('start-error')?.scrollIntoView({ block: 'nearest' });
+	}
 	async function acceptStart() {
-		await workout.startFromTemplate(id, true);
-		goto('/workout');
+		if (starting) return;
+		if (workout.active) {
+			goto('/workout');
+			return;
+		}
+		starting = true;
+		startError = '';
+		try {
+			const r = await workout.startFromTemplate(id, true);
+			if (r.ok || r.reason === 'in-progress') {
+				goto('/workout');
+				return;
+			}
+			await showStartError('This template is no longer there — it may have been deleted.');
+		} catch {
+			await showStartError('Could not start this workout. Try again.');
+		} finally {
+			starting = false;
+		}
 	}
 </script>
 
@@ -89,11 +118,12 @@
 					</div>
 				{/each}
 			</div>
+			{#if startError}<div class="txt-sm" role="alert" id="start-error" style="color:var(--warn);margin-top:12px;scroll-margin-bottom:var(--actionbar-clear)">{startError}</div>{/if}
 			<div class="actionbar-clear"></div>
 		</div>
 	</div>
 	<div class="actionbar">
 		<Button variant="bordered" style="flex:0" onclick={() => goto('/settings')} aria-label="settings"><Icon name="cog" size={18} /></Button>
-		<Button variant="dark" style="flex:1" onclick={acceptStart}><Icon name="play" size={15} color="#fff" />Accept all &amp; Start</Button>
+		<Button variant="dark" style="flex:1" onclick={acceptStart} disabled={starting}><Icon name="play" size={15} color="#fff" />{workout.active ? 'Resume workout' : starting ? 'Starting…' : 'Accept all & Start'}</Button>
 	</div>
 </div>

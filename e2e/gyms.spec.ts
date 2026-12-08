@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { freshHome } from './fresh';
+import { answerConfirm, freshHome } from './fresh';
 import type { Exercise, Template, WorkoutSession } from '../src/lib/types';
 
 // Gyms, end to end on the production bundle: a cable exercise keeps a separate "last
@@ -146,6 +146,25 @@ test('a gym is renamed everywhere from Settings, and merging says so first', asy
 	const sessions = await rows<WorkoutSession>(page, 'sessions');
 	expect(sessions.find((s) => s.id === 'e2e-gym-jetts')!.gym).toBe('Jetts Asok');
 	expect(sessions.find((s) => s.id === 'e2e-gym-home')!.gym).toBe('Home');
+});
+
+test('removing a gym asks over the Edit-gym sheet, which goes quiet under the question', async ({ page }) => {
+	await page.goto('/settings');
+	await page.getByRole('button', { name: /^Jetts, 1 workout\. Rename or remove$/ }).click();
+	const edit = page.getByRole('dialog', { name: 'Edit gym' });
+	await edit.getByRole('button', { name: 'Remove this gym', exact: true }).click();
+	await expect(page.getByRole('alertdialog')).toBeVisible();
+	// the question's dimming covers the Edit-gym sheet: a tap on its grabber lands on the
+	// question's backdrop, not on the sheet underneath
+	const grip = (await edit.locator('.sheet-grip').boundingBox())!;
+	const hit = await page.evaluate(([x, y]) => {
+		const el = document.elementFromPoint(x, y);
+		return el?.closest('[role="dialog"]') ? 'edit-gym sheet' : el?.className ?? '';
+	}, [grip.x + grip.width / 2, grip.y + grip.height / 2]);
+	expect(hit).toContain('sheet-backdrop');
+	await answerConfirm(page, 'Remove “Jetts”?', 'Remove gym');
+	await expect(page.getByRole('button', { name: /^Jetts, / })).toHaveCount(0);
+	await expect.poll(async () => (await rows<WorkoutSession>(page, 'sessions')).find((s) => s.id === 'e2e-gym-jetts')?.gym).toBeUndefined();
 });
 
 test('a template\'s first gym tags its untagged past workouts; moving it resets machine weights', async ({ page }) => {

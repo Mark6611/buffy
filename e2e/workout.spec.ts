@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { freshHome, settled } from './fresh';
+import { answerConfirm, freshHome, settled } from './fresh';
 
 test.beforeEach(({ page }) => freshHome(page));
 
@@ -13,7 +13,9 @@ test('template → log a set → rest → finish → history', async ({ page }) 
 	await expect(page.locator('.rest-banner')).toBeVisible();
 	await expect(page.locator('tr.row-done')).toHaveCount(1);
 
+	// only one set of the exercise is ticked: Finish asks before dropping the rest
 	await page.getByRole('button', { name: 'Finish' }).click();
+	await answerConfirm(page, 'Finish with sets unticked?', 'Finish anyway');
 	await expect(page.getByText(/Update .Shoulder Core.\?/)).toBeVisible();
 	await page.getByRole('button', { name: 'Leave template as-is' }).click();
 	await expect(page).toHaveURL(/\/history\//);
@@ -30,7 +32,9 @@ test('finishing a template workout can push edited weights back to the template'
 	await firstRow.locator('input[type="number"]').last().fill('16');
 	await page.getByRole('checkbox').first().click();
 
+	// only one set of the exercise is ticked: Finish asks before dropping the rest
 	await page.getByRole('button', { name: 'Finish' }).click();
+	await answerConfirm(page, 'Finish with sets unticked?', 'Finish anyway');
 	await page.getByRole('button', { name: 'Update weights only' }).click();
 	await expect(page).toHaveURL(/\/history\//);
 
@@ -53,7 +57,9 @@ test('a template workout can be saved as a new, renamed template without touchin
 	// a different gym's calibration: change the load, log the set
 	await weight.fill('17');
 	await page.getByRole('checkbox').first().click();
+	// only one set of the exercise is ticked: Finish asks before dropping the rest
 	await page.getByRole('button', { name: 'Finish' }).click();
+	await answerConfirm(page, 'Finish with sets unticked?', 'Finish anyway');
 
 	// third option → naming step, prefilled with a non-clashing name
 	await page.getByRole('button', { name: 'Save as a new template…' }).click();
@@ -101,7 +107,9 @@ test('a quick-log workout can be saved as a new template', async ({ page }) => {
 	await expect(page).toHaveURL(/\/workout/);
 	await page.getByRole('checkbox').first().click();
 
+	// only one set of the exercise is ticked: Finish asks before dropping the rest
 	await page.getByRole('button', { name: 'Finish' }).click();
+	await answerConfirm(page, 'Finish with sets unticked?', 'Finish anyway');
 	await expect(page.getByText('Save as a template?')).toBeVisible();
 	await page.getByPlaceholder('Template name').fill('My New Split');
 	await page.getByRole('button', { name: 'Save as template' }).click();
@@ -138,8 +146,8 @@ test('swiping an exercise row reveals delete/swap; delete removes it', async ({ 
 	await expect(firstBlock.getByRole('button', { name: 'Swap' })).toBeVisible();
 	await expect(firstBlock.getByRole('button', { name: 'Delete' })).toBeVisible();
 
-	page.once('dialog', (d) => d.accept());
 	await firstBlock.getByRole('button', { name: 'Delete' }).click();
+	await answerConfirm(page, 'Remove Dumbbell Shoulder Press?', 'Remove');
 	await expect(page.getByText('Dumbbell Shoulder Press')).toHaveCount(0);
 	await expect(page.locator('.ex-name').first()).toHaveText('Cable Lateral Raise');
 });
@@ -206,12 +214,15 @@ test('a set row can be added and swipe-deleted mid-workout', async ({ page }) =>
 
 	// the last remaining set refuses to delete
 	while ((await rows.count()) > 1) {
+		const n = await rows.count();
 		const r = rows.last();
 		const b = (await r.boundingBox())!;
 		await page.mouse.move(b.x + 40, b.y + b.height / 2);
 		await page.mouse.down();
 		for (let i = 1; i <= 6; i++) await page.mouse.move(b.x + 40 - i * 20, b.y + b.height / 2);
 		await page.mouse.up();
+		// the row slides out first, then the set goes: wait for it before the next swipe
+		await expect(rows).toHaveCount(n - 1);
 	}
 	const lastRow = rows.first();
 	const lb = (await lastRow.boundingBox())!;

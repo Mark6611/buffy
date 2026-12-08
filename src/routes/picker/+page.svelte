@@ -11,6 +11,7 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import Thumb from '$lib/components/Thumb.svelte';
+	import LoadFailed from '$lib/components/LoadFailed.svelte';
 
 	const to = $derived($page.url.searchParams.get('to') ?? 'workout');
 	// swap mode only for a real slot index — Number('') is 0, so a bare `?swap=`
@@ -26,14 +27,23 @@
 	// flag both states painted the same empty card, so a slow first paint looked
 	// exactly like a search with no results.
 	let loaded = $state(false);
+	// a read that throws is not "still loading": without this the card said
+	// "Loading exercises…" for ever, with no way out
+	let loadFailed = $state(false);
 	let q = $state('');
 	let filter = $state('All');
 	const filters = ['All', 'Barbell', 'Dumbbell', 'Cable', 'Machine', 'Kettlebell', 'Bodyweight', 'Cardio'];
 
-	onMount(async () => {
-		all = await getRepository().listExercises();
-		loaded = true;
-	});
+	async function load() {
+		loadFailed = false;
+		try {
+			all = await getRepository().listExercises();
+			loaded = true;
+		} catch {
+			loadFailed = true;
+		}
+	}
+	onMount(load);
 
 	// Filter + sort live in exerciseSearch.ts as plain statements. Do not inline a
 	// combined boolean here: see filterCatalog's comment for the build quirk that
@@ -122,7 +132,9 @@
 				Create custom exercise
 			</Button>
 			<div class="h-sec" style="margin:8px 0">Catalog</div>
-			{#if shown.length === 0}
+			{#if loadFailed}
+				<LoadFailed noun="exercises" onretry={load} />
+			{:else if shown.length === 0}
 				<!-- an empty .card has no min-height or padding, so it painted a ~2px sliver
 				     with no explanation. Say which of the three empty cases this is. -->
 				<div class="card card-pad txt" style="text-align:center">

@@ -5,7 +5,7 @@
 	import type { Exercise, WorkoutSession } from '$lib/types';
 	import { sessionDurationSec, sessionSetCount, sessionVolume } from '$lib/compute';
 	import { workSets } from '$lib/setKind';
-	import { durationLabel, hhmm, volK } from '$lib/format';
+	import { countOf, durationLabel, hhmm, volK } from '$lib/format';
 	import { dayWithYear } from '$lib/historyFormat';
 	import { setLabel, type ExerciseKind } from '$lib/exerciseHistory';
 	import Button from '$lib/components/Button.svelte';
@@ -40,10 +40,10 @@
 <div class="preview">
 	<h2 class="h-card pane-title" tabindex="-1" style="font-size:calc(var(--dt-base)*21/17);margin:0 0 4px">{session.title ?? 'Workout'}</h2>
 	<div class="txt-sm mono" style="margin-bottom:2px">
-		{dayWithYear(session.startedAt)} · {hhmm(session.startedAt)} · {durationLabel(sessionDurationSec(session) ?? 0)}{#if session.gym} · {session.gym}{/if}
+		{dayWithYear(session.startedAt)} · {hhmm(session.startedAt)} · {durationLabel(sessionDurationSec(session) ?? 0)}{#if session.gym}{' '}· {session.gym}{/if}
 	</div>
 	<div class="txt-sm" style="margin-bottom:14px">
-		{sessionSetCount(session)} sets · {volK(sessionVolume(session))} kg volume
+		{countOf(sessionSetCount(session), 'set')} · {volK(sessionVolume(session))} kg volume
 	</div>
 
 	<div style="margin-bottom:16px">
@@ -63,7 +63,7 @@
 					<div style="flex:1;min-width:0">
 						<div class="ex-name">{b.ex?.name ?? 'Removed exercise'}</div>
 						<div class="num preview-sets">
-							{#each b.sets as s, si (si)}<span>{setLabel(s, b.ex ?? FALLBACK_KIND)}</span>{/each}{#if b.warmups}<span class="set-warm">+{b.warmups} warm-up</span>{/if}
+							{#each b.sets as s, si (si)}<span>{setLabel(s, b.ex ?? FALLBACK_KIND)}</span>{/each}{#if b.warmups}<span class="set-warm">+{countOf(b.warmups, 'warm-up')}</span>{/if}
 						</div>
 					</div>
 				</div>

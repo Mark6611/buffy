@@ -1,7 +1,7 @@
 // Auto-progression suggestion logic — pure & framework-free so it's unit-testable.
 import type { Exercise, LoggedSet, PlannedSet, Template, TemplateExercise, WorkoutSession } from '$lib/types';
 import type { ReadinessBand } from '$lib/readiness';
-import { kg } from '$lib/format';
+import { countOf, kg } from '$lib/format';
 import { isWarmup, pairWithPlan, workSets } from '$lib/setKind';
 
 export interface Suggestion {
@@ -136,7 +136,7 @@ function suggestFrom(
 
 	if (ex.loadType === 'bodyweight') {
 		return {
-			last: `${lastSet.reps ?? 0} reps`,
+			last: countOf(lastSet.reps ?? 0, 'rep'),
 			nextReps: advance ? targetReps + 1 : targetReps,
 			stepLabel: advance ? '+1 rep' : held ? 'hold (recovery)' : 'hold',
 			hit,
@@ -212,7 +212,7 @@ function plannedSuggestion(
 	const lastLabel = hold
 		? `${Math.floor((lastSet.durationSec ?? 0) / 60)}:${String((lastSet.durationSec ?? 0) % 60).padStart(2, '0')} hold`
 		: bodyweight
-			? `${lastSet.reps ?? 0} reps`
+			? countOf(lastSet.reps ?? 0, 'rep')
 			: `${lastSet.reps ?? 0}×${kg(lastSet.weight)}kg${ex.loadType === 'per_side' ? ' ×2' : ''}`;
 	const metric = (v: Pick<LoggedSet, 'weight' | 'reps' | 'durationSec'> | undefined): number | undefined =>
 		hold ? v?.durationSec : bodyweight ? v?.reps : v?.weight;
@@ -338,7 +338,7 @@ export function applySuggestion(sets: LoggedSet[], suggestion: Suggestion): void
 /** The preview and logger display the same per-set targets that Start applies. */
 export function suggestionTargetLabel(suggestion: Suggestion): string {
 	const sets = suggestion.nextSets?.filter((set) => !set.warmup) ?? [{ weight: suggestion.nextWeight, reps: suggestion.nextReps, durationSec: suggestion.nextDurationSec }];
-	const labels = sets.map((set) => set.weight != null ? `${kg(set.weight)}kg` : set.reps != null ? `${set.reps} reps` : set.durationSec != null ? `${set.durationSec}s` : '—');
+	const labels = sets.map((set) => set.weight != null ? `${kg(set.weight)}kg` : set.reps != null ? countOf(set.reps, 'rep') : set.durationSec != null ? `${set.durationSec}s` : '—');
 	return labels.every((label) => label === labels[0]) ? labels[0] ?? '' : labels.join(' / ');
 }
 

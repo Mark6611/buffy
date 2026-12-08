@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { showAxisLabel } from '$lib/charts';
+
 	let {
 		data,
 		w = 358,
@@ -28,8 +30,11 @@
 		<!-- the last dot sits 8 units from the right edge: a centred "102.5" ran past it,
 		     so the newest value — the one that matters most — ends at its dot instead -->
 		{@const last = data.length > 1 && i === data.length - 1}
-		<text x={last ? x(i) + 4 : x(i)} y={y(v) - 8} text-anchor={last ? 'end' : 'middle'} font-family="var(--font-mono)" font-size="8.5" fill="var(--ink-2)"
-			>{v}</text
-		>
+		<!-- every value up to 8 dots; on a long window ("All") about six, always the newest -->
+		{#if showAxisLabel(i, data.length)}
+			<text x={last ? x(i) + 4 : x(i)} y={y(v) - 8} text-anchor={last ? 'end' : 'middle'} font-family="var(--font-mono)" font-size="8.5" fill="var(--ink-2)"
+				>{v}</text
+			>
+		{/if}
 	{/each}
 </svg>

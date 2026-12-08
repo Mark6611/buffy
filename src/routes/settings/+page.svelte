@@ -17,6 +17,38 @@
 	import { GYM_NAME_MAX, normalizeGym, sameGym, type KnownGym } from '$lib/gyms';
 	import { workout } from '$lib/stores/workout.svelte';
 	import { tick } from 'svelte';
+	import { sheetOut, backdropOut, sheetDrag, dialogFocus } from '$lib/sheet';
+	import { spotifyKind, spotifyLink } from '$lib/spotify';
+	import { confirmSheet } from '$lib/stores/confirm.svelte';
+	// ── Music: one Spotify link, opened by "Play on Spotify" on the workout screen.
+	let spotifyError = $state('');
+	let spotifyNote = $state(''); // read out by the status line: the change has no other voice
+	let musicCard = $state<HTMLElement>();
+	function saveSpotify(field: HTMLInputElement) {
+		const typed = field.value.trim();
+		if (!typed) {
+			spotifyError = '';
+			settings.save({ spotifyUrl: undefined });
+			return;
+		}
+		const link = spotifyLink(typed);
+		if (!link) {
+			spotifyError = 'That isn’t a Spotify link. In Spotify, share the playlist and choose Copy link.';
+			return;
+		}
+		spotifyError = '';
+		spotifyNote = '';
+		field.value = link; // the tidy form, even when it was already saved
+		settings.save({ spotifyUrl: link });
+	}
+	function removeSpotify() {
+		spotifyError = '';
+		// Remove takes itself away: hand focus to the card first, or VoiceOver and Switch
+		// Control are dropped at the top of the page. Not the field — that opens the keyboard.
+		musicCard?.focus({ preventScroll: true });
+		spotifyNote = 'Spotify link removed.';
+		settings.save({ spotifyUrl: undefined });
+	}
 	let syncing = $state(false);
 	let syncMessage = $state('');
 	let lastSync = $state<string | null>(null);
@@ -41,6 +73,11 @@
 		gymEdit = gym;
 		gymName = gym.name;
 		gymError = '';
+	}
+	/** Dismiss (Cancel, backdrop, drag, Escape) — refused while a rename is being written. */
+	function dismissGym() {
+		if (gymBusy) return;
+		closeGym();
 	}
 	/** Close the sheet and hand focus back to the row that opened it (or its successor). */
 	function closeGym() {
@@ -91,10 +128,16 @@
 		// merging takes the existing gym's spelling, not a second way of writing it
 		void changeGym(gymMergeTarget ? gymMergeTarget.name : next);
 	}
-	function removeGym() {
+	async function removeGym() {
 		const editing = gymEdit;
 		if (!editing) return;
-		if (confirm(`Remove "${editing.name}" from ${gymUse(editing)}? The workouts and templates stay; they just no longer name a gym.`)) void changeGym(undefined);
+		const ok = await confirmSheet.ask({
+			title: `Remove “${editing.name}”?`,
+			message: `It comes off ${gymUse(editing)}. The workouts and templates stay; they just no longer name a gym.`,
+			confirm: 'Remove gym',
+			destructive: true
+		});
+		if (ok && gymEdit === editing) void changeGym(undefined);
 	}
 
 	onMount(() => {
@@ -250,9 +293,9 @@
 		}
 	}
 
-	// move focus into the confirm sheet so assistive tech lands on the dialog
-	function autofocusNode(n: HTMLElement) {
-		n.focus();
+	function closeSample() {
+		if (purging) return;
+		confirmSample = false;
 	}
 </script>
 
@@ -319,12 +362,51 @@
 						<button class="toggle {s.hapticAtRestEnd ? 'on' : ''}" role="switch" aria-checked={s.hapticAtRestEnd} aria-label="Haptic at rest end" onclick={() => settings.save({ hapticAtRestEnd: !s.hapticAtRestEnd })}><i></i></button>
 					</div>
 				</div>
-				<div class="card card-pad" style="margin-top:8px;display:flex;gap:10px;background:var(--warn-tint);border-color:transparent">
-					<Icon name="bolt" size={18} color="var(--warn)" />
-					<div class="txt-sm" style="color:var(--ink-2)">
-						<b style="color:var(--ink)">PWA note:</b> iOS Safari has no Vibration API, so the buzz is native-only. The PWA falls back to the on-screen “Next set” cue — the in-app countdown is the source of truth.
+				<!-- web only: in the app the buzz works, and "PWA" means nothing to its users -->
+				{#if !isNative}
+					<div class="card card-pad" style="margin-top:8px;display:flex;gap:10px;background:var(--warn-tint);border-color:transparent">
+						<Icon name="bolt" size={18} color="var(--warn)" />
+						<div class="txt-sm" style="color:var(--ink-2)">
+							<b style="color:var(--ink)">In the browser:</b> Safari can’t vibrate, so the buzz is in the iPhone app only. Here, watch for the on-screen “Next set” cue — the in-app countdown is the source of truth.
+						</div>
 					</div>
+				{/if}
+			</div>
+
+			<div>
+				<h2 class="h-sec" style="margin-bottom:8px">Music</h2>
+				<div class="card card-pad music-card" tabindex="-1" bind:this={musicCard}>
+					<label for="spotify-link" style="display:block;font-weight:500">Spotify playlist</label>
+					<div class="txt-sm" id="spotify-hint" style="margin-bottom:8px">In Spotify, share the playlist, choose Copy link and paste it here.</div>
+					<input
+						id="spotify-link"
+						class="inp music-inp"
+						type="url"
+						inputmode="url"
+						autocomplete="off"
+						autocapitalize="off"
+						spellcheck="false"
+						enterkeyhint="done"
+						placeholder="https://open.spotify.com/playlist/…"
+						aria-describedby={spotifyError ? 'spotify-hint spotify-error' : 'spotify-hint'}
+						aria-invalid={spotifyError ? 'true' : undefined}
+						value={s.spotifyUrl ?? ''}
+						onchange={(e) => saveSpotify(e.currentTarget)}
+						onkeydown={(e) => {
+							if (e.key === 'Enter') e.currentTarget.blur();
+						}}
+					/>
+					{#if spotifyError}
+						<div id="spotify-error" class="txt-sm" role="alert" style="color:var(--warn);margin-top:6px">{spotifyError}</div>
+					{:else if s.spotifyUrl}
+						<div class="music-set">
+							<span class="txt-sm">The workout screen’s “Play on Spotify” opens this {spotifyKind(s.spotifyUrl)}.</span>
+							<Button size="small" variant="plain" onclick={removeSpotify}>Remove</Button>
+						</div>
+					{/if}
+					<span class="sr-only" role="status">{spotifyNote}</span>
 				</div>
+				<div class="txt-sm" style="margin-top:8px;padding-inline:4px">Buffy only opens the link. It doesn’t sign in to Spotify or see what you play — the music is yours to control from the Lock Screen or your headphones.</div>
 			</div>
 
 			{#if isNative}
@@ -440,9 +522,10 @@
 						{/if}
 					</div>
 					{#if whoop.unconfigured}
+						<!-- this section is native-only: the person reading it uses the app and cannot
+						     fix a server setting, so no env-var names or doc paths here -->
 						<div class="txt-sm" style="margin-top:8px;padding-inline:4px;color:var(--ink-2)">
-							Whoop isn't set up on the server yet — create an app at developer.whoop.com and set
-							WHOOP_CLIENT_ID / WHOOP_CLIENT_SECRET in Vercel (steps in UAT-NATIVE.md).
+							Connecting Whoop isn’t available right now. Please try again later.
 						</div>
 					{:else if whoop.lastError}
 						<div class="txt-sm" style="margin-top:8px;padding-inline:4px;color:var(--warn)">{whoop.lastError}</div>
@@ -503,6 +586,13 @@
 						<div style="font-weight:500">Export data</div>
 						<Icon name="share" size={18} color="var(--ink-3)" />
 					</button>
+					<div class="divider"></div>
+					<!-- the only way in to RESTORE: a new or reinstalled install has no workouts,
+					     and Trends only showed its Backup card from three sessions on -->
+					<a class="row" href="/trends/backup" style="justify-content:space-between;width:100%;text-decoration:none;color:inherit">
+						<div><div style="font-weight:500">Backup &amp; restore</div><div class="txt-sm">export, or restore from a backup file</div></div>
+						<Icon name="chevR" size={16} color="var(--ink-3)" />
+					</a>
 					{#if sampleCount > 0}
 						<div class="divider"></div>
 						<button
@@ -531,8 +621,8 @@
 	</div>
 
 	{#if gymEdit}
-		<button class="sheet-backdrop" aria-label="Cancel" onclick={closeGym} disabled={gymBusy}></button>
-		<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="gym-edit-title" tabindex="-1" use:autofocusNode>
+		<button class="sheet-backdrop" aria-label="Cancel" onclick={dismissGym} disabled={gymBusy} out:backdropOut></button>
+		<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="gym-edit-title" tabindex="-1" use:dialogFocus={dismissGym} use:sheetDrag={dismissGym} out:sheetOut>
 			<div class="sheet-grip" aria-hidden="true"></div>
 			<div class="h-card" id="gym-edit-title" style="font-size:calc(var(--dt-base)*19/17);margin-bottom:6px">Edit gym</div>
 			<div class="txt" style="margin-bottom:14px">Used by {gymUse(gymEdit)}. Renaming updates all of them.</div>
@@ -545,7 +635,7 @@
 				<div class="txt-sm" role="alert" style="margin-top:8px;color:var(--warn)">{gymError}</div>
 			{/if}
 			<div style="display:flex;gap:10px;margin-top:16px">
-				<Button variant="bordered" style="flex:1" onclick={closeGym} disabled={gymBusy}>Cancel</Button>
+				<Button variant="bordered" style="flex:1" onclick={dismissGym} disabled={gymBusy}>Cancel</Button>
 				<Button style="flex:1.3" onclick={saveGymName} disabled={gymBusy}>{gymBusy ? 'Saving…' : gymMergeTarget ? 'Merge' : 'Save'}</Button>
 			</div>
 			<Button variant="plain" full style="margin-top:10px;color:var(--warn)" onclick={removeGym} disabled={gymBusy}>Remove this gym</Button>
@@ -553,8 +643,8 @@
 	{/if}
 
 	{#if confirmSample}
-		<button class="sheet-backdrop" aria-label="Cancel" onclick={() => (confirmSample = false)}></button>
-		<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sample-title" tabindex="-1" use:autofocusNode>
+		<button class="sheet-backdrop" aria-label="Cancel" onclick={closeSample} disabled={purging} out:backdropOut></button>
+		<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sample-title" tabindex="-1" use:dialogFocus={closeSample} use:sheetDrag={closeSample} out:sheetOut>
 			<div class="sheet-grip" aria-hidden="true"></div>
 			<span class="stat-ic" style="width:46px;height:46px;background:var(--warn-tint);margin-bottom:14px"><Icon name="trash" size={22} color="var(--warn)" /></span>
 			<div class="h-card" id="sample-title" style="font-size:calc(var(--dt-base)*19/17);margin-bottom:6px">Remove sample data?</div>
@@ -564,7 +654,7 @@
 				created by that generator are matched.
 			</div>
 			<div style="display:flex;gap:10px">
-				<Button variant="bordered" style="flex:1" onclick={() => (confirmSample = false)} disabled={purging}>Cancel</Button>
+				<Button variant="bordered" style="flex:1" onclick={closeSample} disabled={purging}>Cancel</Button>
 				<Button style="flex:1.3;background:var(--warn);color:#fff" onclick={removeSampleData} disabled={purging}>
 					{purging ? 'Removing…' : 'Remove'}
 				</Button>

@@ -149,6 +149,8 @@ describe('history formatting', () => {
 		// a pyramid → each set, in order, the unit once
 		expect(nextTargetLabel(sg([{ weight: 100 }, { weight: 90 }, { weight: 80 }]))).toBe('100 / 90 / 80 kg');
 		expect(nextTargetLabel(sg([{ reps: 13 }, { reps: 9 }]))).toBe('13 / 9 reps');
+		// a single rep reads "1 rep" on its own — its unit still comes off in the list
+		expect(nextTargetLabel(sg([{ reps: 5 }, { reps: 3 }, { reps: 1 }]))).toBe('5 / 3 / 1 reps');
 		expect(nextTargetLabel(sg([{ durationSec: 65 }, { durationSec: 50 }]))).toBe('01:05 / 00:50');
 		expect(nextTargetLabel(sg([{ weight: 80 }, { weight: undefined }]))).toBe('80 / — kg');
 		expect(nextTargetLabel(sg([{ weight: undefined }]))).toBe('');
