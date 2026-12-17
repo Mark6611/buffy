@@ -2,12 +2,24 @@
 	// Privacy policy — required by App Review 5.1.1 (a URL in App Store Connect AND
 	// an in-app link) and 5.1.3 (health apps must name the specific health data).
 	// Reachable at buffy-six.vercel.app/privacy and from Settings inside the app.
+	import TopBar from '$lib/components/TopBar.svelte';
+
+	// In the app it is always opened from Settings. As the public policy URL (App Store
+	// Connect, App Review) it opens in a fresh tab, where history.back() goes nowhere.
+	const canGoBack = history.length > 1;
+
 	const updated = 'July 2026';
 	const CONTACT = 'kornkranmarwin@gmail.com';
 </script>
 
 <svelte:head><title>Buffy — Privacy Policy</title></svelte:head>
 
+<!-- A screen like any other: it used to be a bare article, which in the app (.app is
+     the viewport and never scrolls) could not scroll and had no way back, and ran
+     under the iPhone Duo's status column. -->
+<div class="screen">
+<TopBar title="Privacy" back={canGoBack} />
+<div class="screen-body">
 <article class="policy">
 	<h1>Buffy — Privacy Policy</h1>
 	<p class="muted">Last updated: {updated}</p>
@@ -69,12 +81,14 @@
 	<h2>Contact</h2>
 	<p>Questions about this policy or your data: <a href="mailto:{CONTACT}">{CONTACT}</a></p>
 </article>
+</div>
+</div>
 
 <style>
 	.policy {
 		max-width: 680px;
 		margin: 0 auto;
-		padding: 28px 20px 56px;
+		padding: 8px 20px 56px;
 		font-family: var(--font-ui, system-ui, sans-serif);
 		color: var(--ink, #1a1a1a);
 		line-height: 1.55;

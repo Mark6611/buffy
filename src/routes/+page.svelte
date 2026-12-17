@@ -33,6 +33,8 @@
 	import LoadFailed from '$lib/components/LoadFailed.svelte';
 	import TemplatePreview from '$lib/components/TemplatePreview.svelte';
 	import { isSplitLayout, watchSplit } from '$lib/split';
+	import { statusRail } from '$lib/statusRail.svelte';
+	import { RAIL_ICON } from '$lib/statusRail';
 
 	const fresh = cache !== null ? (cache.writes === writeCount() ? cache : null) : null;
 	let templates = $state<Template[]>(fresh?.templates ?? []);
@@ -170,17 +172,20 @@
 				</div>
 				<h1 class="h-app" style="font-size:calc(var(--dt-base)*28/17)">Workouts</h1>
 			</div>
-			<div style="display:flex;gap:8px">
-				<button class="icon-btn" onclick={() => goto('/trends')} aria-label="Trends">
-					<Icon name="chart" size={18} />
-				</button>
-				<button class="icon-btn" onclick={() => goto('/history')} aria-label="History">
-					<Icon name="cal" size={18} />
-				</button>
-				<button class="icon-btn" onclick={() => goto('/settings')} aria-label="Settings">
-					<Icon name="cog" size={18} />
-				</button>
-			</div>
+			<!-- On the iPhone Duo these move into the status column ($lib/statusRail) -->
+			{#if !statusRail.on}
+				<div style="display:flex;gap:8px">
+					<button class="icon-btn" onclick={() => goto('/trends')} aria-label="Trends">
+						<Icon name={RAIL_ICON.trends} size={18} />
+					</button>
+					<button class="icon-btn" onclick={() => goto('/history')} aria-label="History">
+						<Icon name={RAIL_ICON.history} size={18} />
+					</button>
+					<button class="icon-btn" onclick={() => goto('/settings')} aria-label="Settings">
+						<Icon name={RAIL_ICON.settings} size={18} />
+					</button>
+				</div>
+			{/if}
 		</div>
 
 		{#if whoopToday}

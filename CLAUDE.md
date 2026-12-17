@@ -231,6 +231,32 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   inset, and applying them there squeezed it to ~322px in iPhone landscape. Chromium
   reports every inset as 0, so `verify-duo-layout.mjs` rewrites `env()` in the
   served CSS to test this — keep that check.
+- **The status-column rail** (`$lib/statusRail`, `StatusRail.svelte`; ported from Brew
+  Log's 1.10 rail, the user's request 2026-12-17): on the Duo the app's sections —
+  Workouts, Trends, History, Settings — sit as a glass pill in the 84pt right column,
+  low where the right thumb rests. It is **the one thing allowed INSIDE an inset**.
+  - Decided from the INSETS, never the hinge (its first report lands after first
+    paint): native or `data-foldable`, right ≥ 60, left < 1 (`railFits`, plain `.ts` —
+    the paren-drop rule). Buffy allows landscape, so the insets are read from two
+    hidden one-sided probes (`.inset-probe-left/-right`, each as wide as its inset):
+    one box padded both sides would miss the column flipping sides at the same size.
+    The `env()` stays in app.css, never inline — the gate rewrites served CSS.
+  - Hidden in the live workout and on every form (`NO_RAIL`), and while a text field
+    has focus (`<html data-typing>`, set by the same watcher): on the Duo simulator the
+    keyboard came up with NO visualViewport event — iOS moved the web view — so
+    `[data-kb]` never arrived and the pill rode the page up over the clock. Focus is
+    the keyboard signal for the rail; `[data-kb]` also hides it where it does fire.
+    (Worth knowing for sheets too: `--kb-inset` relies on those same events.)
+    Home drops its three header icons while it shows, and nothing else. Lives outside `.app-stage` (it
+    does not slide), z 40: over the action bar, under every sheet. While it shows,
+    `<html data-rail-on>` stops `.actionbar` at the column (no glass under the pill).
+  - Pinned by `verify-duo-layout.mjs` ("status-column rail": geometry, ≥180pt clear
+    of the clock, current section per route, forms, confirm sheet, action bar, Reduce
+    Transparency, live swaps — mutation-checked) and `e2e/status-rail.spec.ts`
+    (`withInsets` + `asDuo` in e2e/fresh.ts; block the service worker). Never seen
+    next to a real Duo's status column: the 180pt line is from the user's screenshots.
+  - Dark mode, when it lands: `.glass` is hard-coded white, and the current-section
+    tint needs its own dark check, as Brew Log's did.
 - Two buttons side by side in an action bar: use `.actionbar-pair` (a content-aware
   1.1 : 1.3 grid), never inline `flex:` ratios. A ratio from a zero basis starved the
   long label — "Auto-Progression" ran past its pill on every iPhone ≤402pt at large

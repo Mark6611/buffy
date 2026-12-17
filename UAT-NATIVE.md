@@ -468,6 +468,30 @@ after the app had been killed. None of it has run on a real phone.*
   Face Pull.* *Check on the phone:* the same, and Done from the Lock Screen through one
   full round.
 
+## Next build — sections in the iPhone Duo's status column (not on TestFlight yet)
+*Checked with the Duo's measured insets simulated, folded and unfolded: in Chromium by the
+e2e spec and the ship gate (both Chromium-only), and once in WebKit by hand. On the iPhone
+Duo simulator, folded only: the pill below the real clock and camera, taps changing
+section, hidden in a workout, and gone while the keyboard is up. Not on a real Duo yet.*
+
+- **On the Duo**, a glass pill sits low in the right-hand status column, under the clock
+  and camera: **Workouts, Trends, History, Settings**. The section you're in is tinted.
+  Home drops its three top-right icons (the pill replaces them); everything else on Home
+  stays.
+- It **hides in a workout** and on every form (editing a template or a past workout, the
+  exercise picker, New exercise), and comes back when you leave.
+- On template detail the Start / Auto-Progression bar now stops at the column, so the
+  pill never sits on it.
+- **Privacy** (Settings → Privacy) is now a normal screen on every phone: it scrolls and
+  has a Back button (it used to be stuck).
+- *Check on the Duo:* the pill clears the clock, battery and camera; it's easy to reach
+  with the right thumb, folded and unfolded; it disappears if the status bar moves to the
+  top (e.g. while a system alert shows) and comes back after; turning the folded Duo
+  on its side; VoiceOver reads "Sections" then the four names; Reduce Transparency
+  makes it solid. **Keyboard:** tap a field low on Settings (Body weight, Max heart rate)
+  — the pill goes away while you type, and comes back after ✓ / Done without flashing
+  up by the clock. Unfolded too.
+
 ## 1.6 (build 27) — production polish (on TestFlight 2026-12-08)
 *Checked in the browser, the end-to-end suite (Chromium and WebKit at iPhone size) and the
 iOS simulator (iPhone 18 Pro, a real app build). Nothing here has run on a phone yet.*

@@ -722,6 +722,91 @@ button.card:active {
   height: var(--actionbar-clear);
 }
 
+/* ── The iPhone Duo's status column as a home for the app's sections ($lib/statusRail,
+   StatusRail.svelte). The one thing allowed INSIDE an inset: everything else keeps
+   clear of the status column; this pill lives in it, under the clock and camera, low
+   where the right thumb rests.
+
+   The probes measure the insets for $lib/statusRail.svelte: fixed to each edge, each
+   exactly as wide as its own inset. env() stays HERE, in CSS: verify-duo-layout and
+   the e2e simulate the Duo's insets by rewriting env() in the served CSS. */
+.inset-probe {
+  position: fixed;
+  top: 0;
+  height: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.inset-probe-left {
+  left: 0;
+  width: env(safe-area-inset-left, 0px);
+}
+.inset-probe-right {
+  right: 0;
+  width: env(safe-area-inset-right, 0px);
+}
+/* The column's full width, the pill centred in it, 8pt above the home indicator.
+   z 40: over the action bar (30), under the sheets (49/50) and the confirm sheet
+   (51/52). The nav box is only the column; the pill alone takes taps. */
+.status-rail {
+  position: fixed;
+  right: 0;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
+  width: env(safe-area-inset-right, 0px);
+  z-index: 40;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.status-rail-pill {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 999px;
+}
+/* 44pt targets with their own press (the WebKit tap flash is off app-wide): a scale
+   and a tint, and under Reduce Motion the tint alone (the reduced-motion block). */
+.status-rail-link {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-2);
+  text-decoration: none;
+  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1),
+    background-color 160ms ease;
+}
+.status-rail-link:active {
+  transform: scale(0.94);
+  background-color: rgb(0 0 0 / 0.06);
+}
+/* where you are: the accent pair verify-contrast already holds at 4.5:1 */
+.status-rail-link[aria-current="page"] {
+  background-color: var(--accent-tint);
+  color: var(--accent-ink);
+}
+/* While the rail is up the action bar stops at the column instead of running its
+   glass under the pill: its box ends where the column starts, so it needs only its
+   own 16px gutter there. Same specificity as the data-foldable and narrow-pair rules
+   above, and AFTER them, so it wins. */
+:root[data-rail-on] .actionbar {
+  right: env(safe-area-inset-right, 0px);
+  padding-right: 16px;
+}
+/* With a keyboard up the rail stays behind it, as a tab bar does: a tap on a field
+   moves the page up, and a fixed pill riding along landed among the status column's
+   clock and camera. data-typing (a field in focus, $lib/statusRail.svelte) is the
+   one that works on the Duo, where the keyboard fired no visualViewport event and
+   data-kb never came; data-kb covers a keyboard that stays up without focus. */
+:root[data-typing] .status-rail,
+:root[data-kb] .status-rail {
+  display: none;
+}
+
 /* Bottom sheet — also a true overlay. Carries more opacity than the action bar
    because body text has to stay legible over whatever it covers. */
 .sheet {
@@ -2222,6 +2307,7 @@ body {
   .icon-btn:active,
   .rest-ctrl:active,
   .rest-preset:active,
+  .status-rail-link:active,
   button.chip:active,
   a.chip:active,
   .press:active,

@@ -33,6 +33,8 @@
 	import { runCloudSync } from '$lib/cloudSync';
 	import { cancelRestore, entryKey, restoreScroll, saveScroll } from '$lib/scrollMemory';
 	import ConfirmSheet from '$lib/components/ConfirmSheet.svelte';
+	import StatusRail from '$lib/components/StatusRail.svelte';
+	import { watchStatusRail } from '$lib/statusRail.svelte';
 
 	// Svelte 5 runes: `children` is the page being rendered inside the layout.
 	let { children } = $props();
@@ -117,6 +119,8 @@
 		// iPhone Duo: the column fills every display, unfolded too (data-foldable), and the
 		// settled pose is published for the tabletop layout (data-hinge) — see $lib/hinge
 		void watchHinge(createHingeTracker(document.documentElement));
+		// …and the sections move into the status column when it is on the right ($lib/statusRail)
+		const stopRail = watchStatusRail();
 		requestNotificationPermission();
 		// Resume an in-progress workout after an app restart / WebView purge. Dropping the
 		// user straight back into it is the first afterNavigate above — COLD LAUNCH ONLY,
@@ -171,6 +175,7 @@
 		vv?.addEventListener('scroll', keyboardInset);
 		keyboardInset();
 		return () => {
+			stopRail();
 			document.removeEventListener('visibilitychange', onVisible);
 			document.removeEventListener('click', onTap);
 			vv?.removeEventListener('resize', keyboardInset);
@@ -187,6 +192,9 @@
 	<div class="app-stage" bind:this={stageEl}>
 		{@render children()}
 	</div>
+	<!-- outside the stage, so a screen change slides the page and not the rail; after
+	     the screen in reading order, as a tab bar is -->
+	<StatusRail />
 	<!-- after the screen, so it stacks above any sheet the screen has open -->
 	<ConfirmSheet />
 </div>

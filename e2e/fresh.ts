@@ -116,6 +116,27 @@ export async function asDuo(page: Page, hinge?: 'closed' | 'partial' | 'open'): 
 	}, hinge);
 }
 
+/** The iPhone Duo's measured safe-area insets: 84pt down the right, 34 at the bottom. */
+export const DUO_INSETS = { top: 0, right: 84, bottom: 34, left: 0 };
+
+/**
+ * Simulate safe-area insets. Chromium reports every env(safe-area-inset-*) as 0, so
+ * rewrite them in the CSS as it is served — what scripts/verify-duo-layout.mjs does.
+ * Call before the first navigation, and block the service worker in that spec
+ * (`test.use({ serviceWorkers: 'block' })`): a stylesheet the worker serves never
+ * reaches the route.
+ */
+export async function withInsets(page: Page, inset: { top: number; right: number; bottom: number; left: number }): Promise<void> {
+	await page.route('**/*.css', async (route) => {
+		const res = await route.fetch();
+		const css = (await res.text()).replace(
+			/env\(\s*safe-area-inset-(top|right|bottom|left)\s*(?:,[^)]*)?\)/g,
+			(_m, side: 'top' | 'right' | 'bottom' | 'left') => `${inset[side]}px`
+		);
+		await route.fulfill({ response: res, body: css });
+	});
+}
+
 /**
  * Answer the app's "are you sure?" sheet ($lib/stores/confirm.svelte), which replaced
  * window.confirm: check it asks what is expected, press the named button, and wait for

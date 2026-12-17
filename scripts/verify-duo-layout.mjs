@@ -307,26 +307,29 @@ try {
 	// wantSheet: in the ≤700px band the full-width sheet adds the inset to its 20px
 	// gutter; above it (Duo unfolded included) it is a centred 480px panel, 20/20.
 	// wantBar: the action bar spans .screen's padding box, so it adds the inset to its
-	// own 16px wherever the column fills (≤700px or data-foldable), else 16/16.
+	// own 16px wherever the column fills (≤700px or data-foldable), else 16/16 — EXCEPT
+	// where the status-column rail is up (these load /settings, where it shows): there
+	// the bar ends at the column (wantBarEnd, its CSS `right`) so the pill never sits on
+	// its glass, and keeps only its own 16px on that side.
 	const INSET_CASES = [
 		// floating column: margins already clear the notch, so NO side padding
 		{ name: 'iphone-landscape', w: 932, h: 430, inset: { top: 0, right: 59, bottom: 21, left: 59 }, wantSide: { left: 0, right: 0 }, wantSheet: { left: 20, right: 20 }, wantBar: { left: 16, right: 16 } },
 		// measured, closed: the status column down the right edge
-		{ name: 'duo-outer', w: 466, h: 678, foldable: true, inset: { top: 0, right: 84, bottom: 34, left: 0 }, wantSide: { left: 0, right: 84 }, wantSheet: { left: 20, right: 104 }, wantBar: { left: 16, right: 100 } },
+		{ name: 'duo-outer', w: 466, h: 678, foldable: true, inset: { top: 0, right: 84, bottom: 34, left: 0 }, wantSide: { left: 0, right: 84 }, wantSheet: { left: 20, right: 104 }, wantBar: { left: 16, right: 16 }, wantBarEnd: 84 },
 		// measured, closed: the status area at the top instead (seen while a system
 		// alert was showing — the cause is a guess)
 		{ name: 'duo-outer-top', w: 466, h: 678, foldable: true, inset: { top: 82, right: 0, bottom: 34, left: 0 }, wantSide: { left: 0, right: 0 }, wantSheet: { left: 20, right: 20 }, wantBar: { left: 16, right: 16 } },
 		// measured, open: fills via data-foldable, so the right inset must apply
-		{ name: 'duo-inner', w: 951, h: 669, foldable: true, inset: { top: 0, right: 84, bottom: 34, left: 0 }, wantSide: { left: 0, right: 84 }, wantSheet: { left: 20, right: 20 }, wantBar: { left: 16, right: 100 } },
+		{ name: 'duo-inner', w: 951, h: 669, foldable: true, inset: { top: 0, right: 84, bottom: 34, left: 0 }, wantSide: { left: 0, right: 84 }, wantSheet: { left: 20, right: 20 }, wantBar: { left: 16, right: 16 }, wantBarEnd: 84 },
 		// the split's floor, with the Duo's measured insets: the narrowest width at which
 		// the right-hand screen still holds the set table beside the status column
-		{ name: 'duo-split-floor', w: 860, h: 669, foldable: true, inset: { top: 0, right: 84, bottom: 34, left: 0 }, wantSide: { left: 0, right: 84 }, wantSheet: { left: 20, right: 20 }, wantBar: { left: 16, right: 100 } },
+		{ name: 'duo-split-floor', w: 860, h: 669, foldable: true, inset: { top: 0, right: 84, bottom: 34, left: 0 }, wantSide: { left: 0, right: 84 }, wantSheet: { left: 20, right: 20 }, wantBar: { left: 16, right: 16 }, wantBarEnd: 84 },
 		// control: the same width and inset with no hinge floats, and the column clears it
 		{ name: 'wide-no-hinge', w: 951, h: 669, inset: { top: 0, right: 84, bottom: 34, left: 0 }, wantSide: { left: 0, right: 0 }, wantSheet: { left: 20, right: 20 }, wantBar: { left: 16, right: 16 } },
 		// tabletop (unmeasured pose, the Duo's measured insets): one column in the ≤700px
 		// band, so the ordinary rules apply — and the raised half must clear the status
 		// column on its own, since it sits outside .screen
-		{ name: 'duo-tabletop', w: 669, h: 951, foldable: true, hinge: 'partial', inset: { top: 0, right: 84, bottom: 34, left: 0 }, wantSide: { left: 0, right: 84 }, wantSheet: { left: 20, right: 104 }, wantBar: { left: 16, right: 100 }, wantTabletopAside: { left: 0, right: 84 } },
+		{ name: 'duo-tabletop', w: 669, h: 951, foldable: true, hinge: 'partial', inset: { top: 0, right: 84, bottom: 34, left: 0 }, wantSide: { left: 0, right: 84 }, wantSheet: { left: 20, right: 104 }, wantBar: { left: 16, right: 16 }, wantBarEnd: 84, wantTabletopAside: { left: 0, right: 84 } },
 		// simulated, not measured: an inset on the LEFT must not be mirrored to the right
 		{ name: 'duo-split-asym', w: 334, h: 951, foldable: true, inset: { top: 48, right: 0, bottom: 21, left: 24 }, wantSide: { left: 24, right: 0 }, wantSheet: { left: 44, right: 20 }, wantBar: { left: 40, right: 16 } }
 	];
@@ -366,6 +369,29 @@ try {
 				screen: s ? { left: px(s.paddingLeft), right: px(s.paddingRight), width: screen.getBoundingClientRect().width } : null,
 				sheet: sides('sheet'),
 				bar: sides('actionbar'),
+				barEnd: (() => {
+					const probe = document.createElement('div');
+					probe.className = 'actionbar';
+					document.body.appendChild(probe);
+					const end = px(getComputedStyle(probe).right);
+					probe.remove();
+					return end;
+				})(),
+				// …and the same bar where the rail is NOT up (the template editor hides it):
+				// the inset back in its padding, reaching the screen edge
+				barNoRail: (() => {
+					const root = document.documentElement;
+					const had = root.hasAttribute('data-rail-on');
+					root.removeAttribute('data-rail-on');
+					const probe = document.createElement('div');
+					probe.className = 'actionbar';
+					document.body.appendChild(probe);
+					const p = getComputedStyle(probe);
+					const got = { right: px(p.paddingRight), end: px(p.right) };
+					probe.remove();
+					if (had) root.setAttribute('data-rail-on', '');
+					return got;
+				})(),
 				// the split panes: the same detached-probe trick, since / has neither
 				splitScreen: sides('screen screen-split'),
 				aside: sides('split-aside'),
@@ -382,6 +408,13 @@ try {
 				fail(where, `.sheet side padding ${got.sheet.left}/${got.sheet.right}px, expected ${wantSheet.left}/${wantSheet.right}px`);
 			if (got.bar.left !== c.wantBar.left || got.bar.right !== c.wantBar.right)
 				fail(where, `.actionbar side padding ${got.bar.left}/${got.bar.right}px, expected ${c.wantBar.left}/${c.wantBar.right}px`);
+			if (got.barEnd !== (c.wantBarEnd ?? 0))
+				fail(where, `.actionbar ends ${got.barEnd}px from the right edge, expected ${c.wantBarEnd ?? 0}px`);
+			if (c.wantBarEnd) {
+				const want = 16 + c.inset.right;
+				if (got.barNoRail.right !== want || got.barNoRail.end !== 0)
+					fail(where, `.actionbar without the rail: padding-right ${got.barNoRail.right}px, end ${got.barNoRail.end}px — expected ${want}px reaching the edge`);
+			}
 			// Split (hinge + ≥860px): the screen is the RIGHT pane, under the status column,
 			// so it keeps the right inset and swaps its LEFT one for a 12px gutter at the
 			// fold; the aside, at the display's left edge, pays the left inset. Not split:
@@ -403,6 +436,268 @@ try {
 		}
 		console.log(`   ${c.name.padEnd(17)} .screen L/R=${got.screen?.left}/${got.screen?.right} width=${got.screen?.width}  .sheet L/R=${got.sheet.left}/${got.sheet.right}  .actionbar L/R=${got.bar.left}/${got.bar.right}`);
 		await page.screenshot({ path: join(OUT, `insets-${c.name}.png`) });
+		await ctx.close();
+	}
+
+	// ── The status-column rail ($lib/statusRail, StatusRail.svelte) ─────────────────
+	// On the Duo, the app's sections (Workouts, Trends, History, Settings) live in the
+	// status column the way Teams' tab bar (and the sibling Brew Log's rail) does:
+	// INSIDE the right inset — the one thing allowed there — centred in it, low (the
+	// right thumb), clear of the clock, battery and camera above, with 44pt targets,
+	// the section you are in marked, gone in the live workout and on every form, under
+	// every sheet, clear of the action bar, and Home without the header icons it
+	// replaces. Where the column is not on the right, or there is none, there is no
+	// rail and Home keeps all three. Insets simulated as above (the rail's probes read
+	// env() from the served CSS).
+	console.log('\n── status-column rail');
+	// The status items end ~150pt down the column (the user's Duo screenshots of Brew
+	// Log and of Teams, 2026-12-16); the pill must start below that.
+	const STATUS_CLEAR = 180;
+	const railBox = () => {
+		const nav = document.querySelector('nav.status-rail');
+		if (!nav) return null;
+		const r = nav.querySelector('.status-rail-pill').getBoundingClientRect();
+		const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+		const stage = document.querySelector('.app-stage');
+		return {
+			pill: { left: r.left, right: r.right, top: r.top, bottom: r.bottom },
+			links: [...nav.querySelectorAll('a')].map((a) => ({
+				label: a.getAttribute('aria-label'),
+				current: a.getAttribute('aria-current'),
+				w: a.getBoundingClientRect().width,
+				h: a.getBoundingClientRect().height
+			})),
+			onTop: nav.contains(hit),
+			// after the screen in reading order, and outside the stage that slides
+			afterStage: !!stage && !stage.contains(nav) && !!(stage.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING)
+		};
+	};
+	const homeTrio = () =>
+		['Trends', 'History', 'Settings'].filter((n) => document.querySelector(`.screen-body .icon-btn[aria-label="${n}"]`)).length;
+	const DUO_RIGHT = { top: 0, right: 84, bottom: 34, left: 0 };
+	const RAIL_CASES = [
+		// measured
+		{ name: 'duo-outer', w: 466, h: 678, foldable: true, inset: DUO_RIGHT, rail: true },
+		{ name: 'duo-inner', w: 951, h: 669, foldable: true, inset: DUO_RIGHT, rail: true },
+		// unmeasured stress poses: the turned inner display, Split View, the folded Duo on its side
+		{ name: 'duo-turned', w: 669, h: 951, foldable: true, inset: DUO_RIGHT, rail: true },
+		{ name: 'duo-split', w: 334, h: 951, foldable: true, inset: DUO_RIGHT, rail: true },
+		{ name: 'duo-outer-side', w: 678, h: 466, foldable: true, inset: DUO_RIGHT, rail: true },
+		// no rail: the status area on top (measured), the column on the LEFT, landscape
+		// notch insets on both sides, no hinge, a plain phone
+		{ name: 'duo-outer-top', w: 466, h: 678, foldable: true, inset: { top: 82, right: 0, bottom: 34, left: 0 }, rail: false },
+		{ name: 'duo-column-left', w: 678, h: 466, foldable: true, inset: { top: 0, right: 0, bottom: 34, left: 84 }, rail: false },
+		{ name: 'foldable-62-62', w: 932, h: 430, foldable: true, inset: { top: 0, right: 62, bottom: 21, left: 62 }, rail: false },
+		{ name: 'wide-no-hinge', w: 951, h: 669, foldable: false, inset: DUO_RIGHT, rail: false },
+		{ name: 'iphone-393', w: 393, h: 852, foldable: false, inset: { top: 59, right: 0, bottom: 34, left: 0 }, rail: false }
+	];
+	const STRESS = new Set(['duo-turned', 'duo-split', 'duo-outer-side']);
+	for (const c of RAIL_CASES) {
+		const ctx = await browser.newContext({ viewport: { width: c.w, height: c.h }, deviceScaleFactor: 2, colorScheme: 'light', serviceWorkers: 'block' });
+		if (c.foldable) await ctx.addInitScript(markFoldable, null);
+		await ctx.route('**/*.css', async (route) => {
+			const res = await route.fetch();
+			const css = (await res.text()).replace(
+				/env\(\s*safe-area-inset-(top|right|bottom|left)\s*(?:,[^)]*)?\)/g,
+				(_, side) => `${c.inset[side]}px`
+			);
+			await route.fulfill({ response: res, body: css });
+		});
+		const page = await ctx.newPage();
+		page.on('pageerror', (e) => fail(`rail ${c.name} pageerror`, e.message));
+		const where = `rail ${c.name}`;
+		const go = async (route) => {
+			await page.goto(base + route, { waitUntil: 'networkidle' });
+			await page.waitForTimeout(350);
+		};
+		await go('/');
+		await page.getByRole('button', { name: /Quick log a workout/ }).waitFor({ timeout: 10000 });
+		const home = await page.evaluate(railBox);
+		const trio = await page.evaluate(homeTrio);
+		if (!c.rail) {
+			if (home) fail(where, 'a rail where the status column is not on the right');
+			if (trio !== 3) fail(where, `Home shows ${trio} of its 3 header icons with no rail`);
+			console.log(`   ${c.name.padEnd(16)} no rail, Home keeps its ${trio} header icons`);
+			await ctx.close();
+			continue;
+		}
+		if (!home) {
+			fail(where, 'no rail on Home');
+			await ctx.close();
+			continue;
+		}
+		if (trio !== 0) fail(where, `Home still shows ${trio} header icons beside the rail`);
+		const p = home.pill;
+		const colLeft = c.w - c.inset.right;
+		if (p.left < colLeft - 0.5 || p.right > c.w + 0.5) fail(where, `pill ${p.left}–${p.right} outside the status column ${colLeft}–${c.w}`);
+		if (Math.abs((p.left + p.right) / 2 - (colLeft + c.w) / 2) > 0.5) fail(where, `pill centred at ${(p.left + p.right) / 2}, want ${(colLeft + c.w) / 2}`);
+		if (Math.abs(c.h - p.bottom - (c.inset.bottom + 8)) > 0.5) fail(where, `pill ${c.h - p.bottom}px from the bottom, want ${c.inset.bottom + 8}`);
+		if (p.top < STATUS_CLEAR) fail(where, `pill starts at ${p.top}, among the status items (want ≥ ${STATUS_CLEAR})`);
+		const labels = home.links.map((l) => l.label).join(', ');
+		if (labels !== 'Workouts, Trends, History, Settings') fail(where, `rail holds ${labels}`);
+		for (const l of home.links) if (l.w < 43.5 || l.h < 43.5) fail(where, `${l.label} is ${l.w}×${l.h}, want 44pt`);
+		if (!home.onTop) fail(where, 'something is drawn over the rail');
+		if (!home.afterStage) fail(where, 'the rail is not after (and outside) the sliding stage');
+		await page.screenshot({ path: join(OUT, `rail-${c.name}--home.png`) });
+		const tpl = await page.evaluate(async () => {
+			const db = await new Promise((res, rej) => { const r = indexedDB.open('buffy'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+			const all = await new Promise((res) => { const g = db.transaction('templates').objectStore('templates').getAll(); g.onsuccess = () => res(g.result); });
+			db.close();
+			return all.find((t) => !t.deletedAt)?.id ?? null;
+		});
+		if (!tpl) fail(where, 'no template to open');
+		if (STRESS.has(c.name)) {
+			console.log(`   ${c.name.padEnd(16)} rail ${p.left}–${p.right} × ${p.top}–${p.bottom} (stress pose: Home only)`);
+			await ctx.close();
+			continue;
+		}
+		const SECTIONS = [
+			['/', 'Workouts'],
+			[`/template/${tpl}`, 'Workouts'],
+			[`/template/${tpl}/progression`, 'Workouts'],
+			['/trends', 'Trends'],
+			['/trends/muscles', 'Trends'],
+			['/history', 'History'],
+			['/settings', 'Settings'],
+			['/trends/backup', 'Settings'],
+			['/privacy', 'Settings']
+		];
+		for (const [route, want] of SECTIONS) {
+			await go(route);
+			const r = await page.evaluate(railBox);
+			if (!r) {
+				fail(`${where} ${route}`, 'no rail');
+				continue;
+			}
+			const cur = r.links.filter((l) => l.current === 'page').map((l) => l.label);
+			if (JSON.stringify(cur) !== JSON.stringify([want])) fail(`${where} ${route}`, `marked ${JSON.stringify(cur)}, want ${want}`);
+			if (Math.abs(r.pill.top - p.top) > 0.5 || Math.abs(r.pill.left - p.left) > 0.5)
+				fail(`${where} ${route}`, `pill at ${r.pill.left},${r.pill.top}, on Home ${p.left},${p.top}`);
+			if (!r.onTop) fail(`${where} ${route}`, 'something is drawn over the rail');
+			// the action bar (template detail, progression) ends at the column, clear of the pill
+			const bar = await page.evaluate(() => {
+				const b = document.querySelector('.screen .actionbar');
+				if (!b) return null;
+				const x = b.getBoundingClientRect();
+				return { left: x.left, right: x.right, top: x.top, bottom: x.bottom };
+			});
+			if (bar) {
+				if (Math.abs(bar.right - colLeft) > 0.5) fail(`${where} ${route}`, `action bar ends at ${bar.right}, want the column's edge ${colLeft}`);
+				const apart = bar.right <= r.pill.left || bar.left >= r.pill.right || bar.bottom <= r.pill.top || bar.top >= r.pill.bottom;
+				if (!apart) fail(`${where} ${route}`, 'the action bar runs under the rail');
+			}
+		}
+		await go(`/template/${tpl}`);
+		await page.screenshot({ path: join(OUT, `rail-${c.name}--template.png`) });
+		// Gone on every form, and in the live workout.
+		for (const route of ['/picker?to=workout', `/template/${tpl}/edit`, '/exercise/new']) {
+			await go(route);
+			if (await page.evaluate(railBox)) fail(`${where} ${route}`, 'rail showing on a form');
+			if (await page.evaluate(() => document.documentElement.hasAttribute('data-rail-on'))) fail(`${where} ${route}`, 'data-rail-on left set without the rail');
+		}
+		// Under the confirm sheet's scrim, like every other control.
+		await go(`/template/${tpl}`);
+		await page.getByRole('button', { name: 'Delete', exact: true }).click();
+		const dlg = page.locator('[role="alertdialog"]');
+		await dlg.waitFor({ state: 'visible', timeout: 3000 });
+		await page.waitForTimeout(300);
+		if ((await page.evaluate(railBox))?.onTop) fail(where, 'the rail is above the confirm sheet');
+		await page.keyboard.press('Escape');
+		await dlg.waitFor({ state: 'detached', timeout: 3000 });
+		// Reduce Transparency: the pill goes opaque with every other glass surface. The
+		// alpha is parsed (rgb() is opaque, rgba() must say 1), and the pill must be
+		// translucent glass to begin with, or this proves nothing.
+		const pillLook = () =>
+			page.evaluate(() => {
+				const pill = document.querySelector('.status-rail-pill');
+				if (!pill) return null;
+				const s = getComputedStyle(pill);
+				const parts = /rgba?\(([^)]+)\)/.exec(s.backgroundColor)?.[1].split(/[ ,/]+/).filter(Boolean) ?? [];
+				return {
+					bg: s.backgroundColor,
+					alpha: parts.length > 3 ? Number(parts[3]) : parts.length === 3 ? 1 : null,
+					blur: s.backdropFilter || s.webkitBackdropFilter || 'none',
+					rt: matchMedia('(prefers-reduced-transparency: reduce)').matches
+				};
+			});
+		const glassy = await pillLook();
+		if (!glassy || !(glassy.alpha < 1)) fail(where, `the pill is not translucent glass to begin with (${glassy?.bg})`);
+		const cdp = await page.context().newCDPSession(page);
+		await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
+		const rt = await pillLook();
+		if (!rt) fail(where, 'no pill to check under Reduce Transparency');
+		else if (!rt.rt) fail(where, 'the browser did not take the Reduce Transparency emulation');
+		else if (rt.alpha !== 1 || (rt.blur && rt.blur !== 'none'))
+			fail(where, `pill under Reduce Transparency: background ${rt.bg}, backdrop ${rt.blur} — want opaque, no blur`);
+		await cdp.send('Emulation.setEmulatedMedia', { features: [] });
+		// With a keyboard up the rail stays behind it. A field in focus is the signal that
+		// works on the Duo (its keyboard fired no visualViewport event in the simulator);
+		// data-kb, set from the visual viewport where it does fire, also hides it.
+		const railVisible = () => page.evaluate(() => { const n = document.querySelector('nav.status-rail'); return !!n && n.getBoundingClientRect().height > 0; });
+		await page.evaluate(() => document.documentElement.setAttribute('data-kb', ''));
+		if (await railVisible()) fail(where, 'the rail is showing over the keyboard (data-kb)');
+		await page.evaluate(() => document.documentElement.removeAttribute('data-kb'));
+		await go('/settings');
+		await page.getByLabel('Default rest, minutes and seconds').focus();
+		await page.waitForTimeout(100);
+		if (await railVisible()) fail(where, 'the rail is showing with a field in focus (the keyboard)');
+		await page.getByLabel('Default rest, minutes and seconds').blur();
+		await page.waitForTimeout(100);
+		if (!(await railVisible())) fail(where, 'the rail did not come back after the field lost focus');
+		// A tap goes where it says, and the pill does not ride the screen-change slide.
+		await go('/');
+		await page.click('nav.status-rail a[aria-label="Trends"]');
+		await page.waitForTimeout(60);
+		const mid = await page.evaluate(railBox);
+		if (!mid || Math.abs(mid.pill.left - p.left) > 0.5) fail(where, `pill moved during the screen change (${mid?.pill.left} vs ${p.left})`);
+		await page.waitForURL('**/trends', { timeout: 5000 }).catch(() => {});
+		if (!new URL(page.url()).pathname.endsWith('/trends')) fail(where, `Trends in the rail led to ${page.url()}`);
+		// Live, with Home already open — every case above loads the page fresh, so this is
+		// the only place the swap itself runs. The probes ARE the insets
+		// ($lib/statusRail.svelte.ts), so an inline width stands in for an inset moving:
+		// the column going to the top, flipping to the LEFT at the same size (a folded Duo
+		// turned over — the reason there are two one-sided probes), and the fold widening
+		// the window under the same page.
+		if (c.name === 'duo-outer') {
+			await go('/');
+			const frames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+			const widths = (l, r) =>
+				page.evaluate(([lw, rw]) => {
+					document.querySelector('.inset-probe-left').style.width = lw;
+					document.querySelector('.inset-probe-right').style.width = rw;
+				}, [l, r]);
+			const said = (r) => (r ? `rail at ${r.pill.left}–${r.pill.right}` : 'no rail');
+			const steps = [];
+			for (const [label, l, r, want] of [
+				['column on top', '0px', '0px', false],
+				['back on the right', '', '', true],
+				['column flipped left', '84px', '0px', false],
+				['back on the right', '', '', true]
+			]) {
+				await widths(l, r);
+				await frames();
+				const box = await page.evaluate(railBox);
+				const t = await page.evaluate(homeTrio);
+				if (!!box !== want) fail(`${where} live`, `${label}: ${said(box)}, want ${want ? 'the rail' : 'none'}`);
+				if (t !== (want ? 0 : 3)) fail(`${where} live`, `${label}: Home shows ${t} header icons, want ${want ? 0 : 3}`);
+				if (want && box && (Math.abs(box.pill.top - p.top) > 0.5 || Math.abs(box.pill.left - p.left) > 0.5))
+					fail(`${where} live`, `${label}: rail at ${box.pill.left},${box.pill.top}, want ${p.left},${p.top}`);
+				steps.push(`${label} → ${said(box)}, ${t} icons`);
+			}
+			await page.setViewportSize({ width: 951, height: 669 });
+			await frames();
+			const open = await page.evaluate(railBox);
+			if (!open) fail(`${where} live`, 'the rail went away when the window unfolded');
+			else if (Math.abs((open.pill.left + open.pill.right) / 2 - (951 - c.inset.right / 2)) > 0.5)
+				fail(`${where} live`, `unfolded rail centred at ${(open.pill.left + open.pill.right) / 2}, want ${951 - c.inset.right / 2}`);
+			steps.push(`unfolded → ${said(open)}`);
+			console.log(`   ${c.name.padEnd(16)} live: ${steps.join('; ')}`);
+		}
+		// Last: no rail in the live workout (startWorkout clears and starts a quick log).
+		await page.setViewportSize({ width: c.w, height: c.h });
+		await startWorkout(page);
+		if (await page.evaluate(railBox)) fail(`${where} /workout`, 'rail showing in the live workout');
+		console.log(`   ${c.name.padEnd(16)} rail ${p.left}–${p.right} × ${p.top}–${p.bottom}, Home header icons ${trio}`);
 		await ctx.close();
 	}
 } finally {
