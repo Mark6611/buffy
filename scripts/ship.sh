@@ -188,9 +188,10 @@ while time.time() < deadline:
     time.sleep(60)
 if not build_id:
     raise SystemExit("build never reached VALID in 30 min — check App Store Connect")
-# A build that has JUST turned VALID can answer the assignment with a 404 for a moment
-# (build 27: 404 at once, 204 on a retry minutes later) — retry before failing.
-for attempt in range(8):
+# A build that has JUST turned VALID can answer the assignment with a 404 for a while
+# (build 27: 404 at once, 204 on a retry minutes later; build 28: 404 for over 4 min,
+# 204 a few minutes after) — retry for up to 10 minutes before failing.
+for attempt in range(20):
     st, _ = api("POST", f"/v1/betaGroups/{GROUP}/relationships/builds", {"data": [{"type": "builds", "id": build_id}]})
     if st in (200, 204):
         break

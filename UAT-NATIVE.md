@@ -468,7 +468,7 @@ after the app had been killed. None of it has run on a real phone.*
   Face Pull.* *Check on the phone:* the same, and Done from the Lock Screen through one
   full round.
 
-## Next build — sections in the iPhone Duo's status column (not on TestFlight yet)
+## 1.6 (build 28) — sections in the iPhone Duo's status column
 *Checked with the Duo's measured insets simulated, folded and unfolded: in Chromium by the
 e2e spec and the ship gate (both Chromium-only), and once in WebKit by hand. On the iPhone
 Duo simulator, folded only: the pill below the real clock and camera, taps changing
