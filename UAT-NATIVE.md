@@ -471,8 +471,11 @@ after the app had been killed. None of it has run on a real phone.*
 ## 1.6 (build 28) — sections in the iPhone Duo's status column
 *Checked with the Duo's measured insets simulated, folded and unfolded: in Chromium by the
 e2e spec and the ship gate (both Chromium-only), and once in WebKit by hand. On the iPhone
-Duo simulator, folded only: the pill below the real clock and camera, taps changing
-section, hidden in a workout, and gone while the keyboard is up. Not on a real Duo yet.*
+Duo simulator: folded — the pill below the real clock and camera, taps changing section,
+hidden in a workout, gone while the keyboard is up; unfolded and half open (book) — the
+pill in the column clear of both panes, Workouts then Trends current, a tap changing
+section, hidden in a workout; folding back swapped the layout live with the pill in place.
+Not on a real Duo yet.*
 
 - **On the Duo**, a glass pill sits low in the right-hand status column, under the clock
   and camera: **Workouts, Trends, History, Settings**. The section you're in is tinted.

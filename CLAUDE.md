@@ -313,8 +313,11 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
 - **Duo simulator (Xcode 27.2):** the Duo device type needs a simulator runtime of
   iOS 27.1 or later — 27.2 was used (`xcodebuild -downloadPlatform iOS`, ~8 GB).
   There is no Simulator.app any more — Xcode 27.2 ships **Device Hub**, whose
-  device window has Closed / Partially Open / Open pose buttons (the only way to
-  fold; `simctl` has none). Gotchas met: `simctl io` display UUIDs change on every
+  device window has Closed / Partially Open / Open pose buttons (`simctl` has no
+  fold). Claude Code's iOS-simulator tool can fold it too (`set_posture` closed /
+  half_open / open, `posture` to read it) — its own screenshots of the newly lit
+  display can stay black or stale, so capture with `simctl io <udid> screenshot
+  --display=3` (inner) / `--display=1` (outer) instead (2026-12-17). Gotchas met: `simctl io` display UUIDs change on every
   boot (re-run `simctl io <udid> enumerate`; inner = 2007×2853, outer = 1398×2034);
   while the device screen is asleep `simctl launch` hangs ("waiting for app
   availability") — press Home in Device Hub first; `simctl io … screenConfig power`
