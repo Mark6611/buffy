@@ -11,11 +11,15 @@ listing is named **"BuffUp"**; the app on your home screen is **"Buffy"**).
 
 ---
 
-## Next build — timer in the folded Duo's status column (not on TestFlight yet)
-*Branch `duo-timer`, not shipped. Checked with the Duo's measured insets simulated in
-Chromium only (the e2e spec `e2e/workout-timer.spec.ts` and the ship gate
-`scripts/verify-duo-layout.mjs`). Not on the Duo simulator, not on a real Duo, not in
-WebKit. Everything below needs a real folded Duo.*
+## 1.6 (build 29) — timer in the folded Duo's status column (on TestFlight 2026-12-22)
+*IN_BETA_TESTING, not submitted for review. Checked in Chromium and WebKit with the Duo's
+measured insets (`e2e/workout-timer.spec.ts`, the ship gate `scripts/verify-duo-layout.mjs`),
+and natively on the iPhone Duo simulator (iOS 27.2), folded: the hinge reports "closed"
+so the timer shows; lifting tally; rest +15, Skip → Undo restored the rest; hold Start →
+✓ logged the seconds held, ✕ logged nothing; the number pad on Hold ("50" → 0:50) with
+the timer hidden while typing; unfold → gone and the hold dropped, fold → back. Only a
+real Duo can check the target buzz, the locked-phone "Hold time reached" alert, the side
+pose, VoiceOver and how it feels under the thumb.*
 
 - **What it is:** in a workout, on the **folded** Duo, the empty right-hand status column
   now holds a small glass timer under the clock and camera (the section pill still steps
