@@ -264,6 +264,39 @@ test('exercises can be reordered from the swipe actions', async ({ page }) => {
 	await expect(names.nth(1)).toHaveText(second);
 });
 
+test('the "Apply … to more sets" chip goes when exercises move or are removed, never landing under another one', async ({ page }) => {
+	// The chip remembers its exercise by position. Before the fix it stayed put when the
+	// list shifted, sitting under (and applying to) whichever exercise slid into place —
+	// seen on the Duo simulator after moving a Plank up (2026-12-18).
+	await page.getByRole('button', { name: /Legs/ }).first().click();
+	await page.getByRole('button', { name: 'Start', exact: true }).click();
+	await expect(page).toHaveURL(/\/workout/);
+	const blocks = page.locator('.ex-block');
+	const chip = page.getByRole('button', { name: /^Apply .+ unlogged/ });
+	const count = await blocks.count();
+	// the LAST set's weight: nothing propagates from it, so the other sets differ and the chip is offered
+	const offerOn = async (b: number, kgValue: string) => {
+		const kg = blocks.nth(b).getByRole('spinbutton', { name: /weight in kilograms/ }).last();
+		await kg.fill(kgValue);
+		await kg.blur();
+		await expect(blocks.nth(b).getByRole('button', { name: /^Apply .+ unlogged/ })).toBeVisible();
+	};
+
+	await offerOn(0, '101');
+	await swipeOpen(page, blocks.first().locator('.swipe-content'));
+	await blocks.first().getByRole('button', { name: 'Move down' }).click();
+	await expect(blocks).toHaveCount(count);
+	await expect(chip).toHaveCount(0);
+
+	await offerOn(1, '102');
+	const firstName = (await page.locator('.ex-name').first().textContent())!.trim();
+	await swipeOpen(page, blocks.first().locator('.swipe-content'));
+	await blocks.first().getByRole('button', { name: 'Delete' }).click();
+	await answerConfirm(page, `Remove ${firstName}?`, 'Remove');
+	await expect(blocks).toHaveCount(count - 1);
+	await expect(chip).toHaveCount(0);
+});
+
 test('the rest timer starts even when logging out of the superset round order', async ({ page }) => {
 	// Shoulder Core: lateral raise + face pull are a superset. Before build 12, completing
 	// a set while the partner's same-round set was open suppressed the timer entirely, so

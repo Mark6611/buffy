@@ -634,7 +634,11 @@
 			destructive: true
 		});
 		const at = ok && le ? (workout.session?.exercises.indexOf(le) ?? -1) : -1;
-		if (at >= 0) workout.removeExercise(at);
+		if (at < 0) return;
+		// the "Apply … to N more sets" chip remembers an exercise by its INDEX: once the
+		// list shifts it would sit under (and apply to) another exercise
+		spread = null;
+		workout.removeExercise(at);
 	}
 	async function swapExercise(exIndex: number) {
 		const le = workout.session?.exercises[exIndex];
@@ -656,7 +660,9 @@
 	// Swipeable exercise-header rows: opening one closes any other that's open.
 	function moveExercise(exIndex: number, dir: -1 | 1) {
 		workout.moveExercise(exIndex, dir);
-		// indices just changed under every open row — snap them all shut
+		// indices just changed under every open row — snap them all shut, and drop the
+		// "Apply … to N more sets" chip, which remembers its exercise by index
+		spread = null;
 		swipeRefs.forEach((r) => r?.close());
 	}
 
