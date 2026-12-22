@@ -12,6 +12,7 @@
 	import Button from '$lib/components/Button.svelte';
 	import Thumb from '$lib/components/Thumb.svelte';
 	import LoadFailed from '$lib/components/LoadFailed.svelte';
+	import DetourTimer from '$lib/components/DetourTimer.svelte';
 
 	const to = $derived($page.url.searchParams.get('to') ?? 'workout');
 	// swap mode only for a real slot index — Number('') is 0, so a bare `?swap=`
@@ -171,3 +172,9 @@
 		</div>
 	</div>
 </div>
+
+<!-- the folded Duo: the workout's timer stays in the status column while an exercise is
+     being picked for it (not when the picker was opened from the template editor) -->
+{#if to !== 'tpl'}
+	<DetourTimer />
+{/if}

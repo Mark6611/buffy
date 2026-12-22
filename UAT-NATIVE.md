@@ -11,6 +11,42 @@ listing is named **"BuffUp"**; the app on your home screen is **"Buffy"**).
 
 ---
 
+## 1.6 (build 30) — the folded Duo's timer, redesigned; bodyweight asks for reps only
+*From the first look at build 29 on a real Duo (2026-12-22). Checked in Chromium, WebKit
+and on the Duo simulator, folded. Not on a real Duo yet.*
+
+- **The timer** now hangs right under the clock and camera, lined up with them, instead of
+  sitting small in the bottom corner. Bigger digits, buttons as wide as the column.
+- **Done** (new): logs the current set and starts its rest, like the circle in the list.
+  It says which set. It stays in the same spot while you rest, so the next set is one tap,
+  no Skip needed. The list scrolls along to the next set. A quick second tap (within a
+  second) is ignored. Tapped by mistake: untick the set in the list.
+- Skip ahead (log a set of a later exercise first): Done still goes to the first set left
+  open, as the Lock Screen's does, and now shows that exercise's name instead of "set 1".
+- **Resting:** the countdown is a solid orange block you can read from the bench, red once
+  the rest is over; under it Done, **+15**, **Skip** (then **Undo** for 5 s).
+- **Timed holds:** **Start** takes Done's place, also during a rest (it ends the rest);
+  then **Stop** (logs) and **Cancel**.
+- **Adding an exercise mid-workout:** the timer stays on *Add Exercise* and *Custom
+  Exercise*, with +15 and Skip. Tapping the time there does nothing, so the form is safe.
+- **Custom Exercise → Bodyweight** says **Reps only — logs reps, no weight**; the Per-side
+  row goes away; in the workout there is no KG column. A bodyweight exercise you made
+  earlier that asked for KG is put right on first launch — unless you ever logged or
+  planned a weight for it; then it is left as it is.
+- **Default rest** ("01:30") is no longer cut off, here and in Settings.
+- **On its side, folded:** the camera no longer covers the last button — the rail's
+  Settings (builds 28 and 29) or the timer's Skip. Both now sit above it.
+- The Name and Search fields show one focus ring, not two.
+- Type an exact rest time (tap *"/ 1:30"* in the rest banner), press return: the timer
+  comes back at once. In build 29 it stayed hidden until you used another field.
+  Tap the time itself: it opens the number pad (digits are seconds: 130 = 2:10) and stays
+  above the keyboard, in the last exercise too. The list is where you left it after.
+- Rowing metres ("2000"), speed and incline ("12.5") are no longer cut off.
+- *Check on the Duo:* with your heart-rate app's activity in the island, the timer starts
+  below the battery ring, and on its side stays clear of the island too (the simulator
+  cannot show the activity); Done and Skip
+  are easy with the right thumb; the timer hides while the keyboard is up.
+
 ## 1.6 (build 29) — timer in the folded Duo's status column (on TestFlight 2026-12-22)
 *IN_BETA_TESTING, not submitted for review. Checked in Chromium and WebKit with the Duo's
 measured insets (`e2e/workout-timer.spec.ts`, the ship gate `scripts/verify-duo-layout.mjs`),

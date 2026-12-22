@@ -15,9 +15,22 @@ import { stripSessionHealth, preserveLocalHealth } from "$lib/healthPrivacy";
 import { sessionEditFingerprint } from "$lib/sessionEdit";
 import { gymKey, normalizeGym } from "$lib/gyms";
 import { workSets } from "$lib/setKind";
+import { shouldBeRepsOnly } from "$lib/customExercise";
 
 type SettingsRow = Settings & { id: string };
 const SETTINGS_KEY = "singleton";
+
+/** Exercises with a kg in the workout in progress: it lives in localStorage until Finish
+ *  (workout.svelte.ts RESUME_KEY). Synchronous, so safe inside an upgrade. */
+function loadedInProgress(): ID[] {
+  try {
+    const snap = JSON.parse(localStorage.getItem("buffy:activeWorkout") ?? "null");
+    const list = (snap?.session?.exercises ?? []) as WorkoutSession["exercises"];
+    return list.filter((le) => le.sets?.some((x) => (x.weight ?? 0) > 0)).map((le) => le.exerciseId);
+  } catch {
+    return [];
+  }
+}
 
 class BuffyDB extends Dexie {
   exercises!: Table<Exercise, ID>;
@@ -97,6 +110,38 @@ class BuffyDB extends Dexie {
     this.version(8)
       .stores({})
       .upgrade(() => {});
+    // v9: no shape change — a repair. The Custom Exercise form's Per-side switch could
+    // save a Bodyweight exercise as weighted, and there is no screen to edit one. Those
+    // that never carried a kg, in any session or template (deleted ones included) or in
+    // the workout in progress, become reps only; see shouldBeRepsOnly. `updatedAt` stays
+    // as it was, on purpose: this device decides before its first pull, so it may not
+    // have the weighted sessions yet, and a new stamp would push that guess over the
+    // device that does. Each device repairs its own copy. Sessions are not touched.
+    this.version(9)
+      .stores({})
+      .upgrade(async (tx) => {
+        const exercises = (await tx.table("exercises").toArray()) as Exercise[];
+        const suspects = exercises.filter((e) => shouldBeRepsOnly(e, false));
+        if (suspects.length === 0) return;
+        const loaded = new Set<ID>();
+        await tx.table("sessions").each((s: WorkoutSession) => {
+          for (const le of s.exercises ?? [])
+            if (le.sets?.some((x) => (x.weight ?? 0) > 0)) loaded.add(le.exerciseId);
+        });
+        await tx.table("templates").each((t: Template) => {
+          for (const te of t.exercises ?? [])
+            if (te.plannedSets?.some((x) => (x.targetWeight ?? 0) > 0)) loaded.add(te.exerciseId);
+        });
+        for (const id of loadedInProgress()) loaded.add(id);
+        for (const e of suspects) {
+          if (!shouldBeRepsOnly(e, loaded.has(e.id))) continue;
+          await tx.table("exercises").put({
+            ...e,
+            loadType: "bodyweight",
+            unilateral: false,
+          });
+        }
+      });
     // If another tab upgrades the schema, close this connection rather than block it.
     this.on("versionchange", () => this.close());
   }

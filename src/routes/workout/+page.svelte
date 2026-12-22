@@ -44,6 +44,7 @@
 	import { normalizeGym, sameGym, type KnownGym } from '$lib/gyms';
 	import WorkoutNow from '$lib/components/WorkoutNow.svelte';
 	import { isShown, watchSplit } from '$lib/split';
+	import { watchHingeClosed } from '$lib/hinge';
 	import WorkoutTimer from '$lib/components/WorkoutTimer.svelte';
 	import { statusRail } from '$lib/statusRail.svelte';
 	import { holdPoseLost, pillHasTheRest, timerPillShown } from '$lib/workoutTimer';
@@ -846,18 +847,9 @@
 		split = v;
 		paneShown = isShown(paneEl);
 	}));
-	// folded = the hinge itself reports 'closed' (<html data-hinge>, $lib/hinge), kept live
-	// the way watchSplit follows data-foldable: not the open display turned upright, not a
-	// Split View half, and nothing before the first hinge report of a cold launch
+	// folded = the hinge itself reports 'closed' ($lib/hinge watchHingeClosed)
 	let hingeClosed = $state(false);
-	onMount(() => {
-		const root = document.documentElement;
-		const update = () => (hingeClosed = root.dataset.hinge === 'closed');
-		const mo = new MutationObserver(update);
-		mo.observe(root, { attributes: true, attributeFilter: ['data-hinge'] });
-		update();
-		return () => mo.disconnect();
-	});
+	onMount(() => watchHingeClosed((v) => (hingeClosed = v)));
 	$effect(() => {
 		const el = paneEl;
 		if (!el) return;
@@ -883,6 +875,41 @@
 		root.toggleAttribute('data-timer-pill', pillHasTheRest({ pillShown, sheetUp, holding: workout.hold != null }));
 		return () => root.removeAttribute('data-timer-pill');
 	});
+	/** the list's own row for a set */
+	function setRow(at: { ex: number; set: number }): HTMLElement | null {
+		return bodyEl?.querySelectorAll('.ex-block')[at.ex]?.querySelectorAll<HTMLElement>('tbody tr')[at.set] ?? null;
+	}
+	/**
+	 * The pill's Done: tick that set exactly as its own circle in the list does (the rest,
+	 * the haptic, the page held in place), then follow the workout down — if the next set's
+	 * row is not wholly on screen, bring it there. Logging from the pill alone, the list
+	 * would otherwise be left behind showing sets long done.
+	 */
+	async function logFromPill(at: { ex: number; set: number }) {
+		spread = null;
+		const circle = setRow(at)?.querySelector<HTMLElement>('.setcheck');
+		if (circle) await toggleKeepingPlace(at.ex, at.set, circle);
+		else workout.toggleSet(at.ex, at.set);
+		await followNext();
+	}
+	/** Stop logged a hold in the store: the same two things the list does for a tick —
+	 *  drop the "Apply …" chip (its number is the cell's old one) and follow the workout. */
+	function heldFromPill() {
+		spread = null;
+		void followNext();
+	}
+	async function followNext() {
+		await tick();
+		const s = workout.session;
+		if (!s || !bodyEl) return;
+		const then = nextOpenSet(s.exercises, workout.activeEx, workout.activeSet);
+		const row = then ? setRow(then) : null;
+		if (!row) return;
+		const r = row.getBoundingClientRect();
+		const view = bodyEl.getBoundingClientRect();
+		if (r.top >= view.top && r.bottom <= view.bottom) return;
+		showFromPill('set');
+	}
 	/**
 	 * The pill's read-out: bring the current set's row (or the hold's set, or the rest
 	 * banner, which keeps −15, pause and the presets) into view. Changes no data. Never
@@ -902,7 +929,7 @@
 		else {
 			const h = workout.hold;
 			const at = h ? { ex: h.ex, set: h.setIndex } : nextOpenSet(s.exercises, workout.activeEx, workout.activeSet);
-			if (at) target = body.querySelectorAll('.ex-block')[at.ex]?.querySelectorAll('tbody tr')[at.set] ?? null;
+			if (at) target = setRow(at);
 		}
 		if (!target) return;
 		const top = target.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
@@ -1231,12 +1258,12 @@
 										{#if tt === 'cardio'}
 											{#if cardioDist}
 												<td><input class="inp" type="text" inputmode="numeric" enterkeyhint="done" aria-label="{names[s]?.name ?? `Set ${s + 1}`} time" value={mmss(set.timeSec ?? 0)} onfocus={selectOnFocus} onchange={(e) => { set.timeSec = parsePadTime(e.currentTarget.value); offerSpread(exIndex, s, 'timeSec', mmss(set.timeSec ?? 0)); }} /></td>
-												<td><input class="inp" type="number" inputmode="numeric" aria-label="{names[s]?.name ?? `Set ${s + 1}`} meters" value={set.distanceMeters ?? ''} oninput={(e) => (set.distanceMeters = numOrUndef(e.currentTarget.value))} /></td>
+												<td><input class="inp inp-kg" type="number" inputmode="numeric" aria-label="{names[s]?.name ?? `Set ${s + 1}`} meters" value={set.distanceMeters ?? ''} oninput={(e) => (set.distanceMeters = numOrUndef(e.currentTarget.value))} /></td>
 												<td class="muted">{cardioSplit500Sec(set) != null ? mmss(cardioSplit500Sec(set)!) : '—'}</td>
 											{:else}
 												<td><input class="inp" type="text" inputmode="numeric" enterkeyhint="done" aria-label="{names[s]?.name ?? `Set ${s + 1}`} time" value={mmss(set.timeSec ?? 0)} onfocus={selectOnFocus} onchange={(e) => { set.timeSec = parsePadTime(e.currentTarget.value); offerSpread(exIndex, s, 'timeSec', mmss(set.timeSec ?? 0)); }} /></td>
-												<td><input class="inp" type="number" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} incline" value={set.incline ?? ''} oninput={(e) => (set.incline = numOrUndef(e.currentTarget.value))} /></td>
-												<td><input class="inp" type="number" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} speed" value={set.speed ?? ''} oninput={(e) => (set.speed = numOrUndef(e.currentTarget.value))} /></td>
+												<td><input class="inp inp-kg" type="number" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} incline" value={set.incline ?? ''} oninput={(e) => (set.incline = numOrUndef(e.currentTarget.value))} /></td>
+												<td><input class="inp inp-kg" type="number" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} speed" value={set.speed ?? ''} oninput={(e) => (set.speed = numOrUndef(e.currentTarget.value))} /></td>
 											{/if}
 										{:else if tt === 'time_hold'}
 											{@render restCell(exIndex, s, set, names[s]?.name ?? `Set ${s + 1}`)}
@@ -1382,7 +1409,7 @@
 	<!-- The folded Duo's status column: the workout's timer (never a link). After the
 	     screen in reading order; inert under any sheet. -->
 	{#if pillShown}
-		<WorkoutTimer blocked={sheetUp} onshow={showFromPill} />
+		<WorkoutTimer blocked={sheetUp} onshow={showFromPill} ondone={(at) => void logFromPill(at)} onlogged={heldFromPill} />
 	{/if}
 {/if}
 

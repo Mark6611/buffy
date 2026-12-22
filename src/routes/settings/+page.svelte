@@ -318,7 +318,7 @@
 				<div class="card">
 					<div class="row" style="justify-content:space-between">
 						<div><div style="font-weight:500">Default rest</div><div class="txt-sm">seeds the countdown</div></div>
-						<input class="inp" type="text" style="width:64px" aria-label="Default rest, minutes and seconds" value={mmss(s.defaultRestSec)} onchange={(e) => saveRest(e.currentTarget.value)} />
+						<input class="inp" type="text" aria-label="Default rest, minutes and seconds" value={mmss(s.defaultRestSec)} onchange={(e) => saveRest(e.currentTarget.value)} />
 					</div>
 				</div>
 			</div>
@@ -338,17 +338,17 @@
 					<div class="divider"></div>
 					<div class="row" style="justify-content:space-between">
 						<div style="font-weight:500">Barbell step</div>
-						<input class="inp" type="number" step="0.5" style="width:64px" aria-label="Barbell step in kilograms" value={s.increments.barbell} onchange={(e) => saveIncrement('barbell', e.currentTarget.value)} />
+						<input class="inp inp-kg" type="number" step="0.5" aria-label="Barbell step in kilograms" value={s.increments.barbell} onchange={(e) => saveIncrement('barbell', e.currentTarget.value)} />
 					</div>
 					<div class="divider"></div>
 					<div class="row" style="justify-content:space-between">
 						<div style="font-weight:500">Dumbbell step <span class="txt-sm">per side</span></div>
-						<input class="inp" type="number" step="0.5" style="width:64px" aria-label="Dumbbell step per side in kilograms" value={s.increments.dumbbellPerSide} onchange={(e) => saveIncrement('dumbbellPerSide', e.currentTarget.value)} />
+						<input class="inp inp-kg" type="number" step="0.5" aria-label="Dumbbell step per side in kilograms" value={s.increments.dumbbellPerSide} onchange={(e) => saveIncrement('dumbbellPerSide', e.currentTarget.value)} />
 					</div>
 					<div class="divider"></div>
 					<div class="row" style="justify-content:space-between">
 						<div style="font-weight:500">Machine pin step</div>
-						<input class="inp" type="number" step="1" style="width:64px" aria-label="Machine pin step in kilograms" value={s.increments.machinePin} onchange={(e) => saveIncrement('machinePin', e.currentTarget.value)} />
+						<input class="inp inp-kg" type="number" step="1" aria-label="Machine pin step in kilograms" value={s.increments.machinePin} onchange={(e) => saveIncrement('machinePin', e.currentTarget.value)} />
 					</div>
 				</div>
 				<div class="txt-sm" style="margin-top:8px;padding-inline:4px">Thresholds & increments are yours to tune — nothing is hard-coded.</div>
@@ -424,9 +424,8 @@
 						<div class="row" style="justify-content:space-between">
 							<div style="font-weight:500">Birth year</div>
 							<input
-								class="inp"
+								class="inp inp-kg"
 								type="number"
-								style="width:74px"
 								aria-label="Birth year"
 								placeholder="1995"
 								value={s.birthYear ?? ''}
@@ -439,7 +438,7 @@
 						<div class="divider"></div>
 						<div class="row" style="justify-content:space-between">
 							<div><div style="font-weight:500">Body weight <span class="txt-sm">kg</span></div><div class="txt-sm">blank uses your latest Health entry</div></div>
-							<input class="inp" type="number" step="0.5" style="width:74px" aria-label="Body weight in kilograms" placeholder="auto" value={s.bodyWeightKg ?? ''} onchange={(e) => saveBodyWeight(e.currentTarget.value)} />
+							<input class="inp inp-kg" type="number" step="0.5" aria-label="Body weight in kilograms" placeholder="auto" value={s.bodyWeightKg ?? ''} onchange={(e) => saveBodyWeight(e.currentTarget.value)} />
 						</div>
 					</div>
 					<div class="txt-sm" style="margin-top:8px;padding-inline:4px">Used only to estimate workout calories — stays on this device.</div>
@@ -476,7 +475,7 @@
 							<div class="divider"></div>
 							<div class="row" style="justify-content:space-between">
 								<div><div style="font-weight:500">Max heart rate</div><div class="txt-sm">for intensity zones — blank uses an estimate</div></div>
-								<input class="inp" type="number" step="1" style="width:64px" aria-label="Max heart rate" placeholder="190" value={s.maxHr ?? ''} onchange={(e) => saveMaxHr(e.currentTarget.value)} />
+								<input class="inp inp-kg" type="number" step="1" aria-label="Max heart rate" placeholder="190" value={s.maxHr ?? ''} onchange={(e) => saveMaxHr(e.currentTarget.value)} />
 							</div>
 						{/if}
 					</div>

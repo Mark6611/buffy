@@ -84,3 +84,19 @@ export function createHingeTracker(root: { dataset: DOMStringMap }, timers: Time
 		}, PARTIAL_SETTLE_MS);
 	};
 }
+
+/**
+ * Keep a flag in step with "the hinge itself says closed" — folded, for the workout
+ * timer in the status column ($lib/workoutTimer): not the open display turned upright,
+ * not a Split View half, and nothing before the first hinge report of a cold launch.
+ * Follows <html data-hinge> live, as watchSplit does data-foldable. Returns the
+ * teardown; call from onMount.
+ */
+export function watchHingeClosed(set: (closed: boolean) => void): () => void {
+	const root = document.documentElement;
+	const update = () => set(root.dataset.hinge === 'closed');
+	const mo = new MutationObserver(update);
+	mo.observe(root, { attributes: true, attributeFilter: ['data-hinge'] });
+	update();
+	return () => mo.disconnect();
+}

@@ -330,3 +330,144 @@ test('a superset rests after each round, not between its exercises', async ({ pa
 	await expect(page.locator('.rest-banner')).toBeVisible();
 	await expect(page.locator('.rest-banner')).toContainText('00:45');
 });
+
+// "Body weight workout we should not be forced to add weight" (the user's Duo, 2026-12-22)
+test('a custom bodyweight exercise asks for reps only — on the form, and in the workout', async ({ page }) => {
+	await page.getByRole('button', { name: /Quick log a workout/ }).click();
+	await expect(page).toHaveURL(/\/workout/);
+	await page.getByRole('button', { name: /Add exercise/ }).click();
+	await page.getByRole('button', { name: /Create custom exercise/ }).click();
+	await expect(page).toHaveURL(/\/exercise\/new/);
+	await page.getByPlaceholder('Exercise name').fill('Ring Dip');
+	// Per-side on for a dumbbell, then Bodyweight after all: the switch goes, and with it its effect
+	const perSide = page.getByRole('switch', { name: 'Per-side load' });
+	await perSide.click();
+	await expect(page.getByRole('radio', { name: /Weight × reps/ })).toBeVisible();
+	await page.getByRole('button', { name: 'Bodyweight' }).click();
+	await expect(page.getByRole('radio', { name: /Weight × reps/ })).toHaveCount(0);
+	await expect(page.getByRole('radio', { name: /^Reps only/ })).toHaveAttribute('aria-checked', 'true');
+	await expect(perSide).toHaveCount(0);
+	// the Default rest is not cut off ("01:3(" on the user's phone)
+	const rest = page.getByLabel('Default rest');
+	expect(await rest.evaluate((el: HTMLInputElement) => el.scrollWidth <= el.clientWidth)).toBe(true);
+	await page.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(page).toHaveURL(/\/workout$/);
+	const table = page.getByRole('table', { name: 'Ring Dip sets' });
+	await expect(table).toBeVisible();
+	await expect(table.getByRole('columnheader', { name: 'Reps' })).toBeVisible();
+	await expect(table.getByRole('columnheader', { name: /kg/i })).toHaveCount(0);
+	await expect(table.getByLabel(/weight in kilograms/)).toHaveCount(0);
+	await table.getByRole('checkbox', { name: 'Set 1 of Ring Dip complete' }).click();
+	await expect(table.getByRole('checkbox', { name: 'Set 1 of Ring Dip complete' })).toHaveAttribute('aria-checked', 'true');
+});
+
+// The old form's Per-side switch could save a Bodyweight exercise as weighted, and no
+// screen edits one: dexie.ts v9 puts those right — but never one that has carried a kg.
+test('upgrading repairs a bodyweight exercise saved as weighted, unless a weight was ever logged or planned', async ({ page }) => {
+	await page.goto('/robots.txt'); // same origin, no app: nothing holds the database open
+	const before = '2026-11-01T10:00:00.000Z';
+	await page.evaluate(async (stamp) => {
+		await new Promise<void>((res, rej) => {
+			const d = indexedDB.deleteDatabase('buffy');
+			d.onsuccess = () => res();
+			d.onerror = () => rej(d.error);
+		});
+		const db = await new Promise<IDBDatabase>((res, rej) => {
+			const r = indexedDB.open('buffy', 80); // Dexie's version 8
+			r.onupgradeneeded = () => {
+				const mk = (name: string, idx: string[]) => {
+					const st = r.result.createObjectStore(name, { keyPath: 'id' });
+					for (const i of idx) st.createIndex(i, i);
+				};
+				mk('exercises', ['name', 'equipment', 'trackingType', 'updatedAt']);
+				mk('templates', ['name', 'updatedAt']);
+				mk('sessions', ['startedAt', 'sourceTemplateId', 'endedAt', 'updatedAt']);
+				mk('settings', []);
+				mk('bodyweights', ['at']);
+			};
+			r.onsuccess = () => res(r.result);
+			r.onerror = () => rej(r.error);
+		});
+		const ex = (id: string, equipment = 'bodyweight') => ({
+			id, name: id, equipment, primaryMuscles: [], secondaryMuscles: [], trackingType: 'weight_reps', loadType: 'per_side', unilateral: true, updatedAt: stamp
+		});
+		const tx = db.transaction(['exercises', 'sessions', 'templates'], 'readwrite');
+		for (const e of [ex('dip'), ex('pullup-logged'), ex('pullup-planned'), ex('pullup-live'), ex('curl', 'dumbbell')]) tx.objectStore('exercises').put(e);
+		tx.objectStore('sessions').put({
+			id: 's1', title: 'x', startedAt: stamp, endedAt: stamp, updatedAt: stamp,
+			exercises: [
+				{ exerciseId: 'dip', groupId: null, sets: [{ index: 0, reps: 10, completed: true, perSide: true }] },
+				{ exerciseId: 'pullup-logged', groupId: null, sets: [{ index: 0, reps: 5, weight: 10, completed: true, perSide: true }] }
+			]
+		});
+		tx.objectStore('templates').put({ id: 't1', name: 'x', updatedAt: stamp, exercises: [{ exerciseId: 'pullup-planned', plannedSets: [{ targetReps: 5, targetWeight: 5 }] }] });
+		await new Promise<void>((res, rej) => {
+			tx.oncomplete = () => res();
+			tx.onerror = () => rej(tx.error);
+		});
+		db.close();
+		// …and one weighted only in the workout in progress, which is not in the database yet
+		localStorage.setItem('buffy:activeWorkout', JSON.stringify({
+			session: { id: 'live', title: 'x', startedAt: stamp, exercises: [{ exerciseId: 'pullup-live', groupId: null, sets: [{ index: 0, reps: 5, weight: 10, completed: true, perSide: true }] }] }
+		}));
+	}, before);
+	await page.goto('/picker?to=workout'); // opens the database: v8 → v9
+	await expect(page.getByRole('button', { name: /pullup-logged/ })).toBeVisible();
+	const rows = await page.evaluate(async () => {
+		const db = await new Promise<IDBDatabase>((res, rej) => {
+			const r = indexedDB.open('buffy');
+			r.onsuccess = () => res(r.result);
+			r.onerror = () => rej(r.error);
+		});
+		const all = await new Promise<{ id: string; loadType: string; unilateral?: boolean; updatedAt: string }[]>((res, rej) => {
+			const q = db.transaction('exercises').objectStore('exercises').getAll();
+			q.onsuccess = () => res(q.result);
+			q.onerror = () => rej(q.error);
+		});
+		db.close();
+		return Object.fromEntries(all.map((e) => [e.id, e]));
+	});
+	// the stamp stays: a device that has not pulled the weighted sessions yet must not
+	// push its guess over one that has them
+	expect(rows.dip).toMatchObject({ loadType: 'bodyweight', unilateral: false, updatedAt: before });
+	for (const id of ['pullup-logged', 'pullup-planned', 'pullup-live', 'curl']) expect(rows[id], id).toMatchObject({ loadType: 'per_side', unilateral: true, updatedAt: before });
+});
+
+// "2000" metres and "12.5" km/h lost part of their last digit: those cells held 3.75.
+test('cardio cells hold five digits, at the narrowest phone and the largest table text', async ({ page }) => {
+	await page.setViewportSize({ width: 320, height: 700 });
+	await freshHome(page);
+	await page.getByRole('button', { name: /Quick log a workout/ }).click();
+	for (const name of [/Rowing/, /Treadmill/]) {
+		await page.getByRole('button', { name: /Add exercise/ }).click();
+		await page.getByPlaceholder(/Search/).fill(name.source);
+		await page.getByRole('button', { name }).last().click();
+		await expect(page).toHaveURL(/\/workout$/);
+	}
+	await expect(page.getByLabel('Set 1 meters')).toBeVisible();
+	await expect(page.getByLabel('Set 1 speed')).toBeVisible();
+	for (const size of ['', '20px']) {
+		const got = await page.evaluate((dt) => {
+			if (dt) document.documentElement.style.setProperty('--dt-table', dt);
+			const digits = (el: HTMLInputElement) => {
+				const c = getComputedStyle(el);
+				const probe = document.createElement('span');
+				probe.style.cssText = `position:absolute;font:${c.font}`;
+				probe.textContent = '0';
+				document.body.appendChild(probe);
+				const w = probe.getBoundingClientRect().width;
+				probe.remove();
+				return (el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight)) / w;
+			};
+			const body = document.querySelector('.screen-body')!;
+			return {
+				cells: ['time', 'meters', 'incline', 'speed'].map((n) => ({ n, digits: digits(document.querySelector<HTMLInputElement>(`input[aria-label="Set 1 ${n}"]`)!) })),
+				tables: [...document.querySelectorAll('.settable.editable')].map((t) => t.scrollWidth - t.parentElement!.clientWidth),
+				sideways: body.scrollWidth - body.clientWidth
+			};
+		}, size);
+		for (const c of got.cells) expect(c.digits, `${c.n} at ${size || 'the default size'}`).toBeGreaterThanOrEqual(5);
+		for (const over of got.tables) expect(over).toBeLessThanOrEqual(0);
+		expect(got.sideways).toBe(0);
+	}
+});

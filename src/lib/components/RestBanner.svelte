@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
 	import { workout } from '$lib/stores/workout.svelte';
-	import { mmss, parseMmss } from '$lib/format';
+	import { mmss, parsePadTime } from '$lib/format';
 
 	const over = $derived(workout.restOver);
 	const pct = $derived(
@@ -18,16 +18,19 @@
 				: `Resting, ${mmss(workout.restSeedSec)}`
 	);
 
-	// Tap the "/ 1:30" total to set the rest timer to an exact duration.
-	let editing = $state(false);
-	let draft = $state('');
-	function startEdit() {
-		draft = mmss(workout.restSeedSec);
-		editing = true;
+	// The "/ 1:30" total IS a field, as the set cells are, not a button that swaps one in:
+	// iOS lifts the page for a field that is tapped and puts it back after, and does neither
+	// for one focused by script; and nothing changes size as it closes, so a tap on the
+	// banner's buttons that closes it still lands.
+	function select(e: FocusEvent & { currentTarget: HTMLInputElement }) {
+		e.currentTarget.select();
 	}
-	function commit() {
-		workout.setRestSeed(parseMmss(draft));
-		editing = false;
+	function commit(e: FocusEvent & { currentTarget: HTMLInputElement }) {
+		const el = e.currentTarget;
+		// Chromium also sends the blur when the rest is over and the banner goes
+		if (!workout.restForSet) return;
+		if (el.value.trim()) workout.setRestSeed(parsePadTime(el.value));
+		el.value = mmss(workout.restSeedSec); // "90" → "01:30", also when the length is the same
 	}
 	// One tap to the two rests that get used, instead of a run of ±15s. They set the
 	// rest's LENGTH, like ±15 and the "/ 1:30" field: time already rested still counts
@@ -38,10 +41,6 @@
 		{ sec: 60, label: '1:00' },
 		{ sec: 90, label: '1:30' }
 	];
-	function focusSelect(node: HTMLInputElement) {
-		node.focus();
-		node.select();
-	}
 </script>
 
 <div class="rest-banner {over ? 'warn' : 'accent'}" role="timer" aria-label="Rest timer">
@@ -49,18 +48,23 @@
 		<div class="rest-label">{over ? 'Next set — logging rest overage' : 'Rest'}</div>
 		<div class="rest-time-row">
 			<span class="rest-time" aria-hidden="true">{mmss(workout.restRemaining)}</span>
-			{#if editing}
-				<input
-					class="rest-seed-inp"
-					type="text"
-					bind:value={draft}
-					onblur={commit}
-					onkeydown={(e) => e.key === 'Enter' && commit()}
-					use:focusSelect
-				/>
-			{:else}
-				<button class="rest-seed-btn" onclick={startEdit} aria-label="Set rest time">/ {mmss(workout.restSeedSec)}</button>
-			{/if}
+			<span class="rest-seed">
+				<span aria-hidden="true">/</span>
+				<span class="rest-seed-box">
+					<input
+						class="rest-seed-inp"
+						type="text"
+						inputmode="numeric"
+						enterkeyhint="done"
+						autocomplete="off"
+						aria-label="Rest time"
+						value={mmss(workout.restSeedSec)}
+						onfocus={select}
+						onblur={commit}
+						onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+					/>
+				</span>
+			</span>
 		</div>
 		<div class="rest-progress"><i style="width:{pct * 100}%"></i></div>
 		<div class="rest-presets" role="group" aria-label="Rest length">

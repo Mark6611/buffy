@@ -9,9 +9,11 @@
 	import { EQUIP_ICON } from '$lib/icons';
 	import { mmss, parseMmss, equipLabel } from '$lib/format';
 	import { exerciseSlug, sameExerciseName } from '$lib/exerciseSearch';
-	import type { Exercise, Equipment, TrackingType, LoadType } from '$lib/types';
+	import { loadTypeFor, logsWeight, trackingOptions } from '$lib/customExercise';
+	import type { Exercise, Equipment, TrackingType } from '$lib/types';
 	import Icon from '$lib/components/Icon.svelte';
 	import Button from '$lib/components/Button.svelte';
+	import DetourTimer from '$lib/components/DetourTimer.svelte';
 
 	const to = $derived($page.url.searchParams.get('to') ?? 'workout');
 	// A swap that detours through "Create custom exercise" is still a swap: the picker
@@ -55,11 +57,9 @@
 	];
 
 	const equips: Equipment[] = ['barbell', 'dumbbell', 'cable', 'machine', 'kettlebell', 'bodyweight', 'cardio'];
-	const tts: { v: TrackingType; t: string; s: string }[] = [
-		{ v: 'weight_reps', t: 'Weight × reps', s: 'logs weight + reps · auto-progression' },
-		{ v: 'time_hold', t: 'Time-hold', s: 'logs duration · progress by adding seconds' },
-		{ v: 'cardio', t: 'Cardio', s: 'rowing, run, bike — distance or speed + time' }
-	];
+	// worded for the equipment: Bodyweight logs reps only ($lib/customExercise)
+	const tts = $derived(trackingOptions(equipment));
+	const weighted = $derived(logsWeight(equipment, trackingType));
 
 	let busy = $state(false);
 	// Read once, only so add() can warn about a name that already exists. Two rows with
@@ -117,11 +117,7 @@
 		if (!name.trim() || busy) return;
 		busy = true;
 		try {
-			const loadType: LoadType = perSide
-				? 'per_side'
-				: equipment === 'bodyweight' && trackingType === 'weight_reps'
-					? 'bodyweight'
-					: 'total';
+			const loadType = loadTypeFor(equipment, trackingType, perSide);
 			const step = equipment === 'barbell' ? 2.5 : equipment === 'machine' ? 5 : 1;
 			const ex: Exercise = {
 				id: `${exerciseSlug(name)}-${newId().slice(0, 4)}`,
@@ -131,7 +127,7 @@
 				secondaryMuscles: [],
 				trackingType,
 				loadType,
-				unilateral: perSide,
+				unilateral: loadType === 'per_side',
 				defaultTargetReps: trackingType === 'weight_reps' ? 10 : undefined,
 				cardioMetric: trackingType === 'cardio' ? cardioMetric : undefined,
 				weightStep: step,
@@ -218,14 +214,16 @@
 			{/if}
 
 			<div class="card">
-				<div class="row" style="justify-content:space-between">
-					<div><div style="font-weight:500">Per-side load (kg ×2)</div><div class="txt-sm">dumbbell / unilateral cable</div></div>
-					<button class="toggle {perSide ? 'on' : ''}" role="switch" aria-checked={perSide} aria-label="Per-side load" onclick={() => (perSide = !perSide)}><i></i></button>
-				</div>
-				<div class="divider"></div>
+				{#if weighted}
+					<div class="row" style="justify-content:space-between">
+						<div><div style="font-weight:500">Per-side load (kg ×2)</div><div class="txt-sm">dumbbell / unilateral cable</div></div>
+						<button class="toggle {perSide ? 'on' : ''}" role="switch" aria-checked={perSide} aria-label="Per-side load" onclick={() => (perSide = !perSide)}><i></i></button>
+					</div>
+					<div class="divider"></div>
+				{/if}
 				<div class="row" style="justify-content:space-between">
 					<div style="font-weight:500">Default rest</div>
-					<input class="inp" type="text" style="width:64px" aria-label="Default rest" value={mmss(restSec)} onchange={(e) => (restSec = parseMmss(e.currentTarget.value))} />
+					<input class="inp" type="text" aria-label="Default rest" value={mmss(restSec)} onchange={(e) => (restSec = parseMmss(e.currentTarget.value))} />
 				</div>
 				<div class="divider"></div>
 				<div class="row" style="justify-content:space-between;position:relative">
@@ -247,3 +245,9 @@
 		</div>
 	</div>
 </div>
+
+<!-- the folded Duo: the workout's timer stays in the status column while an exercise is
+     being added to it (not when the form was opened from the template editor) -->
+{#if to !== 'tpl'}
+	<DetourTimer />
+{/if}

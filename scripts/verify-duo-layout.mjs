@@ -450,9 +450,22 @@ try {
 	// rail and Home keeps all three. Insets simulated as above (the rail's probes read
 	// env() from the served CSS).
 	console.log('\n── status-column rail');
-	// The status items end ~150pt down the column (the user's Duo screenshots of Brew
-	// Log and of Teams, 2026-12-16); the pill must start below that.
-	const STATUS_CLEAR = 180;
+	// Where the status items end, on the user's own Duo: 147pt down the column, and 232pt
+	// with a Live Activity in the vertical Dynamic Island, which pushes the clock and the
+	// battery down (their screenshots, 2026-12-22 — a heart-rate app's, up for every
+	// workout). Everything in the column must start below the longer one.
+	const STATUS_CLEAR = 234;
+	// On its side the folded Duo shows no status items, and the camera is at the BOTTOM of
+	// the column: 399–437pt of 466 (the simulator, 2026-12-22 — it covered the rail's
+	// Settings and the timer's Skip, both of which this gate had passed). A Live Activity
+	// adds the same 85pt to it as it does upright.
+	const CAMERA_CLEAR_SIDE = 314;
+	const onSide = (c) => c.h <= 560;
+	/** what of the right column is free, top to bottom */
+	const columnFree = (c) => (onSide(c) ? [0, CAMERA_CLEAR_SIDE] : [STATUS_CLEAR, c.h - c.inset.bottom]);
+	const HANGS_ON_SIDE = 100;
+	/** the status items' own centre line: 418 of 466pt, 6pt left of the column's centre */
+	const STATUS_CENTRE_OFFSET = 6;
 	const railBox = () => {
 		const nav = document.querySelector('nav.status-rail');
 		if (!nav) return null;
@@ -531,8 +544,11 @@ try {
 		const colLeft = c.w - c.inset.right;
 		if (p.left < colLeft - 0.5 || p.right > c.w + 0.5) fail(where, `pill ${p.left}–${p.right} outside the status column ${colLeft}–${c.w}`);
 		if (Math.abs((p.left + p.right) / 2 - (colLeft + c.w) / 2) > 0.5) fail(where, `pill centred at ${(p.left + p.right) / 2}, want ${(colLeft + c.w) / 2}`);
-		if (Math.abs(c.h - p.bottom - (c.inset.bottom + 8)) > 0.5) fail(where, `pill ${c.h - p.bottom}px from the bottom, want ${c.inset.bottom + 8}`);
-		if (p.top < STATUS_CLEAR) fail(where, `pill starts at ${p.top}, among the status items (want ≥ ${STATUS_CLEAR})`);
+		if (onSide(c)) {
+			if (Math.abs(p.top - HANGS_ON_SIDE) > 0.5) fail(where, `pill top at ${p.top}, want ${HANGS_ON_SIDE}`);
+		} else if (Math.abs(c.h - p.bottom - (c.inset.bottom + 8)) > 0.5) fail(where, `pill ${c.h - p.bottom}px from the bottom, want ${c.inset.bottom + 8}`);
+		const [freeTop, freeBottom] = columnFree(c);
+		if (p.top < freeTop || p.bottom > freeBottom) fail(where, `pill ${p.top}–${p.bottom}, over the clock or the camera (free: ${freeTop}–${freeBottom})`);
 		const labels = home.links.map((l) => l.label).join(', ');
 		if (labels !== 'Workouts, Trends, History, Settings') fail(where, `rail holds ${labels}`);
 		for (const l of home.links) if (l.w < 43.5 || l.h < 43.5) fail(where, `${l.label} is ${l.w}×${l.h}, want 44pt`);
@@ -703,11 +719,12 @@ try {
 	// ── The workout timer pill (WorkoutTimer.svelte, $lib/workoutTimer) ──────────────
 	// The rail steps aside in the live workout; on the FOLDED Duo its column carries the
 	// workout's timer instead: the clock and tally, the rest (+15, Skip → Undo), a timed
-	// hold (Start, Cancel, Stop). The rail's frame — inside the column, centred, its
-	// bottom 8pt above the home indicator (h − 42), its top clear of the clock and camera
-	// (≥ STATUS_CLEAR) in EVERY state, including the tallest (a hold waiting, with Skip's
-	// Undo) and the folded Duo on its side (678×466: the compact variant). Clear of the
-	// set table by ≥ 24pt, nothing drawn over it, hidden with a field in focus (the
+	// hold (Start, Cancel, Stop), and Done under the read-out in every state. It hangs
+	// from the status items: inside the column, centred on the clock (not on the column),
+	// its top at 252pt upright and 100pt on its side (678×466: the compact variant) in
+	// every state — so nothing in it moves as it grows. It is clear of the clock and the
+	// camera (columnFree) in EVERY state, including the tallest (a rest), and every text fits its tile at the largest text size. Clear of the
+	// set table by ≥ 16pt, nothing drawn over it, hidden with a field in focus (the
 	// keyboard), under the confirm sheet's scrim, opaque under Reduce Transparency.
 	// Absent unfolded (the split), in the tabletop pose (its raised half has the rest),
 	// on the open display turned upright and in Split View (the hinge is not 'closed'),
@@ -746,6 +763,9 @@ try {
 			mode: pill.getAttribute('data-mode'),
 			pill: { left: r.left, right: r.right, top: r.top, bottom: r.bottom, h: r.height },
 			buttons: [...pill.querySelectorAll('.workout-timer-btn')].map((b) => ({ label: b.getAttribute('aria-label'), w: b.getBoundingClientRect().width, h: b.getBoundingClientRect().height })),
+			mainTop: pill.querySelector('.workout-timer-main')?.getBoundingClientRect().top ?? null,
+			gapLeft: pill.querySelector('.workout-timer-readout').getBoundingClientRect().left - r.left,
+			gapRight: r.right - pill.querySelector('.workout-timer-readout').getBoundingClientRect().right,
 			links: sec.querySelectorAll('a').length,
 			onTop: !!hit && sec.contains(hit),
 			tableRight: tables.length ? Math.max(...tables) : null,
@@ -802,6 +822,7 @@ try {
 		if (await page.evaluate(() => !!document.querySelector('nav.status-rail'))) fail(where, 'the rail is up in the live workout');
 		const colLeft = c.w - c.inset.right;
 		const heights = [];
+		let mainTop = null;
 		const checkGeometry = async (state) => {
 			const b = await page.evaluate(timerBox);
 			const at = `${where} [${state}]`;
@@ -810,22 +831,69 @@ try {
 			heights.push(`${state} ${Math.round(p.h)}`);
 			await page.screenshot({ path: join(OUT, `timer-${c.name}-${heights.length}-${state}.png`) });
 			if (p.left < colLeft - 0.5 || p.right > c.w + 0.5) fail(at, `pill ${p.left}–${p.right} outside the status column ${colLeft}–${c.w}`);
-			if (Math.abs((p.left + p.right) / 2 - (colLeft + c.w) / 2) > 0.5) fail(at, `pill centred at ${(p.left + p.right) / 2}, want ${(colLeft + c.w) / 2}`);
-			if (Math.abs(p.bottom - (c.h - c.inset.bottom - 8)) > 0.5) fail(at, `pill bottom at ${p.bottom}, want h − ${c.inset.bottom + 8} = ${c.h - c.inset.bottom - 8}`);
-			if (p.top < STATUS_CLEAR) fail(at, `pill top at ${p.top}, among the status items (want ≥ ${STATUS_CLEAR})`);
+			const centre = (colLeft + c.w) / 2 - STATUS_CENTRE_OFFSET;
+			if (Math.abs((p.left + p.right) / 2 - centre) > 0.5) fail(at, `pill centred at ${(p.left + p.right) / 2}, want the clock's centre ${centre}`);
+			const hangs = onSide(c) ? HANGS_ON_SIDE : 252;
+			const [freeTop, freeBottom] = columnFree(c);
+			if (Math.abs(p.top - hangs) > 0.5) fail(at, `pill top at ${p.top}, want ${hangs} in every state`);
+			if (p.top < freeTop || p.bottom > freeBottom) fail(at, `pill ${p.top}–${p.bottom}, over the clock, the camera or the home indicator (free: ${freeTop}–${freeBottom})`);
+			// …and so does the main button (Done / Start / Stop): the thumb's one spot
+			if (b.mainTop != null) {
+				mainTop ??= b.mainTop;
+				if (Math.abs(b.mainTop - mainTop) > 0.5) fail(at, `the main button moved to ${b.mainTop}, was at ${mainTop}`);
+			}
+			// the tiles sit centred in the pill, not hanging out of its padding
+			if (Math.abs(b.gapLeft - b.gapRight) > 0.5) fail(at, `tiles off centre: ${b.gapLeft}pt left, ${b.gapRight}pt right`);
+			// the text fits, at the usual size and at the largest: this state's words, and the
+			// longest digits there can be
+			const tight = await page.evaluate(() => {
+				const root = document.documentElement;
+				const was = root.style.getPropertyValue('--dt-table');
+				const out = [];
+				for (const dt of [was, '20px']) {
+					if (dt) root.style.setProperty('--dt-table', dt);
+					const pill = document.querySelector('.workout-timer-pill');
+					const check = (el, tag) => {
+						const r = document.createRange();
+						r.selectNodeContents(el);
+						const w = r.getBoundingClientRect().width;
+						if (w > 60) out.push(`${tag} ${w.toFixed(1)}pt wide at --dt-table ${dt || 'default'}`);
+					};
+					for (const el of pill.querySelectorAll('.wt-cap, .wt-digits, .wt-sub, .wt-btn-text, .wt-btn-num, .wt-btn-sub')) check(el, `“${el.textContent}”`);
+					const probe = pill.querySelector('.wt-digits').cloneNode();
+					pill.querySelector('.workout-timer-readout').appendChild(probe);
+					for (const [text, cls] of [['0:48', 'wt-digits'], ['12:04', 'wt-digits is-mid'], ['1:02:03', 'wt-digits is-long'], ['911 h', 'wt-digits is-mid'], ['24/24', 'wt-sub wt-tally']]) {
+						probe.className = cls;
+						probe.textContent = text;
+						check(probe, `“${text}”`);
+					}
+					probe.remove();
+					const h = pill.getBoundingClientRect();
+					out.push({ top: h.top, bottom: h.bottom });
+				}
+				if (was) root.style.setProperty('--dt-table', was);
+				else root.style.removeProperty('--dt-table');
+				return out;
+			});
+			for (const t of tight) {
+				if (typeof t === 'string') fail(at, `text too wide for the tile: ${t}`);
+				else if (t.top < freeTop || t.bottom > freeBottom) fail(at, `at the largest text the pill runs ${t.top}–${t.bottom}`);
+			}
 			if (b.tableRight == null) fail(at, 'no set table to measure against');
-			else if (p.left - b.tableRight < 24) fail(at, `pill ${(p.left - b.tableRight).toFixed(1)}pt from the set table (want ≥ 24)`);
+			else if (p.left - b.tableRight < 16) fail(at, `pill ${(p.left - b.tableRight).toFixed(1)}pt from the set table (want ≥ 16)`);
 			for (const btn of b.buttons) if (btn.w < 43.5 || btn.h < 43.5) fail(at, `${btn.label} is ${btn.w}×${btn.h}, want 44pt`);
 			if (!b.onTop) fail(at, 'something is drawn over the pill');
 			if (b.mode !== state) fail(at, `pill in mode ${b.mode}, want ${state}`);
 			return b;
 		};
 		const pillBtn = (name) => page.locator('section.workout-timer').getByRole('button', { name });
-		await checkGeometry('lifting');
-		// a rest: the read-out, +15 and Skip
+		const lifting = await checkGeometry('lifting');
+		const hasDone = (b) => !!b && b.buttons.some((x) => /^Done, /.test(x.label));
+		if (!hasDone(lifting)) fail(`${where} [lifting]`, 'no Done button');
+		// a rest: the read-out, Done for the next set, +15 and Skip
 		await page.locator('tr.row-active .setcheck').click();
 		await page.waitForTimeout(150);
-		await checkGeometry('resting');
+		if (!hasDone(await checkGeometry('resting'))) fail(`${where} [resting]`, 'no Done while a rest runs');
 		// …paused: Resume in +15's place
 		await page.locator('.rest-banner').getByRole('button', { name: 'Pause rest timer' }).click();
 		await page.waitForTimeout(150);
@@ -840,8 +908,8 @@ try {
 			await pillBtn('Skip rest').click();
 		}
 		await page.waitForTimeout(150);
-		const tallest = await checkGeometry('hold-ready');
-		if (tallest && !tallest.buttons.some((b) => b.label === 'Undo skip')) fail(`${where} [hold-ready]`, 'Undo was not up for the tallest state');
+		const waiting = await checkGeometry('hold-ready');
+		if (waiting && !waiting.buttons.some((b) => b.label === 'Undo skip')) fail(`${where} [hold-ready]`, 'Undo was not up');
 		await pillBtn(/^Start hold, Plank/).click();
 		await page.waitForTimeout(150);
 		await checkGeometry('holding');
@@ -853,7 +921,6 @@ try {
 		await page.getByLabel('Set 1 reps').blur();
 		await page.waitForTimeout(100);
 		if (!(await pillVisible())) fail(where, 'the pill did not come back after the field lost focus');
-		await page.waitForTimeout(600); // Cancel sits where Start was: past the double-tap guard
 		await pillBtn('Cancel hold').click();
 		// Under the confirm sheet's scrim, and inert.
 		await page.getByRole('button', { name: 'Discard workout' }).click();
@@ -875,6 +942,32 @@ try {
 		else if (rt.alpha !== 1 || (rt.blur && rt.blur !== 'none')) fail(where, `pill under Reduce Transparency: alpha ${rt.alpha}, backdrop ${rt.blur} — want opaque, no blur`);
 		await cdp.send('Emulation.setEmulatedMedia', { features: [] });
 		await page.screenshot({ path: join(OUT, `timer-${c.name}.png`) });
+		// On the way to a new exercise (Add Exercise, Custom Exercise) it stays, in place:
+		// the column went blank there on the user's Duo.
+		for (const [route, go] of [
+			['/picker', () => page.getByRole('button', { name: /Add exercise/ }).click()],
+			['/exercise/new', () => page.getByRole('button', { name: /Create custom exercise/ }).click()]
+		]) {
+			await go();
+			await page.waitForURL((u) => u.pathname.startsWith(route));
+			await page.waitForTimeout(500);
+			const b = await page.evaluate(timerBox);
+			if (!b) fail(`${where} ${route}`, 'no timer on the way to a new exercise');
+			else {
+				if (Math.abs(b.pill.top - first.pill.top) > 0.5) fail(`${where} ${route}`, `pill top at ${b.pill.top}, on /workout ${first.pill.top}`);
+				if (Math.abs(b.pill.left - first.pill.left) > 0.5) fail(`${where} ${route}`, `pill at ${b.pill.left}, on /workout ${first.pill.left}`);
+				if (b.links) fail(`${where} ${route}`, 'a link in the pill');
+				if (!b.onTop) fail(`${where} ${route}`, 'something is drawn over the pill');
+				const past = await page.evaluate((left) => [...document.querySelectorAll('.screen-body .pad > *')].filter((e) => e.getBoundingClientRect().right > left).length, b.pill.left);
+				if (past) fail(`${where} ${route}`, `${past} block(s) of the form run under the pill`);
+			}
+			await page.screenshot({ path: join(OUT, `timer-${c.name}-${route.replaceAll('/', '')}.png`) });
+		}
+		await page.goBack();
+		await page.waitForURL(/picker/);
+		await page.goBack();
+		await page.waitForURL(/workout$/);
+		await page.waitForTimeout(400);
 		// Live: unfolding takes it away (the split), folding brings it back — no reload.
 		if (c.name === 'duo-outer') {
 			await page.setViewportSize({ width: 951, height: 669 });

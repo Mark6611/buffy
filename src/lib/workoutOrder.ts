@@ -35,7 +35,7 @@ const completed: IsDone = (set) => set.completed;
 
 /** The rows of an exercise's working sets, in order. Round k of a superset is each
  *  member's k-th of these; warm-ups belong to no round. */
-function workRows(sets: readonly { kind?: SetKind }[]): number[] {
+export function workRows(sets: readonly { kind?: SetKind }[]): number[] {
 	const out: number[] = [];
 	sets.forEach((set, r) => {
 		if (!isWarmup(set)) out.push(r);

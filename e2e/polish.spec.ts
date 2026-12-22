@@ -216,17 +216,17 @@ test('the rest presets set the rest to 1:00 or 1:30 in one tap', async ({ page }
 	await page.getByRole('checkbox', { name: 'Set 1 of Dumbbell Shoulder Press complete' }).click();
 	const banner = page.locator('.rest-banner');
 	await expect(banner).toBeVisible();
-	const total = banner.getByRole('button', { name: 'Set rest time' });
+	const total = banner.getByRole('textbox', { name: 'Rest time' });
 	// named by what they show (Voice Control's "tap 1:30"), inside the "Rest length" group
 	const presets = banner.getByRole('group', { name: 'Rest length' });
 	const oneMin = presets.getByRole('button', { name: '1:00', exact: true });
 	const ninety = presets.getByRole('button', { name: '1:30', exact: true });
-	await expect(total).toHaveText('/ 01:30'); // the press plans 1:30
+	await expect(total).toHaveValue('01:30'); // the press plans 1:30
 	await expect(ninety).toHaveAttribute('aria-pressed', 'true');
 	await oneMin.click();
-	await expect(total).toHaveText('/ 01:00');
+	await expect(total).toHaveValue('01:00');
 	await expect(oneMin).toHaveAttribute('aria-pressed', 'true');
 	await expect(ninety).toHaveAttribute('aria-pressed', 'false');
 	await ninety.click();
-	await expect(total).toHaveText('/ 01:30');
+	await expect(total).toHaveValue('01:30');
 });

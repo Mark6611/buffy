@@ -133,11 +133,12 @@ const BANNER_PROBE = `() => {
 	if (!main) return ['no rest banner on screen'];
 	const mr = main.getBoundingClientRect();
 	const ctrls = [...document.querySelectorAll('.rest-ctrl')].map((c) => c.getBoundingClientRect());
-	for (const el of main.querySelectorAll('.rest-label, .rest-time, .rest-seed-btn, .rest-preset')) {
+	for (const el of main.querySelectorAll('.rest-label, .rest-time, .rest-seed, .rest-preset')) {
 		// a preset is a visible pill: its border box (which leaves out the ::after hit area);
-		// the rest are text with no box of their own, so the text itself
+		// the total's box is its text's (the field in it is bigger, for the finger); the rest
+		// are text with no box of their own, so the text itself
 		let b;
-		if (el.classList.contains('rest-preset')) b = el.getBoundingClientRect();
+		if (el.matches('.rest-preset, .rest-seed')) b = el.getBoundingClientRect();
 		else {
 			const r = document.createRange();
 			r.selectNodeContents(el);

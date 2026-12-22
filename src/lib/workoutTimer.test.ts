@@ -1,21 +1,30 @@
 import { describe, expect, it } from 'vitest';
+import { elapsedClock, shortClock } from './format';
 import {
+	LOG_GRACE_MS,
+	doneLabel,
 	heldSeconds,
 	holdLengthWords,
 	holdTargetSec,
 	holdWhich,
 	isHoldExercise,
+	pillButtons,
 	pillMode,
 	readoutLabel,
+	readoutText,
 	restFraction,
 	restPhase,
+	buttonName,
 	setTally,
+	skippedPast,
 	startHoldLabel,
 	stopHoldLabel,
 	holdPoseLost,
+	tileClock,
 	pillHasTheRest,
 	tapIgnored,
-	timerPillShown
+	timerPillShown,
+	whichShort
 } from '$lib/workoutTimer';
 import type { LoggedExercise, LoggedSet } from '$lib/types';
 
@@ -96,6 +105,17 @@ describe('holds', () => {
 	});
 });
 
+describe('tileClock — never wider than the tile', () => {
+	it('is the usual clock up to ten hours, then whole hours', () => {
+		expect(tileClock(724, elapsedClock)).toBe('12:04');
+		expect(tileClock(35_999, elapsedClock)).toBe('9:59:59');
+		expect(tileClock(36_000, elapsedClock)).toBe('10 h');
+		expect(tileClock(911 * 3600 + 2992, elapsedClock)).toBe('911 h'); // seen on the simulator
+		expect(tileClock(-20, shortClock)).toBe('0:20');
+		expect(tileClock(-11 * 3600, shortClock)).toBe('11 h');
+	});
+});
+
 describe('VoiceOver labels', () => {
 	it('start and stop say the length, the exercise, the set and the number logged', () => {
 		expect(startHoldLabel(45, 'Plank', 'set 2 of 3')).toBe('Start 45-second hold, Plank set 2 of 3');
@@ -111,6 +131,83 @@ describe('VoiceOver labels', () => {
 		expect(readoutLabel({ mode: 'resting', phase: 'paused', remainingSec: 72 })).toBe('Rest paused, 1:12 left. Show rest controls');
 		expect(readoutLabel({ mode: 'holding', heldSec: 32, targetSec: 45 })).toBe('Holding 0:32 of 0:45. Show current set');
 		expect(readoutLabel({ mode: 'holding', heldSec: 32, targetSec: 0 })).toBe('Holding 0:32. Show current set');
+	});
+	it('where a tap does nothing, it promises nothing', () => {
+		expect(readoutText({ mode: 'lifting', elapsedSec: 724, done: 3, total: 15 })).toBe('Elapsed 12:04, 3 of 15 sets logged');
+		expect(readoutText({ mode: 'resting', phase: 'running', remainingSec: 72 })).toBe('Rest, 1:12 left');
+	});
+	it('Done starts with the word on the button and names the set it logs', () => {
+		expect(doneLabel('Plank', 'set 2 of 3')).toBe('Done, Plank set 2 of 3');
+		const sets = [W(), S(), S()];
+		expect(whichShort(sets, 0)).toBe('warm-up');
+		expect(whichShort(sets, 2)).toBe('set 2'); // numbered among the working sets
+		expect(whichShort(sets, 9)).toBe('');
+	});
+});
+
+describe('skippedPast — Done names the exercise when the workout has gone past it', () => {
+	const at = (exercises: LoggedExercise[], ex: number, set = 0) => skippedPast(exercises, { ex, set });
+	const inGroup = (...sets: LoggedSet[]) => ({ ...le(sets), groupId: 'g' });
+	it('is off in the usual order: nothing after the next set is logged', () => {
+		expect(at([le([S(true), S()]), le([S()])], 0, 1)).toBe(false);
+		expect(at([le([S(true)]), le([S()])], 1)).toBe(false); // what is done lies before it
+	});
+	it('is on once a later exercise has a set logged', () => {
+		expect(at([le([S(true), S()]), le([S(true), S()])], 0, 1)).toBe(true);
+	});
+	it('is off through a superset logged round by round', () => {
+		expect(at([inGroup(S(true), S()), inGroup(S(), S())], 1, 0)).toBe(false); // A1 → B1
+		expect(at([inGroup(S(true), S()), inGroup(S(true), S())], 0, 1)).toBe(false); // A1, B1 → A2
+		expect(at([inGroup(W(true), S()), inGroup(W(), S())], 1, 0)).toBe(false); // warm-ups first
+	});
+	it('is on when one partner has gone ahead of the round, or the superset was left', () => {
+		expect(at([inGroup(S(true), S(true)), inGroup(S(), S())], 1, 0)).toBe(true); // A1, A2 → B1
+		expect(at([inGroup(S(), S()), inGroup(S(true), S())], 0, 0)).toBe(true); // B1 → A1
+		expect(at([inGroup(S(true), S()), inGroup(W(), S())], 1, 0)).toBe(true); // A1 → B's warm-up
+		expect(at([inGroup(S(true), S()), inGroup(S(true), S()), le([S(true)])], 0, 1)).toBe(true);
+	});
+});
+
+describe('buttonName', () => {
+	it('drops the equipment a name starts with, while two words are left', () => {
+		expect(buttonName('Dumbbell Bicep Curl')).toBe('Bicep Curl');
+		expect(buttonName('Cable Lateral Raise')).toBe('Lateral Raise');
+		expect(buttonName('EZ-bar Skull Crusher')).toBe('Skull Crusher');
+		expect(buttonName('Barbell Row')).toBe('Barbell Row');
+		expect(buttonName('Plank')).toBe('Plank');
+		expect(buttonName('Machine-assisted Pull Up')).toBe('Machine-assisted Pull Up');
+	});
+	it('keeps it when another exercise of the workout would read the same', () => {
+		const both = ['Cable Lateral Raise', 'Dumbbell lateral raise'];
+		expect(buttonName('Cable Lateral Raise', both)).toBe('Cable Lateral Raise');
+		expect(buttonName('Cable Lateral Raise', ['Cable Lateral Raise', 'Plank'])).toBe('Lateral Raise'); // itself, or twice
+	});
+});
+
+describe('pillButtons — every button keeps its place, and Done is always there', () => {
+	const base = { phase: 'running' as const, next: 'set' as const, undo: false, canLog: true };
+	it('lifting: Done; with Undo under it for a while after a Skip', () => {
+		expect(pillButtons({ ...base, mode: 'lifting' })).toEqual({ main: 'done', side: null, end: null });
+		expect(pillButtons({ ...base, mode: 'lifting', undo: true })).toEqual({ main: 'done', side: null, end: 'undo' });
+	});
+	it('resting: the next set can be logged without pressing Skip first', () => {
+		expect(pillButtons({ ...base, mode: 'resting' })).toEqual({ main: 'done', side: 'add15', end: 'skip' });
+		expect(pillButtons({ ...base, mode: 'resting', phase: 'over' })).toEqual({ main: 'done', side: 'add15', end: 'skip' });
+		expect(pillButtons({ ...base, mode: 'resting', phase: 'paused' })).toEqual({ main: 'done', side: 'resume', end: 'skip' });
+	});
+	it('a timed hold next: Start in the same place; holding: Stop, then Cancel', () => {
+		expect(pillButtons({ ...base, mode: 'hold-ready', next: 'hold' }).main).toBe('start');
+		expect(pillButtons({ ...base, mode: 'resting', next: 'hold' })).toEqual({ main: 'start', side: 'add15', end: 'skip' });
+		expect(pillButtons({ ...base, mode: 'holding', next: 'hold', undo: true })).toEqual({ main: 'stop', side: 'cancel', end: null });
+	});
+	it('nothing left to log: no Done', () => {
+		expect(pillButtons({ ...base, mode: 'lifting', next: null }).main).toBeNull();
+		expect(pillButtons({ ...base, mode: 'resting', next: null })).toEqual({ main: null, side: 'add15', end: 'skip' });
+	});
+	it('away from the set list nothing logs: only the rest\'s own controls', () => {
+		expect(pillButtons({ ...base, mode: 'lifting', canLog: false }).main).toBeNull();
+		expect(pillButtons({ ...base, mode: 'resting', canLog: false })).toEqual({ main: null, side: 'add15', end: 'skip' });
+		expect(pillButtons({ ...base, mode: 'resting', next: 'hold', canLog: false }).main).toBeNull();
 	});
 });
 
@@ -135,6 +232,10 @@ describe('tapIgnored — a double tap never presses the button that took the fir
 	it('ignores a tap on the same spot within half a second', () => {
 		expect(tapIgnored(last, 1400, box)).toBe(true);
 		expect(tapIgnored(last, 1500, box)).toBe(false);
+	});
+	it('for a second on Done: a slow double tap must not log two sets', () => {
+		expect(tapIgnored(last, 1900, box, LOG_GRACE_MS)).toBe(true);
+		expect(tapIgnored(last, 2000, box, LOG_GRACE_MS)).toBe(false);
 	});
 	it('lets through a tap on another button, and any tap with no pill tap before it', () => {
 		expect(tapIgnored(last, 1100, { left: 386, top: 532, right: 430, bottom: 576 })).toBe(false); // above

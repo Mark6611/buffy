@@ -148,18 +148,15 @@ test('resting: +15 adds 15 s, Skip can be undone, and the top bar leaves the dig
 	await expect(readout(page)).toHaveAttribute('aria-label', /^Elapsed /);
 	const undo = timer(page).getByRole('button', { name: 'Undo skip' });
 	await expect(undo).toBeVisible();
-	// a double tap on Skip lands on Undo, in the same spot: ignored for half a second…
 	await undo.click();
-	await expect(readout(page)).toHaveAttribute('aria-label', /^Elapsed /);
-	await page.waitForTimeout(600);
-	await undo.click(); // …then it undoes
 	await expect(readout(page)).toHaveAttribute('aria-label', /^Rest, /);
+	// a double tap on Undo lands on +15, in the same spot: ignored for half a second
+	await timer(page).getByRole('button', { name: 'Add 15 seconds of rest' }).click();
 	const back = await restLeft(page);
 	expect(back).toBeLessThanOrEqual(plus);
 	expect(back).toBeGreaterThanOrEqual(plus - 6);
 	await expect(page.locator('.rest-banner')).toBeVisible();
 	// Undo lasts five seconds, then goes
-	await page.waitForTimeout(600); // Skip is back where Undo was: the same guard
 	await timer(page).getByRole('button', { name: 'Skip rest' }).click();
 	await expect(undo).toBeVisible();
 	await expect(undo).toHaveCount(0, { timeout: 7000 });
@@ -224,6 +221,9 @@ test('a timed hold: Start, the target, Stop logs the time held and starts the re
 	await expect(hold1).toHaveValue('00:03');
 	const start = timer(page).getByRole('button', { name: 'Start 3-second hold, Plank set 1 of 3' });
 	await expect(start).toBeVisible();
+	// …which raises the "Apply … to more sets" chip, with the typed 0:03
+	const chip = page.getByRole('button', { name: /^Apply 00:03 to the 2 unlogged sets/ });
+	await expect(chip).toBeVisible();
 	await start.click();
 	// a double tap on Start lands on Stop, in the same spot: ignored, no 0:00 hold logged
 	await timer(page).getByRole('button', { name: /^Stop hold/ }).click();
@@ -236,8 +236,12 @@ test('a timed hold: Start, the target, Stop logs the time held and starts the re
 	const stop = timer(page).getByRole('button', { name: /^Stop hold and log 0:0\d$/ });
 	const said = (await stop.getAttribute('aria-label'))!.replace('Stop hold and log 0:', '');
 	await stop.click();
-	// a double tap on Stop lands on Skip, in the same spot: the rest it just started stays
-	await timer(page).getByRole('button', { name: 'Skip rest' }).click();
+	// a double tap on Stop lands on the next set's Start, in the same spot: ignored, the
+	// rest it just started stays — a slow one (0.7 s) too
+	const start2nd = timer(page).getByRole('button', { name: /^Start hold, Plank set 2/ });
+	await start2nd.click();
+	await page.waitForTimeout(600);
+	await start2nd.click();
 	// logged through the normal tick: the set is done, its Hold cell holds the time, a rest runs
 	await expect(page.getByRole('checkbox', { name: 'Set 1 of Plank complete' })).toHaveAttribute('aria-checked', 'true');
 	const logged = await hold1.inputValue();
@@ -249,9 +253,10 @@ test('a timed hold: Start, the target, Stop logs the time held and starts the re
 	await expect(readout(page)).toHaveAttribute('aria-label', /^Rest, /);
 	// the announcement is the value written, to the second
 	await expect(timer(page).getByRole('status')).toHaveText(`Hold logged, 0:${logged.slice(3)}`);
+	// the chip would have applied what was held, not the 0:03 it says: gone
+	await expect(chip).toHaveCount(0);
 
 	// the next set: no target typed, so no length; Cancel writes nothing
-	await page.waitForTimeout(600);
 	await timer(page).getByRole('button', { name: 'Skip rest' }).click();
 	const start2 = timer(page).getByRole('button', { name: 'Start hold, Plank set 2 of 3' });
 	await start2.click();
@@ -292,4 +297,315 @@ test('a warm-up skipped for the working sets is never the highlighted row', asyn
 	const skip = timer(page).getByRole('button', { name: 'Skip rest' });
 	if (await skip.count()) await skip.click();
 	await expect(readout(page)).toHaveAttribute('aria-label', /2 of 2 sets logged/);
+	// …and nothing left to log: no Done
+	await expect(timer(page).getByRole('button', { name: /^Done/ })).toHaveCount(0);
+});
+
+test('Done logs the current set and starts its rest, again and again from one spot — never two on a double tap', async ({ page }) => {
+	await onTheDuo(page);
+	await quickLog(page, [/Dumbbell Bicep Curl/]);
+	const done = timer(page).getByRole('button', { name: /^Done, / });
+	await expect(done).toHaveAccessibleName('Done, Dumbbell Bicep Curl set 1 of 3');
+	const spot = (await done.boundingBox())!;
+	await done.click();
+	// ticked as the row's own circle would, and the rest runs
+	const ticked = (n: number) => page.getByRole('checkbox', { name: `Set ${n} of Dumbbell Bicep Curl complete` });
+	await expect(ticked(1)).toHaveAttribute('aria-checked', 'true');
+	await expect(readout(page)).toHaveAttribute('aria-label', /^Rest, /);
+	await expect(timer(page).getByRole('status')).toHaveText('Dumbbell Bicep Curl set 1 of 3 logged');
+	// it stays put, now for set 2 — a second tap on it inside a second logs nothing
+	await expect(done).toHaveAccessibleName('Done, Dumbbell Bicep Curl set 2 of 3');
+	expect(await done.boundingBox()).toEqual(spot);
+	await done.click();
+	await expect(ticked(2)).toHaveAttribute('aria-checked', 'false');
+	// a second later it does, straight from the rest: no Skip needed
+	await page.waitForTimeout(1100);
+	await done.click();
+	await expect(ticked(2)).toHaveAttribute('aria-checked', 'true');
+	await expect(readout(page)).toHaveAttribute('aria-label', /^Rest, /);
+	await page.waitForTimeout(1100);
+	await done.click();
+	await expect(ticked(3)).toHaveAttribute('aria-checked', 'true');
+	await expect(done).toHaveCount(0); // all logged
+	await expect(page).toHaveURL(/\/workout$/);
+});
+
+test('Done follows the workout down: the next set is brought on screen', async ({ page }) => {
+	await onTheDuo(page);
+	await quickLog(page, [/Dumbbell Bicep Curl/, /Leg Extension/, /Cable Lateral Raise/, /Dumbbell Shoulder Press/]);
+	const done = timer(page).getByRole('button', { name: /^Done, / });
+	const inView = () =>
+		page.evaluate(() => {
+			const b = document.querySelector('.screen-body')!.getBoundingClientRect();
+			const r = document.querySelector('tr.row-active')!.getBoundingClientRect();
+			return r.top >= b.top && r.bottom <= b.bottom;
+		});
+	for (let i = 0; i < 7; i++) {
+		await done.click();
+		await expect(readout(page)).toHaveAttribute('aria-label', /^Rest, /);
+		await expect.poll(inView, { message: `after set ${i + 1}` }).toBe(true);
+		await page.waitForTimeout(1050);
+	}
+	await expect(done).toHaveAccessibleName('Done, Cable Lateral Raise set 2 of 3');
+});
+
+test('…and so does Stop: the set after a hold is brought on screen too', async ({ page }) => {
+	await onTheDuo(page, { width: 678, height: 466 }); // on its side: the short list
+	await quickLog(page, [/Plank/, /Leg Extension/]);
+	await page.locator('.screen-body').evaluate((el) => (el.scrollTop = 0));
+	for (let i = 1; i <= 3; i++) {
+		await timer(page).getByRole('button', { name: new RegExp(`^Start hold, Plank set ${i}`) }).click();
+		await page.waitForTimeout(1100);
+		await timer(page).getByRole('button', { name: /^Stop hold/ }).click();
+		await expect(page.getByRole('checkbox', { name: `Set ${i} of Plank complete` })).toHaveAttribute('aria-checked', 'true');
+		await page.waitForTimeout(1100);
+	}
+	await expect(timer(page).getByRole('button', { name: 'Done, Leg Extension set 1 of 3' })).toBeVisible();
+	await expect
+		.poll(() =>
+			page.evaluate(() => {
+				const b = document.querySelector('.screen-body')!.getBoundingClientRect();
+				const r = document.querySelector('tr.row-active')!.getBoundingClientRect();
+				return r.top >= b.top && r.bottom <= b.bottom;
+			})
+		)
+		.toBe(true);
+});
+
+// The rest's total is a field in place, like the set cells: iOS lifts the page for it and
+// puts it back, and nothing in the list may move for it (it was swapped in, focused and
+// scrolled to by script: under the keyboard, or with the next set gone off the top).
+test('the exact rest time is typed in place, and the timer comes back', async ({ page }) => {
+	await onTheDuo(page);
+	await quickLog(page, [/Dumbbell Bicep Curl/]);
+	await timer(page).getByRole('button', { name: /^Done, / }).click();
+	const field = page.getByRole('textbox', { name: 'Rest time' });
+	await expect(field).toHaveValue('01:30');
+	await expect(field).toHaveAttribute('inputmode', 'numeric');
+	await field.click();
+	await expect(timer(page)).toHaveCount(0); // typing: out of the keyboard's way
+	await field.fill('130'); // digits are seconds, as in the Rest and Hold cells
+	await field.press('Enter');
+	await expect(field).toHaveValue('02:10');
+	await expect(field).not.toBeFocused();
+	await expect(timer(page)).toBeVisible();
+	// typed as plain seconds with the length unchanged, it still reads as a time
+	await field.click();
+	await field.fill('130');
+	await field.press('Enter');
+	await expect(field).toHaveValue('02:10');
+});
+
+// WebKit sends no focusout when the field in focus is REMOVED (here the rest, and its
+// banner, ended from the Lock Screen while typing): data-typing stayed on and the pill
+// stayed hidden. Swallowing the event makes Chromium behave the same.
+test('a field that goes while it is being typed in brings the timer back', async ({ page }) => {
+	await onTheDuo(page);
+	await quickLog(page, [/Dumbbell Bicep Curl/]);
+	await timer(page).getByRole('button', { name: /^Done, / }).click();
+	await page.evaluate(() => window.addEventListener('focusout', (e) => e.stopImmediatePropagation(), true));
+	await page.getByRole('textbox', { name: 'Rest time' }).click();
+	await expect(timer(page)).toHaveCount(0);
+	await page.locator('.rest-banner').getByRole('button', { name: 'skip' }).evaluate((b: HTMLElement) => b.click()); // no tap: the field keeps focus
+	await expect(page.locator('.rest-banner')).toHaveCount(0);
+	await expect(timer(page)).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.hasAttribute('data-typing'))).toBe(false);
+});
+
+test('a rest paused after it ran over stays red', async ({ page }) => {
+	await onTheDuo(page);
+	await quickLog(page, [/Dumbbell Bicep Curl/]);
+	await timer(page).getByRole('button', { name: /^Done, / }).click();
+	const tile = () => readout(page).evaluate((el) => getComputedStyle(el).backgroundColor);
+	const pause = page.locator('.rest-banner').getByRole('button', { name: 'Pause rest timer' });
+	await pause.click();
+	await settled(page);
+	const inTime = await tile();
+	await timer(page).getByRole('button', { name: 'Resume rest' }).click();
+	// the shortest rest there is: 5 s
+	const length = page.getByRole('textbox', { name: 'Rest time' });
+	await length.fill('5');
+	await length.press('Enter');
+	await expect(readout(page)).toHaveAttribute('aria-label', /^Rest over/, { timeout: 9000 });
+	await pause.click();
+	await expect(readout(page)).toHaveAttribute('aria-label', /^Rest paused, over by/);
+	await settled(page);
+	expect(await tile()).not.toBe(inTime);
+});
+
+test('Start during a rest ends the rest and times the hold', async ({ page }) => {
+	await onTheDuo(page);
+	await quickLog(page, [/Plank/]);
+	await page.getByRole('checkbox', { name: 'Set 1 of Plank complete' }).click();
+	await expect(readout(page)).toHaveAttribute('aria-label', /^Rest, /);
+	await timer(page).getByRole('button', { name: 'Start hold, Plank set 2 of 3' }).click();
+	await expect(readout(page)).toHaveAttribute('aria-label', /^Holding /);
+	await expect(page.locator('.rest-banner')).toHaveCount(0);
+	await timer(page).getByRole('button', { name: 'Cancel hold' }).click();
+	await expect(readout(page)).toHaveAttribute('aria-label', /^Elapsed /);
+});
+
+// Adding an exercise mid-workout (the user's Duo, 2026-12-22): the column went blank on
+// Add Exercise and Custom Exercise, and a running rest went out of sight.
+test('on the way to a new exercise the timer stays, with the rest controls and nothing that logs or leaves', async ({ page }) => {
+	await onTheDuo(page);
+	await quickLog(page, [/Dumbbell Bicep Curl/]);
+	const pillTop = (await page.locator('.workout-timer-pill').boundingBox())!.y;
+	await timer(page).getByRole('button', { name: /^Done, / }).click();
+	await expect(readout(page)).toHaveAttribute('aria-label', /^Rest, /);
+	await page.getByRole('button', { name: /Add exercise/ }).click();
+	await expect(page).toHaveURL(/\/picker/);
+	for (const next of [/\/picker/, /\/exercise\/new/]) {
+		if (next.source.includes('new')) await page.getByRole('button', { name: /Create custom exercise/ }).click();
+		await expect(page).toHaveURL(next);
+		await settled(page);
+		await expect(timer(page)).toBeVisible();
+		await expect(readout(page)).toContainText(/Rest, 1:\d\d left/);
+		expect((await page.locator('.workout-timer-pill').boundingBox())!.y).toBe(pillTop);
+		await expect(timer(page).getByRole('button', { name: /^(Done|Start)/ })).toHaveCount(0);
+		await expect(timer(page).getByRole('link')).toHaveCount(0);
+		await expect(timer(page).getByRole('button')).toHaveCount(2);
+	}
+	// a tap on the read-out keeps the form; the rest's controls work from here
+	await page.getByPlaceholder('Exercise name').fill('Ring Dip');
+	await expect(timer(page)).toBeHidden(); // the keyboard
+	await page.getByPlaceholder('Exercise name').blur();
+	await readout(page).click();
+	await timer(page).getByRole('button', { name: 'Add 15 seconds of rest' }).click();
+	await timer(page).getByRole('button', { name: 'Skip rest' }).click();
+	await expect(readout(page)).toContainText(/Elapsed \d\d:\d\d, 1 of 3 sets logged/);
+	await expect(timer(page).getByRole('button', { name: 'Undo skip' })).toBeVisible();
+	await expect(page).toHaveURL(/\/exercise\/new/);
+	await expect(page.getByPlaceholder('Exercise name')).toHaveValue('Ring Dip');
+	// one focus ring, on the rounded box: the input drew a square one inside it as well
+	await page.getByPlaceholder('Exercise name').focus();
+	expect(await page.getByPlaceholder('Exercise name').evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('none');
+	expect(await page.locator('label.search').evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe('none');
+	await page.getByPlaceholder('Exercise name').blur();
+	// unfolded there is no pill here either, and folding brings it back
+	await page.setViewportSize({ width: 951, height: 669 });
+	await expect(timer(page)).toHaveCount(0);
+	await page.setViewportSize({ width: 466, height: 678 });
+	await expect(timer(page)).toBeVisible();
+	// adding it goes back to the workout, where Done is
+	await page.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(page).toHaveURL(/\/workout$/);
+	await expect(timer(page).getByRole('button', { name: /^Done, / })).toBeVisible();
+});
+
+test('no timer on those screens without a workout, or on the way into a template', async ({ page }) => {
+	await onTheDuo(page);
+	for (const url of ['/picker?to=workout', '/exercise/new']) {
+		await page.goto(url);
+		await expect(page.getByRole('button', { name: 'Back' })).toBeVisible();
+		await settled(page);
+		await expect(timer(page)).toHaveCount(0);
+	}
+	await page.goto('/');
+	await quickLog(page, [/Dumbbell Bicep Curl/]);
+	for (const url of ['/picker?to=tpl', '/exercise/new?to=tpl']) {
+		await page.goto(url);
+		await expect(page.getByRole('button', { name: 'Back' })).toBeVisible();
+		await settled(page);
+		await expect(timer(page)).toHaveCount(0);
+	}
+});
+
+// The banner's spoken text hung below the list and made the app itself scroll, so the first
+// tap down here slid the header off the top.
+test('a rest low in a long workout leaves the app itself nothing to scroll', async ({ page }) => {
+	await page.setViewportSize({ width: 393, height: 852 });
+	await withInsets(page, { top: 59, right: 0, bottom: 34, left: 0 });
+	await freshHome(page);
+	await quickLog(page, [/Dumbbell Bicep Curl/, /Dumbbell Shoulder Press/, /Plank/]);
+	await page.getByRole('checkbox', { name: 'Set 1 of Plank complete' }).click();
+	await expect(page.locator('.rest-banner [role="status"]')).toHaveText(/^Resting/);
+	const app = page.locator('.app');
+	expect(await app.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+	await page.getByRole('textbox', { name: 'Rest time' }).click();
+	expect(await app.evaluate((el) => el.scrollTop)).toBe(0);
+});
+
+for (const width of [393, 402]) {
+	test(`with the exact rest time open nothing moves, and every tap lands (${width}pt)`, async ({ page }) => {
+		await page.setViewportSize({ width, height: 852 });
+		await withInsets(page, { top: 59, right: 0, bottom: 34, left: 0 });
+		await freshHome(page);
+		await quickLog(page, [/Dumbbell Bicep Curl/, /Dumbbell Shoulder Press/, /Plank/]);
+		await page.locator('.ex-block').first().getByRole('checkbox', { name: /^Set 1 of/ }).click();
+		const banner = page.locator('.rest-banner');
+		const field = page.getByRole('textbox', { name: 'Rest time' });
+		await expect(field).toHaveValue('01:30');
+		await page.waitForTimeout(400); // the banner's entrance
+		const where = () =>
+			page.evaluate(() => ({
+				list: document.querySelector('.screen-body')!.scrollTop,
+				banner: document.querySelector('.rest-banner')!.getBoundingClientRect().height,
+				next: Math.round(document.querySelector('[aria-label^="Set 2 of"]')!.getBoundingClientRect().top)
+			}));
+		const before = await where();
+		// near the bottom of a button: the first place to be missed if it moves
+		const low = async (name: string) => {
+			const b = banner.getByRole('button', { name, exact: true });
+			const h = (await b.boundingBox())!.height;
+			await b.click({ position: { x: 19, y: h - 3 } });
+		};
+		await field.click();
+		expect(await where()).toEqual(before);
+		// a preset beats what was typed
+		await field.fill('45');
+		await low('1:00');
+		await expect(field).toHaveValue('01:00');
+		// +15 adds to what was typed
+		await field.fill('200');
+		await low('+15');
+		await expect(field).toHaveValue('03:35');
+		// left empty, the rest stays as it was
+		await field.fill('');
+		await field.press('Enter');
+		await expect(field).toHaveValue('03:35');
+		// on to the next exercise's field: the list stays under the finger
+		await field.fill('100');
+		await page.locator('.ex-block').nth(1).getByLabel('Set 1 weight in kilograms').click();
+		await page.waitForTimeout(900);
+		await expect(field).toHaveValue('01:40');
+		expect(await where()).toEqual(before);
+		// and Skip, with the field open, skips
+		await field.fill('5');
+		await low('skip');
+		await expect(banner).toHaveCount(0);
+	});
+}
+
+// The machine was busy, so the user went on: what comes next is still the first set left
+// open, and "Done · set 1" read as the exercise being trained.
+test('after skipping ahead, Done names the exercise it logs', async ({ page }) => {
+	await onTheDuo(page);
+	await quickLog(page, [/Dumbbell Bicep Curl/, /Dumbbell Shoulder Press/]);
+	const done = timer(page).getByRole('button', { name: /^Done, / });
+	const sub = done.locator('.wt-btn-sub');
+	await expect(sub).toHaveText('set 1');
+	await page.getByRole('checkbox', { name: 'Set 1 of Dumbbell Shoulder Press complete' }).click();
+	await expect(sub).toHaveText('Bicep Curl');
+	await expect(done).toHaveAccessibleName(/^Done, Dumbbell Bicep Curl set 1/);
+	const cut = async () =>
+		done.evaluate((b) => {
+			const box = b.getBoundingClientRect();
+			const s = b.querySelector('.wt-btn-sub')!.getBoundingClientRect();
+			return { side: Math.min(s.left - box.left, box.right - s.right), below: box.bottom - s.bottom, height: box.height };
+		});
+	const upright = await cut();
+	expect(upright.side).toBeGreaterThanOrEqual(2);
+	expect(upright.below).toBeGreaterThanOrEqual(4);
+	expect(upright.height).toBe(80); // the button keeps its size, and the ones under it their places
+	await page.setViewportSize({ width: 678, height: 466 }); // on its side: one line
+	await expect(sub).toBeVisible();
+	const side = await cut();
+	expect(side.below).toBeGreaterThanOrEqual(4);
+	expect(side.height).toBe(44);
+	await page.setViewportSize({ width: 466, height: 678 });
+	// caught up: back to the set's number
+	const curls = page.locator('.ex-block').first().getByRole('checkbox');
+	for (let n = await curls.count(), i = 0; i < n; i++) await curls.nth(i).click();
+	await expect(sub).toHaveText('set 2');
 });

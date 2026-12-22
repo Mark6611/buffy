@@ -494,11 +494,11 @@
 											{#if tt === 'cardio'}
 												{#if cardioDist}
 													<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target time" value={mmss(ps.targetTimeSec ?? 0)} onchange={(e) => (ps.targetTimeSec = parseMmss(e.currentTarget.value))} /></td>
-													<td><input class="inp" type="number" inputmode="numeric" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target meters" value={ps.targetDistanceMeters ?? ''} oninput={(e) => (ps.targetDistanceMeters = numOrUndef(e.currentTarget.value))} /></td>
+													<td><input class="inp inp-kg" type="number" inputmode="numeric" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target meters" value={ps.targetDistanceMeters ?? ''} oninput={(e) => (ps.targetDistanceMeters = numOrUndef(e.currentTarget.value))} /></td>
 												{:else}
 													<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target time" value={mmss(ps.targetTimeSec ?? 0)} onchange={(e) => (ps.targetTimeSec = parseMmss(e.currentTarget.value))} /></td>
-													<td><input class="inp" type="number" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target incline" value={ps.targetIncline ?? ''} oninput={(e) => (ps.targetIncline = numOrUndef(e.currentTarget.value))} /></td>
-													<td><input class="inp" type="number" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target speed" value={ps.targetSpeed ?? ''} oninput={(e) => (ps.targetSpeed = numOrUndef(e.currentTarget.value))} /></td>
+													<td><input class="inp inp-kg" type="number" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target incline" value={ps.targetIncline ?? ''} oninput={(e) => (ps.targetIncline = numOrUndef(e.currentTarget.value))} /></td>
+													<td><input class="inp inp-kg" type="number" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target speed" value={ps.targetSpeed ?? ''} oninput={(e) => (ps.targetSpeed = numOrUndef(e.currentTarget.value))} /></td>
 												{/if}
 											{:else if tt === 'time_hold'}
 												<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} target hold time" value={mmss(ps.targetDurationSec ?? 0)} onchange={(e) => (ps.targetDurationSec = parseMmss(e.currentTarget.value))} /></td>

@@ -58,8 +58,15 @@ export function watchStatusRail(): () => void {
 	// page up into the status column, over the clock (seen 2026-12-17).
 	const typing = () => {
 		const el = document.activeElement;
-		root.toggleAttribute('data-typing', el instanceof HTMLElement && el.matches(FIELD));
+		const field = el instanceof HTMLElement && el.matches(FIELD);
+		root.toggleAttribute('data-typing', field);
+		if (field) removed.observe(document.body, { childList: true, subtree: true });
+		else removed.disconnect();
 	};
+	// WebKit sends no focusout when the field in focus is removed (Return in the rest
+	// banner's exact time): the mark stayed on and hid the rail and the workout timer
+	// until another field was used. So while one has focus, look again as the page changes.
+	const removed = new MutationObserver(typing);
 	// on blur, focus is on <body> for a moment before it moves on: read it after that
 	const blurred = () => requestAnimationFrame(typing);
 	document.addEventListener('focusin', typing);
@@ -70,6 +77,7 @@ export function watchStatusRail(): () => void {
 		marks.disconnect();
 		document.removeEventListener('focusin', typing);
 		document.removeEventListener('focusout', blurred);
+		removed.disconnect();
 		root.removeAttribute('data-typing');
 		left.remove();
 		right.remove();

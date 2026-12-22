@@ -236,6 +236,10 @@ body {
   /* side insets: only where the column fills (≤700px or data-foldable) — see above */
 }
 .screen-body {
+  /* the parent of what is positioned in it: otherwise .sr-only text low in a long list
+     hangs off .screen, .app becomes taller than the phone, and anything that scrolls to an
+     item can slide the whole screen, header first, off the top */
+  position: relative;
   flex: 1;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
@@ -745,7 +749,8 @@ button.card:active {
   right: 0;
   width: env(safe-area-inset-right, 0px);
 }
-/* The column's full width, the pill centred in it, 8pt above the home indicator.
+/* The column's full width, the pill centred in it, 8pt above the home indicator (on
+   the folded Duo's side, above the camera: the max-height rule below).
    z 40: over the action bar (30), under the sheets (49/50) and the confirm sheet
    (51/52). The nav box is only the column; the pill alone takes taps. */
 .status-rail {
@@ -810,17 +815,25 @@ button.card:active {
 /* ── The timer in the folded Duo's status column, on the live workout
    (WorkoutTimer.svelte, $lib/workoutTimer). The rail steps aside there — a tap in the
    column must never leave the workout — and this pill takes the column instead: the
-   workout clock, the rest, or a timed hold, with the controls a set needs. Never a
-   link. The rail's frame exactly (the column's full width, the pill centred in it, 8pt
-   above the home indicator, z 40: under the sheets' scrims), and its glass, so the
-   Reduce Transparency block below turns it opaque too. env() stays here: the gate and
-   the e2e rewrite it in the served CSS. Bottom = h − 42 on the Duo; its top must stay
-   below the clock and camera (≥ 180pt) in every state — the tallest is ~170pt. */
+   workout clock, the rest, or a timed hold, with the controls a set needs. Never a link.
+
+   It hangs from the status items, not from the bottom edge like the rail: on the user's
+   own Duo (2026-12-22) the first version — 56pt wide, 12pt type, low in the corner — read
+   as "very small and awkward and at the bottom". The items end at 147pt, and at 232pt
+   with a Live Activity in the vertical Dynamic Island (theirs shows one in every
+   workout): 252pt is clear of both. Hanging, its read-out and buttons keep their places
+   as it grows and shrinks. The items are centred at x = 418 of 466, 6pt left of the
+   column's own centre, and so is this: 12pt of padding on the outer side.
+
+   z 40: under the sheets' scrims. Its glass is .glass, so the Reduce Transparency block
+   below turns it opaque too. env() stays here: the gate and the e2e rewrite it in the
+   served CSS. */
 .workout-timer {
   position: fixed;
+  top: 252px;
   right: 0;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
   width: env(safe-area-inset-right, 0px);
+  padding-right: 12px;
   z-index: 40;
   display: flex;
   justify-content: center;
@@ -830,126 +843,198 @@ button.card:active {
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  width: 56px;
-  padding: 6px 4px;
-  border-radius: 999px;
+  align-items: stretch;
+  gap: 5px;
+  width: 72px;
+  flex: none;
+  padding: 3px; /* + .glass's 1px border = 4pt round the 64pt tile and buttons */
+  border-radius: 25px;
 }
-/* the read-out: a button (it scrolls to the set, or to the rest banner) */
+/* The read-out: on the workout screen a button (it scrolls to the set, or to the rest
+   banner), on a detour from it plain text. While a rest runs it is a solid tile in the
+   rest banner's own colours, to be read at arm's length from the bench. */
 .workout-timer-readout {
-  width: 48px;
-  min-height: 52px;
-  padding: 9px 0 8px;
+  width: 64px;
+  min-height: 80px;
+  padding: 0;
   border: none;
-  border-radius: 24px;
+  border-radius: 21px;
   background: transparent;
   color: var(--ink);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 4px;
   transition: transform 120ms cubic-bezier(0.2, 0, 0, 1),
     background-color 160ms ease;
 }
-/* type follows Dynamic Type, capped like the set table (--dt-table, ~1.18x): the
-   column is 84pt and does not grow */
+.workout-timer-pill[data-mode="resting"] .workout-timer-readout,
+.workout-timer-pill.is-reached .workout-timer-readout {
+  background-color: var(--accent-solid);
+  color: #fff;
+}
+.workout-timer-pill.is-over .workout-timer-readout {
+  background-color: var(--warn);
+}
+.workout-timer-pill[data-mode="resting"].is-paused .workout-timer-readout {
+  background-color: var(--accent-tint);
+  color: var(--accent-ink);
+}
+/* paused after it ran over: still the overage, in the overage's colour */
+.workout-timer-pill[data-mode="resting"].is-paused.is-over .workout-timer-readout {
+  background-color: var(--warn-tint);
+  color: var(--warn);
+}
+/* Small type follows Dynamic Type, capped like the set table (--dt-table, ~1.18x). The
+   digits do not: they are sized to the 64pt tile, as large as each length can be. */
 .wt-cap {
-  font-size: calc(var(--dt-table) * 10.5 / 17);
+  font-size: calc(var(--dt-table) * 12 / 17);
   font-weight: 600;
-  letter-spacing: 0.2px;
-  line-height: 1.1;
-  color: var(--ink-3);
+  line-height: 1;
 }
 .wt-digits {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-  font-size: calc(var(--dt-table) * 12.5 / 17);
-  letter-spacing: -0.5px;
-  line-height: 1.15;
+  font-size: 24.5px;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+/* "12:04" */
+.wt-digits.is-mid {
+  font-size: 20px;
 }
 /* an hour or more: "1:02:03" */
 .wt-digits.is-long {
-  font-size: calc(var(--dt-table) * 9.5 / 17);
+  font-size: 15px;
 }
 .wt-sub {
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: calc(var(--dt-table) * 10.5 / 17);
-  line-height: 1.1;
+  font-size: calc(var(--dt-table) * 12 / 17);
+  line-height: 1;
   color: var(--ink-2);
 }
+/* "12/15", its word on the line below: side by side they outgrew the tile */
+.wt-tally {
+  font-weight: 600;
+  color: var(--ink);
+}
+.workout-timer-pill.is-reached .wt-sub {
+  color: #fff;
+}
 .wt-bar {
-  width: 30px;
-  height: 3px;
+  width: 44px;
+  height: 4px;
   margin-top: 2px;
   border-radius: 2px;
-  background: rgb(0 0 0 / 0.1);
+  background: rgb(255 255 255 / 0.35);
   overflow: hidden;
 }
 .wt-bar > i {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: #fff;
 }
-.workout-timer-pill.is-over .wt-cap,
-.workout-timer-pill.is-over .wt-digits {
-  color: var(--warn);
+.workout-timer-pill.is-paused .wt-bar {
+  background: rgb(0 0 0 / 0.12);
 }
-.workout-timer-pill.is-reached .wt-digits {
-  color: var(--accent-ink);
+.workout-timer-pill.is-paused .wt-bar > i {
+  background: var(--accent-solid);
 }
-/* 44pt round controls with the rail's press: a scale and a tint */
+/* Buttons as wide as the pill, 58pt and up: found by a thumb without looking. A new one
+   fades in where it belongs (opacity only: nothing moves or resizes). */
 .workout-timer-btn {
-  width: 44px;
-  height: 44px;
+  width: 64px;
+  min-height: 58px;
   flex: none;
   border: none;
-  border-radius: 50%;
+  border-radius: 21px;
   padding: 0;
-  background: rgb(0 0 0 / 0.05);
-  color: var(--ink-2);
+  background-color: rgb(0 0 0 / 0.055);
+  color: var(--ink);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
+  gap: 3px;
+  animation: wt-in 180ms ease-out;
   transition: transform 120ms cubic-bezier(0.2, 0, 0, 1),
-    background-color 160ms ease;
+    background-color 160ms ease,
+    color 160ms ease;
+}
+/* a tap is always the BUTTON's: its icon and word are swapped by the tap itself (Skip →
+   Undo), and a click whose target has left the page finds no .workout-timer-tick above it */
+.workout-timer-btn > * {
+  pointer-events: none;
+}
+@keyframes wt-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 .wt-btn-text {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
   font-weight: 600;
-  font-size: calc(var(--dt-table) * 11.5 / 17);
-  letter-spacing: -0.3px;
-}
-.wt-btn-sub {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  font-size: calc(var(--dt-table) * 10.5 / 17);
+  font-size: calc(var(--dt-table) * 12.5 / 17);
   line-height: 1;
 }
-.workout-timer-btn.is-start,
+.wt-btn-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: calc(var(--dt-table) * 18 / 17);
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+.wt-btn-num.is-word {
+  font-family: inherit;
+  font-size: calc(var(--dt-table) * 15 / 17);
+  letter-spacing: 0;
+}
+.wt-btn-sub {
+  font-variant-numeric: tabular-nums;
+  font-size: calc(var(--dt-table) * 11.5 / 17);
+  line-height: 1;
+}
+/* the exercise Done or Start acts on, when the workout has gone past it: two lines */
+.wt-btn-sub.is-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  max-width: 56px;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font-size: calc(var(--dt-table) * 11 / 17);
+  line-height: 1.2;
+  /* overflow cuts at the padding: room for the tails of g and p, and for Thai's stacked
+     marks above the first line, without taking any in the button */
+  padding-block: 3px 1px;
+  margin-block: -3px -1px;
+}
+/* Done, Start, Stop: the one the thumb comes back to */
+.workout-timer-main {
+  min-height: 80px;
+  background-color: var(--accent-solid);
+  color: #fff;
+}
+/* …stepping back while the rest is the thing that matters */
+.workout-timer-main.is-quiet,
 .workout-timer-btn.is-undo {
   background-color: var(--accent-tint);
   color: var(--accent-ink);
 }
-.workout-timer-stop {
-  background-color: var(--accent);
-  color: #fff;
-}
 .workout-timer-readout:active,
 .workout-timer-btn:active {
-  transform: scale(0.94);
-  background-color: rgb(0 0 0 / 0.08);
+  transform: scale(0.95);
+  filter: brightness(0.92);
 }
-.workout-timer-stop:active {
-  background-color: var(--accent);
-  filter: brightness(0.93);
+div.workout-timer-readout:active {
+  transform: none;
+  filter: none;
 }
 /* Behind the keyboard, as the rail is: on the Duo a field in focus is the only signal
    (data-typing); data-kb where the visual viewport does say. */
@@ -963,16 +1048,54 @@ button.card:active {
 :root[data-timer-pill]:not([data-typing]):not([data-kb]) .topbar-rest {
   display: none;
 }
-/* The folded Duo turned on its side (678×466): the column runs 180..424pt, so the pill
-   tightens to fit under the clock in every state. */
+/* The folded Duo turned on its side (678×466). The camera is at the BOTTOM of the column
+   there (399..437pt, seen on the simulator 2026-12-22: it sat on the rail's Settings and
+   the timer's Skip), and a Live Activity can stretch it up to about 315pt; no clock is
+   shown. So both pills take the empty space above: 100..300pt. The timer tightens to fit
+   it — at most a two-line read-out and three buttons, 44pt each, 190pt in all — and still
+   HANGS, so no button moves: standing on the bottom edge, Skip landed where Done had just
+   been, and Done where Undo had. The buttons keep one word or sign each; their full names
+   are what VoiceOver reads. */
 @media (max-height: 560px) {
+  .workout-timer {
+    top: 100px;
+  }
+  .status-rail {
+    top: 100px;
+    bottom: auto;
+  }
   .workout-timer-pill {
     gap: 2px;
-    padding: 4px;
   }
   .workout-timer-readout {
     min-height: 44px;
-    padding: 5px 0;
+    gap: 2px;
+  }
+  .workout-timer-readout .wt-cap {
+    font-size: 11px;
+  }
+  .workout-timer-readout .wt-digits {
+    font-size: 20px;
+  }
+  .workout-timer-readout .wt-digits.is-long {
+    font-size: 15px;
+  }
+  .workout-timer-readout .wt-sub,
+  .workout-timer-readout .wt-bar,
+  .workout-timer-btn .wt-btn-sub {
+    display: none;
+  }
+  .workout-timer-btn .wt-btn-sub.is-name {
+    display: -webkit-box;
+    -webkit-line-clamp: 1;
+    max-width: 52px;
+  }
+  .workout-timer-btn svg {
+    display: none !important; /* Icon sets its display inline */
+  }
+  .workout-timer-btn,
+  .workout-timer-main {
+    min-height: 44px;
   }
 }
 
@@ -1374,8 +1497,8 @@ input.inp:focus {
   background: var(--surface);
   box-shadow: 0 0 0 3px var(--accent-tint);
 }
-/* Fields that hold up to FIVE characters — a rest or time ("02:00", "10:00") and a
-   weight ("142.5") — are sized in ch, the width of one digit of the field's own
+/* Fields that hold up to FIVE characters — a rest or time ("02:00", "10:00"), a weight
+   ("142.5"), a distance ("10000"), a speed or an incline ("12.5") — are sized in ch, the width of one digit of the field's own
    monospace font, so the value fits at every text size. At fixed 64 / 54 px they
    clipped: "02:00" needs 48px at the 16px input floor and had 46, and any weight of
    10 kg or more with a decimal ("82.5" — most of them) lost its last digit. */
@@ -1649,30 +1772,54 @@ button.setcheck {
 .rest-preset[aria-pressed="true"]:active {
   background: rgb(255 255 255 / 0.72);
 }
-.rest-seed-btn {
+/* "/ 01:30": the slash and the field (RestBanner). The field reads as 12pt text but is a
+   real 16pt one, scaled to 3/4 — under 16 iOS zooms the page when it is focused. Its box
+   is 55 × 44pt to the finger; the negative margins give the row only the text's room. */
+.rest-seed {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-family: var(--font-mono);
   font-size: calc(var(--dt-base) * 12 / 17);
   color: #fff;
-  background: none;
-  border: none;
-  padding: 0;
-  cursor: pointer;
-  letter-spacing: -0.3px;
+}
+.rest-seed-box {
+  position: relative;
+  display: inline-flex;
+}
+.rest-seed-box::before {
+  content: "";
+  position: absolute;
+  inset: -3px; /* clear of the slash, and of the countdown when the total wraps under it */
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.2);
+  box-shadow: 0 0 0 1.5px #fff;
+  opacity: 0;
+}
+.rest-seed-box:focus-within::before {
+  opacity: 1;
 }
 .rest-seed-inp {
-  /* the field sits ON the accent: the app-wide accent caret would vanish into it */
-  caret-color: #fff;
-  width: 56px;
-  height: 26px;
-  text-align: center;
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.2);
-  border: 1px solid rgba(255, 255, 255, 0.45);
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  width: calc(5ch + 26px);
+  height: 59px;
+  padding: 0 12px;
+  margin: calc((var(--dt-base) * 16 / 17 - 59px) / 2) calc(-0.625ch - 13px);
+  transform: scale(0.75);
+  border: 0;
+  border-radius: 0;
+  background: none;
   color: #fff;
+  /* it sits ON the accent: the app-wide accent caret would vanish into it */
+  caret-color: #fff;
+  text-align: center;
   font-family: var(--font-mono);
-  font-weight: 600;
-  font-size: calc(var(--dt-base) * 13 / 17);
-  outline: none;
+  font-size: calc(var(--dt-base) * 16 / 17);
+}
+.rest-banner .rest-seed-inp:focus {
+  outline: none; /* the ring is .rest-seed-box's, around the text */
 }
 
 /* ============================================================ LIST ROWS */
@@ -1969,17 +2116,6 @@ a.chip::after {
   right: -4px;
   top: -8px;
   bottom: -8px; /* 30 -> 44 tall (the 1px border eats 1 of each 8); gap:8px keeps the pair apart */
-}
-.rest-seed-btn {
-  position: relative;
-}
-.rest-seed-btn::after {
-  content: "";
-  position: absolute;
-  left: -4px;
-  right: -4px;
-  top: -15px;
-  bottom: -15px; /* ~14 -> 44; its neighbours are not interactive */
 }
 /* Text buttons that carry no box of their own. */
 .tap-row {
@@ -2470,6 +2606,9 @@ body {
 .search:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.25);
+}
+.search input:focus {
+  outline: none; /* …and only there: the input drew a second, square one inside it */
 }
 
 /* ============================================================ REDUCED MOTION

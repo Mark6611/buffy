@@ -27,10 +27,10 @@ describe('wantsLightHaptic', () => {
 		expect(wantsLightHaptic(el(true) as unknown as EventTarget)).toBe(true);
 		expect(wantsLightHaptic(el(false) as unknown as EventTarget)).toBe(false);
 	});
-	it('ticks for the status-column timer\'s small controls (not for its Stop, which logs a set)', () => {
+	it('ticks for the status-column timer\'s small controls (not for its Done and Stop, which log a set)', () => {
 		const inside = (cls: string) => ({ closest: (sel: string) => (sel.split(',').map((x) => x.trim()).includes(cls) ? {} : null) });
 		expect(wantsLightHaptic(inside('.workout-timer-tick') as unknown as EventTarget)).toBe(true);
-		expect(wantsLightHaptic(inside('.workout-timer-stop') as unknown as EventTarget)).toBe(false);
+		expect(wantsLightHaptic(inside('.workout-timer-main') as unknown as EventTarget)).toBe(false);
 	});
 	it('ignores targets that are not elements', () => {
 		expect(wantsLightHaptic(null)).toBe(false);

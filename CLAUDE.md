@@ -250,23 +250,51 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
     keyboard came up with NO visualViewport event — iOS moved the web view — so
     `[data-kb]` never arrived and the pill rode the page up over the clock. Focus is
     the keyboard signal for the rail; `[data-kb]` also hides it where it does fire.
+    WebKit sends no focusout when the focused field is REMOVED (Return in the rest
+    banner's exact time), so a MutationObserver re-reads focus while a field has it.
     (Worth knowing for sheets too: `--kb-inset` relies on those same events.)
     Home drops its three header icons while it shows, and nothing else. Lives outside `.app-stage` (it
     does not slide), z 40: over the action bar, under every sheet. While it shows,
     `<html data-rail-on>` stops `.actionbar` at the column (no glass under the pill).
-  - Pinned by `verify-duo-layout.mjs` ("status-column rail": geometry, ≥180pt clear
+  - Pinned by `verify-duo-layout.mjs` ("status-column rail": geometry, ≥234pt clear
     of the clock, current section per route, forms, confirm sheet, action bar, Reduce
     Transparency, live swaps — mutation-checked) and `e2e/status-rail.spec.ts`
-    (`withInsets` + `asDuo` in e2e/fresh.ts; block the service worker). Never seen
-    next to a real Duo's status column: the 180pt line is from the user's screenshots.
+    (`withInsets` + `asDuo` in e2e/fresh.ts; block the service worker).
+  - Where the status items really end, from the user's own Duo (2026-12-22): **147pt, and
+    232pt with a Live Activity in the vertical Dynamic Island** — another app's (heart
+    rate), up for every workout; Buffy's own hides while Buffy is in front, and the
+    simulator shows none, so neither will ever show you this. `STATUS_CLEAR` is 234.
+    Their centre line is x = 418 of 466, 6pt LEFT of the 84pt column's centre.
+  - **On its side, folded (678×466, column on the right), it is the other way up:** no
+    clock, and the camera at the BOTTOM of the column, 399–437pt. Builds 28 and 29 put the
+    rail's Settings (and the timer's Skip) under it, and the gate passed them, because its
+    side pose was assumed, not measured. Rail and timer now hang at 100pt there. Turned the
+    other way the column is on the left: no rail, no timer. **Look at both turns on the
+    simulator (`rotate`) before trusting any rule about this column.**
   - Dark mode, when it lands: `.glass` is hard-coded white, and the current-section
     tint needs its own dark check, as Brew Log's did.
 - **The workout timer in the status column** (`WorkoutTimer.svelte`, rules in
   `$lib/workoutTimer`, plain `.ts`): where the rail steps aside on /workout, the FOLDED
-  Duo's column carries a glass pill with the workout clock + set tally, the rest (+15,
-  Skip → Undo for 5 s, Resume when paused), and timed holds (Start / ✕ / ✓). It is NEVER
-  a link and never navigates — its read-out only scrolls the list (to the current set, or
-  the rest banner).
+  Duo's column carries a glass pill with the workout clock + set tally, the rest, and
+  timed holds. It is NEVER a link and never navigates — its read-out only scrolls the
+  list (to the current set, or the rest banner).
+  - **Redesigned 2026-12-22** after the user saw build 29 on their Duo: "very small and
+    awkward and at the bottom". It hangs from the status items (top 252pt, and 100pt on its side; never anchored to the bottom, or every button moves as the pill
+    grows), centred on the clock, 72pt wide, 24.5pt digits, buttons 64 × 58–80pt. A rest
+    is a solid tile in the banner's colours. Digits are sized to the 64pt tile and do NOT
+    follow Dynamic Type (the gate measures the longest, "1:02:03"); the small type does.
+  - **Buttons keep their places** (`pillButtons`): main = Done / Start / Stop, side = +15 /
+    Resume / Cancel, end = Skip / Undo. Done is there in every state, a running rest
+    included, so sets can be logged one after another without Skip. It ticks through the page's
+    `ondone` (`logFromPill`: the row's own `toggleKeepingPlace`, then the next set's row
+    is brought on screen) — never by itself, so the list and the pill cannot
+    disagree; Stop logs in the store (`stopHold`) and tells the page after (`onlogged`),
+    which then does the same. While a rest runs only its tile is solid (Done goes quiet);
+    over, the tile is red and Done solid again; paused, neither.
+  - **On the way to a new exercise** (`DetourTimer.svelte` on /picker and /exercise/new,
+    not with `?to=tpl`) the same pill, minus what needs the set list: the read-out is
+    plain text (a tap must not throw the form away), no Done, no Start. NO_RAIL screens
+    reached from a live workout must mount it, or the column goes blank mid-workout.
   - Shown only when `statusRail.on`, the hinge reports `closed` (`<html data-hinge>`,
     followed live by a MutationObserver — rules out the open display turned upright, Split
     View, and the moment before the first hinge report), not the split (`watchSplit`,
@@ -278,9 +306,9 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
     assert there is no Sections nav on /workout). `<html data-timer-pill>` (never
     `data-rail-on`) hides the top bar's `.topbar-rest` digits only while the pill is the
     thing showing the rest (`pillHasTheRest`: not under a sheet, not showing a hold).
-  - Double taps: the pill grows up from its bottom, so a tap that changes it puts a new
-    button under the finger (Start → Stop, Stop → Skip, Skip → Undo, Undo → Skip, Resume →
-    +15). A tap within 500 ms on the same spot as the pill tap before it is ignored
+  - Double taps: a tap can leave other work under the same finger (Done → the next set's
+    Done, Start → Stop, Stop → Start/Done, Undo → +15, Resume → +15). A tap within 500 ms
+    (`LOG_GRACE_MS`, 1 s, on the main button) on the same spot as the pill tap before it is ignored
     (`tapIgnored`); a change from anywhere else (a list tick, Undo running out) disarms
     it. +15 never arms it (+15 twice is meant).
   - Skip's Undo is `workout.skipRestUndoable()` / `undoSkipRest(token)`: restores the
@@ -300,13 +328,23 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
     LocalNotification with its OWN id 1002 (`scheduleHoldTargetAlert`) — never 1001, which
     Swift's RestEndAlert owns.
   - Pinned by `verify-duo-layout.mjs` ("workout timer pill": present only on duo-outer and
-    duo-outer-side, absent unfolded/tabletop/turned/Split View/iPhone/column top or left; top ≥ 180 in every
-    state, bottom h − 42, centred, ≥ 24pt from the set table, 44pt buttons, hidden with a
+    duo-outer-side, absent unfolded/tabletop/turned/Split View/iPhone/column top or left; top 252 upright and 100 on its side in every state, the main button never moving, centred on the clock, ≥ 16pt from the set table,
+    44pt buttons, every text within its tile at the largest text size, Done in every
+    logging state, in place on /picker and /exercise/new, hidden with a
     field focused, under the confirm scrim + inert, opaque under Reduce Transparency, live
     unfold — mutation-checked) and `e2e/workout-timer.spec.ts`. The scrim hit tests take
     `inert` off for the measurement: Chromium skips inert nodes in `elementFromPoint`, and
-    iOS 15.0–15.4 has no inert, so the z-order is what they must prove. Never seen on a
-    real Duo.
+    iOS 15.0–15.4 has no inert, so the z-order is what they must prove.
+- **Custom exercises:** Bodyweight + reps is saved `loadType: 'bodyweight'` = reps only, no
+  kg anywhere. The form's wording, its Per-side row and what it saves all come from
+  `$lib/customExercise` — it once SAID "logs weight + reps" while saving reps only, and a
+  Per-side switch left on brought the kg column back. Dexie v9 repairs the ones saved
+  that way (no screen edits a custom exercise), but only those that never carried a kg in
+  any session, template or the live snapshot: weighted pull-ups are a real thing. It
+  keeps `updatedAt`, so a device that has not pulled yet cannot sync a wrong guess.
+- **Time and number fields:** never an inline `width:64px` on an `.inp` — "01:30" needs
+  48px at the 16px input floor and got 46 ("01:3(" on the user's phone). `type="text"`
+  time fields and `.inp-kg` numbers are sized in `ch` (app.css) and fit every text size.
 - Two buttons side by side in an action bar: use `.actionbar-pair` (a content-aware
   1.1 : 1.3 grid), never inline `flex:` ratios. A ratio from a zero basis starved the
   long label — "Auto-Progression" ran past its pill on every iPhone ≤402pt at large
@@ -410,6 +448,13 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
 - **Motion** reaches Reduce Motion in two places: CSS (the reduced-motion block in
   app.css) and JS for anything Svelte or WAAPI animates (navMotion, sheet.ts, the set-row
   delete). A new animation needs both thought about.
+- **The shell never scrolls.** `.screen-body` is `position: relative` so what is positioned
+  inside it (every `.sr-only`) scrolls and clips with it. Without that, hidden text low in
+  a list made `.app` taller than the phone, and scrolling to an item slid the header away.
+- **A field focused by script gets no lift from iOS**, only a tapped one does. So do not
+  swap a field in and focus it: make the value a field in place (the set cells, the rest
+  banner's "/ 1:30"). iOS then lifts the page and puts it back, and nothing changes size
+  under a finger. Scrolling it up by script was tried and had a new fault every time.
 - **Scroll position** on Back is the layout's job (`$lib/scrollMemory`, per history
   entry, saved under the key recorded on ARRIVAL — on popstate history.state is already
   the destination's; a restore is cancelled by the next navigation or any input). A
