@@ -807,6 +807,175 @@ button.card:active {
   display: none;
 }
 
+/* ── The timer in the folded Duo's status column, on the live workout
+   (WorkoutTimer.svelte, $lib/workoutTimer). The rail steps aside there — a tap in the
+   column must never leave the workout — and this pill takes the column instead: the
+   workout clock, the rest, or a timed hold, with the controls a set needs. Never a
+   link. The rail's frame exactly (the column's full width, the pill centred in it, 8pt
+   above the home indicator, z 40: under the sheets' scrims), and its glass, so the
+   Reduce Transparency block below turns it opaque too. env() stays here: the gate and
+   the e2e rewrite it in the served CSS. Bottom = h − 42 on the Duo; its top must stay
+   below the clock and camera (≥ 180pt) in every state — the tallest is ~170pt. */
+.workout-timer {
+  position: fixed;
+  right: 0;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
+  width: env(safe-area-inset-right, 0px);
+  z-index: 40;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.workout-timer-pill {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 56px;
+  padding: 6px 4px;
+  border-radius: 999px;
+}
+/* the read-out: a button (it scrolls to the set, or to the rest banner) */
+.workout-timer-readout {
+  width: 48px;
+  min-height: 52px;
+  padding: 9px 0 8px;
+  border: none;
+  border-radius: 24px;
+  background: transparent;
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1),
+    background-color 160ms ease;
+}
+/* type follows Dynamic Type, capped like the set table (--dt-table, ~1.18x): the
+   column is 84pt and does not grow */
+.wt-cap {
+  font-size: calc(var(--dt-table) * 10.5 / 17);
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  line-height: 1.1;
+  color: var(--ink-3);
+}
+.wt-digits {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: calc(var(--dt-table) * 12.5 / 17);
+  letter-spacing: -0.5px;
+  line-height: 1.15;
+}
+/* an hour or more: "1:02:03" */
+.wt-digits.is-long {
+  font-size: calc(var(--dt-table) * 9.5 / 17);
+}
+.wt-sub {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: calc(var(--dt-table) * 10.5 / 17);
+  line-height: 1.1;
+  color: var(--ink-2);
+}
+.wt-bar {
+  width: 30px;
+  height: 3px;
+  margin-top: 2px;
+  border-radius: 2px;
+  background: rgb(0 0 0 / 0.1);
+  overflow: hidden;
+}
+.wt-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.workout-timer-pill.is-over .wt-cap,
+.workout-timer-pill.is-over .wt-digits {
+  color: var(--warn);
+}
+.workout-timer-pill.is-reached .wt-digits {
+  color: var(--accent-ink);
+}
+/* 44pt round controls with the rail's press: a scale and a tint */
+.workout-timer-btn {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border: none;
+  border-radius: 50%;
+  padding: 0;
+  background: rgb(0 0 0 / 0.05);
+  color: var(--ink-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1),
+    background-color 160ms ease;
+}
+.wt-btn-text {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: calc(var(--dt-table) * 11.5 / 17);
+  letter-spacing: -0.3px;
+}
+.wt-btn-sub {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: calc(var(--dt-table) * 10.5 / 17);
+  line-height: 1;
+}
+.workout-timer-btn.is-start,
+.workout-timer-btn.is-undo {
+  background-color: var(--accent-tint);
+  color: var(--accent-ink);
+}
+.workout-timer-stop {
+  background-color: var(--accent);
+  color: #fff;
+}
+.workout-timer-readout:active,
+.workout-timer-btn:active {
+  transform: scale(0.94);
+  background-color: rgb(0 0 0 / 0.08);
+}
+.workout-timer-stop:active {
+  background-color: var(--accent);
+  filter: brightness(0.93);
+}
+/* Behind the keyboard, as the rail is: on the Duo a field in focus is the only signal
+   (data-typing); data-kb where the visual viewport does say. */
+:root[data-typing] .workout-timer,
+:root[data-kb] .workout-timer {
+  display: none;
+}
+/* While the pill shows, the top bar's rest digits would be a second copy of its own:
+   they step back, and return whenever the pill is hidden (typing included). The span
+   only — the bar keeps its height. */
+:root[data-timer-pill]:not([data-typing]):not([data-kb]) .topbar-rest {
+  display: none;
+}
+/* The folded Duo turned on its side (678×466): the column runs 180..424pt, so the pill
+   tightens to fit under the clock in every state. */
+@media (max-height: 560px) {
+  .workout-timer-pill {
+    gap: 2px;
+    padding: 4px;
+  }
+  .workout-timer-readout {
+    min-height: 44px;
+    padding: 5px 0;
+  }
+}
+
 /* Bottom sheet — also a true overlay. Carries more opacity than the action bar
    because body text has to stay legible over whatever it covers. */
 .sheet {
@@ -2270,6 +2439,11 @@ body {
   .glass {
     --glass-opacity: 0.96;
   }
+  /* the status-column timer's controls become real boundaries too */
+  .workout-timer-readout,
+  .workout-timer-btn {
+    border: 1px solid var(--control-line);
+  }
 }
 
 /* Screen-to-screen navigation eases the incoming screen in from the direction of
@@ -2308,6 +2482,8 @@ body {
   .rest-ctrl:active,
   .rest-preset:active,
   .status-rail-link:active,
+  .workout-timer-readout:active,
+  .workout-timer-btn:active,
   button.chip:active,
   a.chip:active,
   .press:active,

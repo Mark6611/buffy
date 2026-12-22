@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { flushSync, onMount, tick } from 'svelte';
+	import { flushSync, onDestroy, onMount, tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { workout } from '$lib/stores/workout.svelte';
 	import { suggestionLastLabel, suggestionTargetLabel, suggestionVerdict } from '$lib/progression';
-	import { countOf, durationLabel, elapsedClock, mmss, parseMmss } from '$lib/format';
+	import { countOf, durationLabel, elapsedClock, mmss, parsePadTime } from '$lib/format';
 	import { cardioSplit500Sec } from '$lib/compute';
 	import Button from '$lib/components/Button.svelte';
 	import { platesPerSide, formatPerSide } from '$lib/plates';
@@ -34,8 +34,8 @@
 	import ExerciseHistory from '$lib/components/ExerciseHistory.svelte';
 	import GymPicker from '$lib/components/GymPicker.svelte';
 	import WarmupSheet from '$lib/components/WarmupSheet.svelte';
-	import { setNames } from '$lib/setKind';
-	import { plannedSetLabel } from '$lib/workoutNow';
+	import { isSkippedWarmup, setNames } from '$lib/setKind';
+	import { nextOpenSet, plannedSetLabel } from '$lib/workoutNow';
 	import { holdsRest, restsMidRound } from '$lib/workoutOrder';
 	import { clockAt, endQuestion, untickedInStarted, type EndQuestion } from '$lib/finishCheck';
 	import { backdropOut, dialogFocus, sheetDrag, sheetOut } from '$lib/sheet';
@@ -43,7 +43,10 @@
 	import { loadKnownGyms } from '$lib/gymList';
 	import { normalizeGym, sameGym, type KnownGym } from '$lib/gyms';
 	import WorkoutNow from '$lib/components/WorkoutNow.svelte';
-	import { isShown } from '$lib/split';
+	import { isShown, watchSplit } from '$lib/split';
+	import WorkoutTimer from '$lib/components/WorkoutTimer.svelte';
+	import { statusRail } from '$lib/statusRail.svelte';
+	import { holdPoseLost, pillHasTheRest, timerPillShown } from '$lib/workoutTimer';
 	import { nextTargetLabel, type HistoryScope } from '$lib/exerciseHistory';
 	import { spotifyLink } from '$lib/spotify';
 	import { confirmSheet } from '$lib/stores/confirm.svelte';
@@ -687,6 +690,8 @@
 	// A finger is on the list. Not ended by pointercancel: iOS cancels the pointer the
 	// moment it turns the touch into a pan, with the finger still down (and maybe still).
 	let keepTouching = false;
+	/** touches down on the list right now (the timer pill's read-out never scrolls under one) */
+	const listTouches = new Set<number>();
 	function scheduleKeepPlaceRelease() {
 		if (keepTimer) clearTimeout(keepTimer);
 		keepTimer = keepPlaceTop > 0 ? setTimeout(releaseKeepPlace, KEEP_PLACE_HOLD_MS) : null;
@@ -772,19 +777,37 @@
 			holdKeepPlace();
 			absorbKeepPlace();
 		};
+		// the fingers on the LIST itself, by touch identifier (iOS ends a touch that turns
+		// into a pan with pointercancel and no pointerup, so pointer ids would never clear;
+		// and a tap on the timer pill lifts its own pointer, which clears keepTouching)
+		// Tolerates a touch event without its lists, as touchUp always has: a throw here
+		// would skip up() and hold the keep-place spacer for good.
+		const listDown = (e: TouchEvent) => {
+			if (!e.changedTouches) return;
+			for (const t of Array.from(e.changedTouches)) listTouches.add(t.identifier);
+		};
+		const listUp = (e: TouchEvent) => {
+			if (!e.changedTouches) return;
+			for (const t of Array.from(e.changedTouches)) listTouches.delete(t.identifier);
+		};
 		// the end of the touch, wherever the finger lifted (on the window: a drag can end off the list)
 		const up = () => {
 			keepTouching = false;
 			scheduleKeepPlaceRelease();
 		};
 		const touchUp = (e: TouchEvent) => {
-			if (!e.touches || e.touches.length === 0) up();
+			listUp(e);
+			if (e.touches && e.touches.length > 0) return;
+			// no finger left anywhere: forget them all, so one missed end can never stick
+			listTouches.clear();
+			up();
 		};
 		// still moving (a fling after the thumb lifted): give nothing back until it settles
 		const scrolled = () => {
 			if (keepTimer) scheduleKeepPlaceRelease();
 		};
 		el.addEventListener('pointerdown', down, { passive: true });
+		el.addEventListener('touchstart', listDown, { passive: true });
 		el.addEventListener('pointercancel', scheduleKeepPlaceRelease, { passive: true });
 		el.addEventListener('scroll', scrolled, { passive: true });
 		window.addEventListener('pointerup', up, { passive: true });
@@ -792,6 +815,8 @@
 		window.addEventListener('touchcancel', touchUp, { passive: true });
 		return () => {
 			el.removeEventListener('pointerdown', down);
+			el.removeEventListener('touchstart', listDown);
+			listTouches.clear();
 			el.removeEventListener('pointercancel', scheduleKeepPlaceRelease);
 			el.removeEventListener('scroll', scrolled);
 			window.removeEventListener('pointerup', up);
@@ -802,6 +827,82 @@
 			keepAnim?.cancel();
 		};
 	});
+
+	// ── The timer in the folded Duo's status column (WorkoutTimer, $lib/workoutTimer).
+	// Shown while the status column is on the right, the device is folded — not the
+	// split, and no reference pane on screen (the tabletop pose's raised half is one) —
+	// and the workout is live and not being saved. `split` follows the 860pt floor live
+	// (watchSplit); the pane is asked by its own display, as showHistory does, whenever
+	// its box changes (a ResizeObserver sees display:none come and go).
+	let split = $state(false);
+	let paneShown = $state(false);
+	onMount(() => watchSplit((v) => {
+		split = v;
+		paneShown = isShown(paneEl);
+	}));
+	// folded = the hinge itself reports 'closed' (<html data-hinge>, $lib/hinge), kept live
+	// the way watchSplit follows data-foldable: not the open display turned upright, not a
+	// Split View half, and nothing before the first hinge report of a cold launch
+	let hingeClosed = $state(false);
+	onMount(() => {
+		const root = document.documentElement;
+		const update = () => (hingeClosed = root.dataset.hinge === 'closed');
+		const mo = new MutationObserver(update);
+		mo.observe(root, { attributes: true, attributeFilter: ['data-hinge'] });
+		update();
+		return () => mo.disconnect();
+	});
+	$effect(() => {
+		const el = paneEl;
+		if (!el) return;
+		const sizes = new ResizeObserver(() => (paneShown = isShown(el)));
+		sizes.observe(el);
+		paneShown = isShown(el);
+		return () => sizes.disconnect();
+	});
+	const pillShown = $derived(timerPillShown({ railOn: statusRail.on, hingeClosed, split, paneShown, live: workout.session != null, finishing }));
+	// a running hold lives in the store, the pill only shows it: when the folded pose goes
+	// (unfolded, a pane, the hinge opened) or the page does, the hold goes too, unlogged —
+	// never an invisible hold that buzzes, and later logs minutes for a plank
+	$effect(() => {
+		if (holdPoseLost({ hingeClosed, split, paneShown })) untrack(() => workout.cancelHold());
+	});
+	onDestroy(() => workout.cancelHold());
+	// any sheet over the screen: the pill goes inert under its scrim
+	const sheetUp = $derived([historySheet, warmupFor != null, gymSheet, endAsk != null, syncPrompt != null, confirmSheet.current != null].some(Boolean));
+	// <html data-timer-pill>: the top bar's rest digits step back while the pill shows them
+	// (app.css) — not while a sheet covers it, nor while it shows a hold instead
+	$effect(() => {
+		const root = document.documentElement;
+		root.toggleAttribute('data-timer-pill', pillHasTheRest({ pillShown, sheetUp, holding: workout.hold != null }));
+		return () => root.removeAttribute('data-timer-pill');
+	});
+	/**
+	 * The pill's read-out: bring the current set's row (or the hold's set, or the rest
+	 * banner, which keeps −15, pause and the presets) into view. Changes no data. Never
+	 * while a finger is down on the list, and the keep-place spacer is settled first, or
+	 * the target would move as it gives itself back.
+	 */
+	function showFromPill(what: 'set' | 'rest') {
+		const body = bodyEl;
+		const s = workout.session;
+		if (!body || !s) return;
+		if (listTouches.size > 0) return;
+		holdKeepPlace();
+		absorbKeepPlace();
+		if (keepPlaceTop > 0) flushSync(() => (keepPlaceTop = 0));
+		let target: Element | null = null;
+		if (what === 'rest') target = body.querySelector('.rest-banner');
+		else {
+			const h = workout.hold;
+			const at = h ? { ex: h.ex, set: h.setIndex } : nextOpenSet(s.exercises, workout.activeEx, workout.activeSet);
+			if (at) target = body.querySelectorAll('.ex-block')[at.ex]?.querySelectorAll('tbody tr')[at.set] ?? null;
+		}
+		if (!target) return;
+		const top = target.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
+		const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		body.scrollTo({ top: Math.max(0, top - body.clientHeight / 3), behavior: still ? 'auto' : 'smooth' });
+	}
 
 	// Swipe-left-to-delete on SET rows. Rows are real <tr>s inside the sets
 	// table, so the div-based SwipeActions can't wrap them — instead this is the
@@ -965,7 +1066,7 @@
 		<!-- every pending set gets its own seed input, set 1 included: its rest is the
 		     one the timer uses most, and toggleSet reads plannedRest[ex][0] for it.
 		     Except mid-round in a superset: no rest there, the round's is on its last exercise. -->
-		{#if set.completed}{set.restTakenSec != null ? mmss(set.restTakenSec) : '—'}{:else if midRound(exIndex, s)}<span class="rest-none"><span aria-hidden="true">—</span><span class="sr-only">{name}: no rest of its own, the round's rest is on the superset's last exercise</span></span>{:else}<input class="inp rest-inp" type="text" aria-label="{name} planned rest" onfocus={selectOnFocus} value={mmss(workout.plannedRest[exIndex]?.[s] ?? 0)} onchange={(e) => workout.setPlannedRest(exIndex, s, parseMmss(e.currentTarget.value))} />{/if}
+		{#if set.completed}{set.restTakenSec != null ? mmss(set.restTakenSec) : '—'}{:else if midRound(exIndex, s)}<span class="rest-none"><span aria-hidden="true">—</span><span class="sr-only">{name}: no rest of its own, the round's rest is on the superset's last exercise</span></span>{:else}<input class="inp rest-inp" type="text" inputmode="numeric" enterkeyhint="done" aria-label="{name} planned rest" onfocus={selectOnFocus} value={mmss(workout.plannedRest[exIndex]?.[s] ?? 0)} onchange={(e) => workout.setPlannedRest(exIndex, s, parsePadTime(e.currentTarget.value))} />{/if}
 	</td>
 {/snippet}
 
@@ -982,8 +1083,9 @@
 						? `${workout.activeEx + 1}/${workout.exerciseCount}`
 						: 'no exercises'}
 					<!-- the rest banner lives inside one exercise block and scrolls away with
-					     it; the topbar is outside the scroller, so the countdown stays reachable -->
-					{#if workout.restForSet}<span style="color:{workout.restOver ? 'var(--warn)' : 'var(--accent-ink)'};font-weight:600"> · {mmss(workout.restRemaining)}</span>{/if}
+					     it; the topbar is outside the scroller, so the countdown stays reachable
+					     (.topbar-rest steps back while the status-column timer shows it: app.css) -->
+					{#if workout.restForSet}<span class="topbar-rest" style="color:{workout.restOver ? 'var(--warn)' : 'var(--accent-ink)'};font-weight:600"> · {mmss(workout.restRemaining)}</span>{/if}
 				</div>
 			</div>
 			<Button size="regular" onclick={finish} disabled={finishing}>Finish</Button>
@@ -1104,7 +1206,7 @@
 								     swipe-deleted row slid back into place wearing the NEXT set's numbers
 								     while the last row vanished -->
 								{#each le.sets as set, s (set)}
-									{@const isActive = exIndex === workout.activeEx && s === workout.activeSet && !set.completed}
+									{@const isActive = exIndex === workout.activeEx && s === workout.activeSet && !set.completed && !isSkippedWarmup(le.sets, s)}
 									<tr
 										class={set.completed ? 'row-done' : isActive ? 'row-active' : ''}
 										style={setRowStyle(exIndex, s)}
@@ -1122,17 +1224,17 @@
 
 										{#if tt === 'cardio'}
 											{#if cardioDist}
-												<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} time" value={mmss(set.timeSec ?? 0)} onfocus={selectOnFocus} onchange={(e) => { set.timeSec = parseMmss(e.currentTarget.value); offerSpread(exIndex, s, 'timeSec', mmss(set.timeSec ?? 0)); }} /></td>
+												<td><input class="inp" type="text" inputmode="numeric" enterkeyhint="done" aria-label="{names[s]?.name ?? `Set ${s + 1}`} time" value={mmss(set.timeSec ?? 0)} onfocus={selectOnFocus} onchange={(e) => { set.timeSec = parsePadTime(e.currentTarget.value); offerSpread(exIndex, s, 'timeSec', mmss(set.timeSec ?? 0)); }} /></td>
 												<td><input class="inp" type="number" inputmode="numeric" aria-label="{names[s]?.name ?? `Set ${s + 1}`} meters" value={set.distanceMeters ?? ''} oninput={(e) => (set.distanceMeters = numOrUndef(e.currentTarget.value))} /></td>
 												<td class="muted">{cardioSplit500Sec(set) != null ? mmss(cardioSplit500Sec(set)!) : '—'}</td>
 											{:else}
-												<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} time" value={mmss(set.timeSec ?? 0)} onfocus={selectOnFocus} onchange={(e) => { set.timeSec = parseMmss(e.currentTarget.value); offerSpread(exIndex, s, 'timeSec', mmss(set.timeSec ?? 0)); }} /></td>
-												<td><input class="inp" type="number" aria-label="{names[s]?.name ?? `Set ${s + 1}`} incline" value={set.incline ?? ''} oninput={(e) => (set.incline = numOrUndef(e.currentTarget.value))} /></td>
-												<td><input class="inp" type="number" aria-label="{names[s]?.name ?? `Set ${s + 1}`} speed" value={set.speed ?? ''} oninput={(e) => (set.speed = numOrUndef(e.currentTarget.value))} /></td>
+												<td><input class="inp" type="text" inputmode="numeric" enterkeyhint="done" aria-label="{names[s]?.name ?? `Set ${s + 1}`} time" value={mmss(set.timeSec ?? 0)} onfocus={selectOnFocus} onchange={(e) => { set.timeSec = parsePadTime(e.currentTarget.value); offerSpread(exIndex, s, 'timeSec', mmss(set.timeSec ?? 0)); }} /></td>
+												<td><input class="inp" type="number" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} incline" value={set.incline ?? ''} oninput={(e) => (set.incline = numOrUndef(e.currentTarget.value))} /></td>
+												<td><input class="inp" type="number" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} speed" value={set.speed ?? ''} oninput={(e) => (set.speed = numOrUndef(e.currentTarget.value))} /></td>
 											{/if}
 										{:else if tt === 'time_hold'}
 											{@render restCell(exIndex, s, set, names[s]?.name ?? `Set ${s + 1}`)}
-											<td><input class="inp" type="text" aria-label="{names[s]?.name ?? `Set ${s + 1}`} hold time" value={mmss(set.durationSec ?? 0)} onfocus={selectOnFocus} onchange={(e) => { set.durationSec = parseMmss(e.currentTarget.value); offerSpread(exIndex, s, 'durationSec', mmss(set.durationSec ?? 0)); }} /></td>
+											<td><input class="inp" type="text" inputmode="numeric" enterkeyhint="done" aria-label="{names[s]?.name ?? `Set ${s + 1}`} hold time" value={mmss(set.durationSec ?? 0)} onfocus={selectOnFocus} onchange={(e) => { set.durationSec = parsePadTime(e.currentTarget.value); offerSpread(exIndex, s, 'durationSec', mmss(set.durationSec ?? 0)); }} /></td>
 										{:else}
 											{@render restCell(exIndex, s, set, names[s]?.name ?? `Set ${s + 1}`)}
 											<td><input class="inp" type="number" inputmode="numeric" aria-label="{names[s]?.name ?? `Set ${s + 1}`} reps" value={set.reps ?? ''} onfocus={selectOnFocus} oninput={(e) => (set.reps = numOrUndef(e.currentTarget.value))} /></td>
@@ -1271,6 +1373,11 @@
 			{/if}
 		</div>
 	</aside>
+	<!-- The folded Duo's status column: the workout's timer (never a link). After the
+	     screen in reading order; inert under any sheet. -->
+	{#if pillShown}
+		<WorkoutTimer blocked={sheetUp} onshow={showFromPill} />
+	{/if}
 {/if}
 
 {#if historySheet && workout.session}

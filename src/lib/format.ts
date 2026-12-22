@@ -28,6 +28,35 @@ export function parseMmss(v: string): number {
 	return parts.length === 2 ? parts[0] * 60 + parts[1] : parts[0];
 }
 
+/**
+ * A time typed on the NUMBER PAD (the workout's Rest, Hold and cardio Time cells carry
+ * inputmode="numeric", which has no ":" key) → seconds. Digits are SECONDS — "90" is
+ * 1:30, "130" is 2:10, "180" is 3:00 — exactly as parseMmss reads them in every other
+ * time field (the rest banner, the template editor, Settings), so one entry never means
+ * two things in one app; the number pad can type every value that way. What a hardware
+ * keyboard or a paste can still put there is read as well: "1:30", and "1.30" / "1,30"
+ * (a decimal separator) the same. Blank or a dash is 0.
+ */
+export function parsePadTime(v: string): number {
+	const t = v.trim();
+	if (!t || t === '—' || t === '-') return 0;
+	if (/[:.,]/.test(t)) {
+		const parts = t.split(/[:.,]/).map((n) => parseInt(n, 10) || 0);
+		if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+		return (parts[0] ?? 0) * 60 + (parts[1] ?? 0);
+	}
+	const digits = t.replace(/\D/g, '');
+	if (!digits) return 0;
+	return parseInt(digits, 10);
+}
+
+/** seconds → "m:ss" with no leading zero on the minutes ("0:45", "1:12", "12:04") —
+ *  for a small read-out and for what VoiceOver says. Negative counts as its size. */
+export function shortClock(totalSec: number): string {
+	const s = Math.abs(Math.round(totalSec));
+	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
 /** kg number → trimmed string (40, 12.5, 5.7) */
 export function kg(n: number | undefined | null): string {
 	if (n == null) return '';

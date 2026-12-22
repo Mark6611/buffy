@@ -3,22 +3,27 @@
 import type { LoggedExercise, LoggedSet } from '$lib/types';
 import type { ExerciseKind } from '$lib/exerciseHistory';
 import { countOf, kg, mmss } from '$lib/format';
+import { isSkippedWarmup } from '$lib/setKind';
 
 /**
  * The next set to do. The store's active pointer when it rests on an open set;
  * otherwise the first open set anywhere. The pointer alone is not enough: adding an
  * exercise after everything else is logged leaves it on the last completed set, and
- * the block then announced "All sets logged" over three untouched ones.
+ * the block then announced "All sets logged" over three untouched ones. Neither
+ * answer is a warm-up skipped for the working weight (`isSkippedWarmup`).
  */
 export function nextOpenSet(
 	exercises: LoggedExercise[],
 	activeEx: number,
 	activeSet: number
 ): { ex: number; set: number } | null {
-	const pointed = exercises[activeEx]?.sets[activeSet];
-	if (pointed && !pointed.completed) return { ex: activeEx, set: activeSet };
+	const sets = exercises[activeEx]?.sets;
+	const pointed = sets?.[activeSet];
+	if (sets && pointed && !pointed.completed && !isSkippedWarmup(sets, activeSet)) return { ex: activeEx, set: activeSet };
 	for (let e = 0; e < exercises.length; e++) {
-		const s = exercises[e].sets.findIndex((x) => !x.completed);
+		const list = exercises[e].sets;
+		// a warm-up passed over for the working weight is not "next" (setKind.ts)
+		const s = list.findIndex((x, r) => !x.completed && !isSkippedWarmup(list, r));
 		if (s >= 0) return { ex: e, set: s };
 	}
 	return null;

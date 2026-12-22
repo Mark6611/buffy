@@ -75,8 +75,10 @@ export function shouldAnimateNav(fromRoute: string | null | undefined, toRoute: 
 
 // Small state changes that a native control confirms with a tick: a switch, a
 // segmented control, the rest timer's ±15 steppers. Logging a set and the end of a
-// rest already have their own, stronger haptics in the workout store.
-const LIGHT_HAPTIC = '[role="switch"], .seg > button, .rest-ctrl';
+// rest already have their own, stronger haptics in the workout store. The status-
+// column timer's +15 / Skip / Undo / Resume / Start / Cancel tick too (its Stop logs
+// a set, and has that haptic instead — so it never carries the class).
+const LIGHT_HAPTIC = '[role="switch"], .seg > button, .rest-ctrl, .workout-timer-tick';
 
 export function wantsLightHaptic(target: EventTarget | null): boolean {
 	if (!target) return false;

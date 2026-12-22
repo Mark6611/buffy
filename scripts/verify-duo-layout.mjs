@@ -700,6 +700,193 @@ try {
 		console.log(`   ${c.name.padEnd(16)} rail ${p.left}–${p.right} × ${p.top}–${p.bottom}, Home header icons ${trio}`);
 		await ctx.close();
 	}
+	// ── The workout timer pill (WorkoutTimer.svelte, $lib/workoutTimer) ──────────────
+	// The rail steps aside in the live workout; on the FOLDED Duo its column carries the
+	// workout's timer instead: the clock and tally, the rest (+15, Skip → Undo), a timed
+	// hold (Start, Cancel, Stop). The rail's frame — inside the column, centred, its
+	// bottom 8pt above the home indicator (h − 42), its top clear of the clock and camera
+	// (≥ STATUS_CLEAR) in EVERY state, including the tallest (a hold waiting, with Skip's
+	// Undo) and the folded Duo on its side (678×466: the compact variant). Clear of the
+	// set table by ≥ 24pt, nothing drawn over it, hidden with a field in focus (the
+	// keyboard), under the confirm sheet's scrim, opaque under Reduce Transparency.
+	// Absent unfolded (the split), in the tabletop pose (its raised half has the rest),
+	// on the open display turned upright and in Split View (the hinge is not 'closed'),
+	// on a plain iPhone, and wherever the status column is not on the right. Folded is
+	// the hinge's own report: <html data-hinge="closed"> ($lib/hinge).
+	console.log('\n── workout timer pill');
+	const TIMER_CASES = [
+		{ name: 'duo-outer', w: 466, h: 678, foldable: true, hinge: 'closed', inset: DUO_RIGHT, pill: true },
+		{ name: 'duo-outer-side', w: 678, h: 466, foldable: true, hinge: 'closed', inset: DUO_RIGHT, pill: true },
+		{ name: 'duo-inner', w: 951, h: 669, foldable: true, hinge: 'open', inset: DUO_RIGHT, pill: false },
+		{ name: 'duo-tabletop', w: 669, h: 951, foldable: true, hinge: 'partial', inset: DUO_RIGHT, pill: false },
+		{ name: 'iphone-393', w: 393, h: 852, foldable: false, inset: { top: 59, right: 0, bottom: 34, left: 0 }, pill: false },
+		{ name: 'duo-outer-top', w: 466, h: 678, foldable: true, hinge: 'closed', inset: { top: 82, right: 0, bottom: 34, left: 0 }, pill: false },
+		{ name: 'duo-column-left', w: 678, h: 466, foldable: true, hinge: 'closed', inset: { top: 0, right: 0, bottom: 34, left: 84 }, pill: false },
+		// open poses narrower than the split (unmeasured sizes): not folded, so no pill
+		{ name: 'duo-turned', w: 669, h: 951, foldable: true, hinge: 'open', inset: DUO_RIGHT, pill: false },
+		{ name: 'duo-split', w: 334, h: 951, foldable: true, hinge: 'open', inset: DUO_RIGHT, pill: false }
+	];
+	const timerBox = () => {
+		const sec = document.querySelector('section.workout-timer');
+		if (!sec) return null;
+		const pill = sec.querySelector('.workout-timer-pill');
+		const r = pill.getBoundingClientRect();
+		// the stacking order itself: Chromium skips inert nodes when hit-testing, so inert
+		// comes off for the measurement (iOS before 15.5 has no inert: z-order is all there is)
+		const wasInert = sec.inert;
+		sec.inert = false;
+		const hit = r.height > 0 ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
+		sec.inert = wasInert;
+		const tables = [...document.querySelectorAll('.screen-split .settable')].map((t) => t.getBoundingClientRect().right);
+		const s = getComputedStyle(pill);
+		const parts = /rgba?\(([^)]+)\)/.exec(s.backgroundColor)?.[1].split(/[ ,/]+/).filter(Boolean) ?? [];
+		return {
+			nav: sec.tagName,
+			label: sec.getAttribute('aria-label'),
+			mode: pill.getAttribute('data-mode'),
+			pill: { left: r.left, right: r.right, top: r.top, bottom: r.bottom, h: r.height },
+			buttons: [...pill.querySelectorAll('.workout-timer-btn')].map((b) => ({ label: b.getAttribute('aria-label'), w: b.getBoundingClientRect().width, h: b.getBoundingClientRect().height })),
+			links: sec.querySelectorAll('a').length,
+			onTop: !!hit && sec.contains(hit),
+			tableRight: tables.length ? Math.max(...tables) : null,
+			alpha: parts.length > 3 ? Number(parts[3]) : parts.length === 3 ? 1 : null,
+			blur: s.backdropFilter || s.webkitBackdropFilter || 'none',
+			marked: document.documentElement.hasAttribute('data-timer-pill')
+		};
+	};
+	/** A quick log of a lift then a timed hold, so every state can be reached in order. */
+	async function startTimerWorkout(page) {
+		await page.goto(base + '/', { waitUntil: 'networkidle' });
+		await page.getByRole('button', { name: /Shoulder Core/ }).first().waitFor({ timeout: 20000 });
+		await page.evaluate(() => localStorage.removeItem('buffy:activeWorkout'));
+		await page.reload({ waitUntil: 'networkidle' });
+		await page.getByRole('button', { name: /Quick log a workout/ }).click();
+		for (const name of [/Dumbbell Bicep Curl/, /Plank/]) {
+			await page.getByRole('button', { name: /Add exercise/ }).click();
+			await page.getByRole('button', { name }).first().click();
+			await page.waitForURL(/\/workout$/);
+		}
+		await page.waitForTimeout(500);
+	}
+	for (const c of TIMER_CASES) {
+		const ctx = await browser.newContext({ viewport: { width: c.w, height: c.h }, deviceScaleFactor: 2, colorScheme: 'light', serviceWorkers: 'block' });
+		if (c.foldable) await ctx.addInitScript(markFoldable, c.hinge ?? null);
+		await ctx.route('**/*.css', async (route) => {
+			const res = await route.fetch();
+			const css = (await res.text()).replace(
+				/env\(\s*safe-area-inset-(top|right|bottom|left)\s*(?:,[^)]*)?\)/g,
+				(_, side) => `${c.inset[side]}px`
+			);
+			await route.fulfill({ response: res, body: css });
+		});
+		const page = await ctx.newPage();
+		page.on('pageerror', (e) => fail(`timer ${c.name} pageerror`, e.message));
+		const where = `timer ${c.name}`;
+		await startTimerWorkout(page);
+		const first = await page.evaluate(timerBox);
+		if (!c.pill) {
+			if (first) fail(where, 'a timer pill where there must be none');
+			if (await page.evaluate(() => document.documentElement.hasAttribute('data-timer-pill'))) fail(where, 'data-timer-pill set with no pill');
+			console.log(`   ${c.name.padEnd(16)} no pill`);
+			await ctx.close();
+			continue;
+		}
+		if (!first) {
+			fail(where, 'no timer pill on the folded Duo');
+			await ctx.close();
+			continue;
+		}
+		if (first.nav !== 'SECTION' || first.label !== 'Timer') fail(where, `the pill is a <${first.nav}> labelled ${first.label}, want <section aria-label="Timer">`);
+		if (first.links) fail(where, `${first.links} link(s) in the pill — it must never navigate`);
+		if (!first.marked) fail(where, 'data-timer-pill missing while the pill shows');
+		if (await page.evaluate(() => !!document.querySelector('nav.status-rail'))) fail(where, 'the rail is up in the live workout');
+		const colLeft = c.w - c.inset.right;
+		const heights = [];
+		const checkGeometry = async (state) => {
+			const b = await page.evaluate(timerBox);
+			const at = `${where} [${state}]`;
+			if (!b) return fail(at, 'no pill');
+			const p = b.pill;
+			heights.push(`${state} ${Math.round(p.h)}`);
+			await page.screenshot({ path: join(OUT, `timer-${c.name}-${heights.length}-${state}.png`) });
+			if (p.left < colLeft - 0.5 || p.right > c.w + 0.5) fail(at, `pill ${p.left}–${p.right} outside the status column ${colLeft}–${c.w}`);
+			if (Math.abs((p.left + p.right) / 2 - (colLeft + c.w) / 2) > 0.5) fail(at, `pill centred at ${(p.left + p.right) / 2}, want ${(colLeft + c.w) / 2}`);
+			if (Math.abs(p.bottom - (c.h - c.inset.bottom - 8)) > 0.5) fail(at, `pill bottom at ${p.bottom}, want h − ${c.inset.bottom + 8} = ${c.h - c.inset.bottom - 8}`);
+			if (p.top < STATUS_CLEAR) fail(at, `pill top at ${p.top}, among the status items (want ≥ ${STATUS_CLEAR})`);
+			if (b.tableRight == null) fail(at, 'no set table to measure against');
+			else if (p.left - b.tableRight < 24) fail(at, `pill ${(p.left - b.tableRight).toFixed(1)}pt from the set table (want ≥ 24)`);
+			for (const btn of b.buttons) if (btn.w < 43.5 || btn.h < 43.5) fail(at, `${btn.label} is ${btn.w}×${btn.h}, want 44pt`);
+			if (!b.onTop) fail(at, 'something is drawn over the pill');
+			if (b.mode !== state) fail(at, `pill in mode ${b.mode}, want ${state}`);
+			return b;
+		};
+		const pillBtn = (name) => page.locator('section.workout-timer').getByRole('button', { name });
+		await checkGeometry('lifting');
+		// a rest: the read-out, +15 and Skip
+		await page.locator('tr.row-active .setcheck').click();
+		await page.waitForTimeout(150);
+		await checkGeometry('resting');
+		// …paused: Resume in +15's place
+		await page.locator('.rest-banner').getByRole('button', { name: 'Pause rest timer' }).click();
+		await page.waitForTimeout(150);
+		await checkGeometry('resting');
+		await pillBtn('Resume rest').click();
+		await pillBtn('Skip rest').click();
+		await page.waitForTimeout(150);
+		await checkGeometry('lifting'); // with Undo
+		// the rest of the curls, rests skipped: the plank is next — Start, and Skip's Undo
+		for (let i = 0; i < 2; i++) {
+			await page.locator('tr.row-active .setcheck').click();
+			await pillBtn('Skip rest').click();
+		}
+		await page.waitForTimeout(150);
+		const tallest = await checkGeometry('hold-ready');
+		if (tallest && !tallest.buttons.some((b) => b.label === 'Undo skip')) fail(`${where} [hold-ready]`, 'Undo was not up for the tallest state');
+		await pillBtn(/^Start hold, Plank/).click();
+		await page.waitForTimeout(150);
+		await checkGeometry('holding');
+		// Hidden with a field in focus — the keyboard (data-typing; on the Duo the only signal).
+		const pillVisible = () => page.evaluate(() => { const s = document.querySelector('section.workout-timer'); return !!s && s.getBoundingClientRect().height > 0; });
+		await page.getByLabel('Set 1 reps').focus();
+		await page.waitForTimeout(100);
+		if (await pillVisible()) fail(where, 'the pill is showing with a field in focus (the keyboard)');
+		await page.getByLabel('Set 1 reps').blur();
+		await page.waitForTimeout(100);
+		if (!(await pillVisible())) fail(where, 'the pill did not come back after the field lost focus');
+		await page.waitForTimeout(600); // Cancel sits where Start was: past the double-tap guard
+		await pillBtn('Cancel hold').click();
+		// Under the confirm sheet's scrim, and inert.
+		await page.getByRole('button', { name: 'Discard workout' }).click();
+		const dlg = page.locator('[role="alertdialog"]');
+		await dlg.waitFor({ state: 'visible', timeout: 3000 });
+		await page.waitForTimeout(400);
+		const under = await page.evaluate(timerBox);
+		if (under?.onTop) fail(where, 'the pill is above the confirm sheet');
+		if (!(await page.evaluate(() => document.querySelector('section.workout-timer')?.hasAttribute('inert')))) fail(where, 'the pill is not inert under the confirm sheet');
+		await page.keyboard.press('Escape');
+		await dlg.waitFor({ state: 'detached', timeout: 3000 });
+		// Reduce Transparency: opaque with every other glass surface — and glass to begin with.
+		const glassy = await page.evaluate(timerBox);
+		if (!glassy || !(glassy.alpha < 1)) fail(where, 'the pill is not translucent glass to begin with');
+		const cdp = await page.context().newCDPSession(page);
+		await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
+		const rt = await page.evaluate(timerBox);
+		if (!rt) fail(where, 'no pill to check under Reduce Transparency');
+		else if (rt.alpha !== 1 || (rt.blur && rt.blur !== 'none')) fail(where, `pill under Reduce Transparency: alpha ${rt.alpha}, backdrop ${rt.blur} — want opaque, no blur`);
+		await cdp.send('Emulation.setEmulatedMedia', { features: [] });
+		await page.screenshot({ path: join(OUT, `timer-${c.name}.png`) });
+		// Live: unfolding takes it away (the split), folding brings it back — no reload.
+		if (c.name === 'duo-outer') {
+			await page.setViewportSize({ width: 951, height: 669 });
+			await page.waitForTimeout(300);
+			if (await page.evaluate(timerBox)) fail(`${where} live`, 'the pill stayed up when the window unfolded into the split');
+			await page.setViewportSize({ width: c.w, height: c.h });
+			await page.waitForTimeout(300);
+			if (!(await page.evaluate(timerBox))) fail(`${where} live`, 'the pill did not come back on folding');
+		}
+		console.log(`   ${c.name.padEnd(16)} pill ${first.pill.left}–${first.pill.right}, bottom ${first.pill.bottom}; heights ${heights.join(', ')}`);
+		await ctx.close();
+	}
 } finally {
 	await browser.close();
 	server.close();
@@ -710,4 +897,4 @@ if (failures.length) {
 	console.log(`\n${failures.length} failure(s)`);
 	process.exit(1);
 }
-console.log('\nduo layout: all viewports, the fold transition and the safe-area insets pass');
+console.log('\nduo layout: all viewports, the fold transition, the safe-area insets, the rail and the workout timer pill pass');

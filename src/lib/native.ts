@@ -196,6 +196,43 @@ export function cancelRestEndAlert(): Promise<void> {
 	});
 }
 
+// The timed hold's "target reached" alert (the status-column timer on the folded Duo,
+// workout.startHold): the same plugin and chain as the rest alert, JS-side only, under
+// its OWN id — the Lock Screen intents replace 1001 natively (RestEndAlert in Swift),
+// and a hold is not a rest. Scheduled only while the app is out of sight, as the rest
+// alert is (workout.syncHoldAlert).
+const HOLD_NOTIF_ID = 1002;
+
+/** Schedule the hold-target alert for `atMs` (native only). */
+export function scheduleHoldTargetAlert(atMs: number, label?: string): Promise<void> {
+	if (!isNative) return Promise.resolve();
+	return inTurn(async () => {
+		const { LocalNotifications } = await import('@capacitor/local-notifications');
+		await LocalNotifications.cancel({ notifications: [{ id: HOLD_NOTIF_ID }] });
+		if (atMs <= Date.now() + 750) return; // already reached / too soon to matter
+		await LocalNotifications.schedule({
+			notifications: [
+				{
+					id: HOLD_NOTIF_ID,
+					title: 'Hold time reached',
+					body: label ? `${label} — stop when you're done, then log it in Buffy` : "Stop when you're done, then log it in Buffy",
+					schedule: { at: new Date(atMs), allowWhileIdle: true },
+					sound: 'default'
+				}
+			]
+		});
+	});
+}
+
+/** Cancel any pending hold-target alert. */
+export function cancelHoldTargetAlert(): Promise<void> {
+	if (!isNative) return Promise.resolve();
+	return inTurn(async () => {
+		const { LocalNotifications } = await import('@capacitor/local-notifications');
+		await LocalNotifications.cancel({ notifications: [{ id: HOLD_NOTIF_ID }] });
+	});
+}
+
 // ─────────────────────────────────────────────────────────── keep-awake
 // Web Wake Lock API — works inside the iOS WebView (16.4+) and the PWA, so the
 // screen stays on mid-workout without a native plugin. The OS drops the lock

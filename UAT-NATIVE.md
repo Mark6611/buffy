@@ -11,6 +11,66 @@ listing is named **"BuffUp"**; the app on your home screen is **"Buffy"**).
 
 ---
 
+## Next build — timer in the folded Duo's status column (not on TestFlight yet)
+*Branch `duo-timer`, not shipped. Checked with the Duo's measured insets simulated in
+Chromium only (the e2e spec `e2e/workout-timer.spec.ts` and the ship gate
+`scripts/verify-duo-layout.mjs`). Not on the Duo simulator, not on a real Duo, not in
+WebKit. Everything below needs a real folded Duo.*
+
+- **What it is:** in a workout, on the **folded** Duo, the empty right-hand status column
+  now holds a small glass timer under the clock and camera (the section pill still steps
+  aside in a workout). It never leaves the workout. Not there unfolded, half open, with
+  the open phone turned upright, in Split View, on a normal iPhone, or when the status bar
+  is at the top.
+- **Lifting:** it shows *elapsed* time and *N/M sets*. Tap it → the list scrolls to the
+  set you're on.
+- **Resting:** *rest* + the countdown and a thin bar, **+15** and **Skip**. Skip turns into
+  **Undo** for 5 seconds (a tap in the first half second is ignored, so a double tap on
+  Skip doesn't undo it). Undo brings back the same countdown — the seconds since the skip
+  count as rest. When the rest runs out it says *over* and counts up in red; paused (pause
+  on the rest banner) it says *paused* and +15 becomes **Resume**. Tapping the read-out
+  scrolls to the rest banner (−15, pause, 1:00 / 1:30 are still there). The rest digits in
+  the top bar step back while the timer shows them.
+- **Timed holds (Plank etc.):** when the next set is a hold, the timer shows **Start**
+  (with the target, e.g. 0:45, from the Hold cell). Start → it counts up with "/ 0:45",
+  ✕ cancels (nothing is logged), ✓ **logs the seconds actually held** into that set's Hold
+  cell and ticks the set — the normal tick: buzz, rest starts, Lock Screen updates. At the
+  target: **one** strong buzz (only if "Haptic at rest end" is on in Settings) and the
+  digits turn orange; it keeps counting. If anything else ticks, removes or edits that set
+  first, the hold is dropped without logging. **Unfolding the phone, or leaving the workout
+  screen, mid-hold drops the hold too** (nothing logged; fold back and Start again). A hold
+  is NOT kept if iOS kills the app mid-hold (the set stays open).
+- **Double taps:** a quick second tap never presses the button that just appeared under
+  your thumb — double-tap Start (stays holding, nothing logged), ✓ (the rest that started
+  keeps running), Skip (Undo is ignored for half a second), Undo (Skip ignored). +15 twice
+  quickly still adds 30 s.
+- **Top bar during a rest:** the rest digits in the top bar hide while the timer shows the
+  rest, and come back while a sheet (history, warm-ups, gym, "Discard workout?") covers
+  the timer, and while the timer is busy with a hold.
+- **Hold with the phone locked:** start a hold, lock the phone. At the target you should
+  get a notification **"Hold time reached"** with sound (scheduled from JavaScript with
+  the existing notification plugin — no Swift change). Unlock and come back: no second
+  buzz, then ✓ to log.
+- **Number pad:** the Rest, Hold and cardio Time cells now open the **number pad** with a
+  **Done** key. Digits are seconds, as everywhere else in the app: `45` = 0:45,
+  `90` = 1:30, `120` = 2:00, `180` = 3:00. Incline and Speed open the decimal pad.
+- **Skipped warm-ups:** if you go straight to a working set (tick Set 1 while warm-ups
+  above it are open), those warm-ups are now treated as skipped: the highlight moves past
+  them, the timer's tally leaves them out, and **Done on the Lock Screen logs the next
+  working set, not the warm-up** (it used to log the warm-up). Marking a row as a warm-up
+  after a later working set is done skips it the same way: no row stays highlighted on it.
+- *Folded is read from the hinge* (it must report "closed"): if the timer never shows on
+  the folded Duo at all, that report is what to look at first.
+- *Check on the Duo:* the timer clears the clock/camera in every state (tallest: a hold
+  waiting with Undo showing) and on its side; easy for the right thumb; **it disappears
+  while the keyboard is up** (tap a Reps or Rest cell) and comes back after; it goes
+  inert and dims under any sheet or "Discard workout?"; unfold → it goes, fold → it's
+  back. VoiceOver: "Timer", then e.g. "Rest, 1:12 left. Show rest controls", "Add 15
+  seconds of rest", "Skip rest", "Undo skip", "Start 45-second hold, Plank set 2 of 3",
+  "Stop hold and log 0:47"; it announces "Hold started", "Hold target reached", "Hold
+  logged", "Rest skipped", "Rest restored". Reduce Transparency makes it solid; Increase
+  Contrast gives its buttons outlines; Reduce Motion drops the press scale.
+
 ## The native-only features you asked for
 
 ### 1. Rest timer in the Dynamic Island + Lock Screen (Live Activity) ⭐

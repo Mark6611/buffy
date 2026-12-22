@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mmss, parseMmss, kg, volK, durationLabel, relativeDay, relativeDayInline, countOf, hhmm, equipLabel, hoursMinutes, elapsedClock } from '$lib/format';
+import { mmss, parseMmss, parsePadTime, shortClock, kg, volK, durationLabel, relativeDay, relativeDayInline, countOf, hhmm, equipLabel, hoursMinutes, elapsedClock } from '$lib/format';
 
 describe('hoursMinutes', () => {
 	it('formats H:MM and carries rounded minutes into the hour', () => {
@@ -112,5 +112,52 @@ describe('countOf', () => {
 		expect(countOf(0, 'session')).toBe('0 sessions');
 		expect(countOf(3, 'set')).toBe('3 sets');
 		expect(countOf(2, 'person', 'people')).toBe('2 people');
+	});
+});
+
+describe('parsePadTime — the number pad on the Rest, Hold and Time cells', () => {
+	it('reads one or two digits as seconds', () => {
+		expect(parsePadTime('45')).toBe(45);
+		expect(parsePadTime('90')).toBe(90);
+		expect(parsePadTime('5')).toBe(5);
+		expect(parsePadTime('0')).toBe(0);
+	});
+	it('reads three digits and more as seconds too — never as minutes and seconds', () => {
+		expect(parsePadTime('100')).toBe(100); // not less than '99'
+		expect(parsePadTime('120')).toBe(120); // 2:00, not 1:20
+		expect(parsePadTime('130')).toBe(130);
+		expect(parsePadTime('180')).toBe(180); // 3:00, not 2:20
+		expect(parsePadTime('200')).toBe(200);
+		expect(parsePadTime('045')).toBe(45);
+	});
+	it('reads digits and m:ss exactly as parseMmss does in every other time field', () => {
+		for (const v of ['5', '45', '90', '99', '100', '120', '150', '180', '240', '300', '600', '01:30', '0:45', '2:00', '', '—']) {
+			expect(parsePadTime(v)).toBe(parseMmss(v));
+		}
+	});
+	it('still reads what the cell shows, and a separator from a paste or a keyboard', () => {
+		expect(parsePadTime('01:30')).toBe(90);
+		expect(parsePadTime('0:45')).toBe(45);
+		expect(parsePadTime('1.30')).toBe(90);
+		expect(parsePadTime('1,30')).toBe(90);
+		// the separator decides, not the digit count: one digit after it is still seconds
+		expect(parsePadTime('1:5')).toBe(65);
+		expect(parsePadTime('1.5')).toBe(65);
+		expect(parsePadTime('1:00:00')).toBe(3600);
+		expect(parsePadTime(' 90 ')).toBe(90);
+	});
+	it('is 0 for blank and dashes', () => {
+		expect(parsePadTime('')).toBe(0);
+		expect(parsePadTime('—')).toBe(0);
+		expect(parsePadTime('-')).toBe(0);
+	});
+});
+
+describe('shortClock', () => {
+	it('is m:ss with no leading zero, and reads a negative as its size', () => {
+		expect(shortClock(45)).toBe('0:45');
+		expect(shortClock(72)).toBe('1:12');
+		expect(shortClock(724)).toBe('12:04');
+		expect(shortClock(-20)).toBe('0:20');
 	});
 });

@@ -21,6 +21,32 @@ export function isWarmup(set: { kind?: SetKind } | undefined | null): boolean {
 	return set?.kind === 'warmup';
 }
 
+/**
+ * A warm-up passed over: still open, while a WORKING set after it in the same exercise
+ * is already done. Going straight to the working weight is how a warm-up is skipped —
+ * nobody comes back to ramp up after the first real set — so the order of what is
+ * still to do ($lib/workoutOrder firstIncomplete, the Lock Screen queue, the row
+ * highlight, the status-column timer) steps over it. Before this, a Lock Screen Done
+ * after skipped warm-ups logged a warm-up.
+ *
+ * `isDone` is the caller's notion of done (the Lock Screen queue counts sets it has
+ * already listed); default: ticked.
+ */
+export function isSkippedWarmup<S extends { kind?: SetKind; completed?: boolean }>(
+	sets: readonly S[],
+	row: number,
+	isDone: (set: S, row: number) => boolean = (set) => set.completed === true
+): boolean {
+	const set = sets[row];
+	if (!isWarmup(set)) return false;
+	if (isDone(set, row)) return false;
+	for (let r = row + 1; r < sets.length; r++) {
+		if (isWarmup(sets[r])) continue;
+		if (isDone(sets[r], r)) return true;
+	}
+	return false;
+}
+
 /** The sets that count as training: completed, and not a warm-up. */
 export function workSets(sets: readonly LoggedSet[]): LoggedSet[] {
 	return sets.filter((set) => set.completed && !isWarmup(set));

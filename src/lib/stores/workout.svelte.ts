@@ -21,8 +21,11 @@ import {
 	endWorkoutLiveActivity,
 	consumeWorkoutLiveEvents,
 	onWorkoutLiveEvents,
+	scheduleHoldTargetAlert,
+	cancelHoldTargetAlert,
 	type WorkoutLiveEvent
 } from '$lib/native';
+import { heldSeconds, holdTargetSec, isHoldExercise, UNDO_WINDOW_MS } from '$lib/workoutTimer';
 import { newId } from '$lib/id';
 import { IDLE_AFTER_LAST_SET_MS } from '$lib/finishCheck';
 
@@ -125,6 +128,47 @@ async function suggestAtGym(
 	return { last, suggestion: computeSuggestion(ex, last, opts), start: computeSuggestion(ex, last, { ...opts, hold: true }) };
 }
 
+/**
+ * A timed hold running from the status-column timer (startHold). It remembers its set by
+ * OBJECT and by position: anything else that ticks, removes, moves or edits that set
+ * first cancels it, unlogged. In memory only — never in the resume snapshot, so a cold
+ * relaunch mid-hold comes back with no hold running (the set is still open).
+ */
+export interface ActiveHold {
+	session: WorkoutSession;
+	le: LoggedExercise;
+	set: LoggedSet;
+	ex: number;
+	setIndex: number;
+	/** the set's Hold cell when the hold began: a change to it is an edit, and cancels */
+	planned: number | undefined;
+	/** what to buzz at, seconds; 0 = no target (it just counts) */
+	targetSec: number;
+	startedAtMs: number;
+	/** the target has been reached (and buzzed for, or handed to the OS alert) */
+	reached: boolean;
+}
+
+/** Everything Skip changed, for Undo (skipRestUndoable / undoSkipRest). */
+interface SkipUndo {
+	token: number;
+	atMs: number;
+	session: WorkoutSession;
+	set: LoggedSet | null;
+	ex: number;
+	setIndex: number;
+	hadTaken: boolean;
+	taken: number | undefined;
+	rest: {
+		restForSet: { ex: number; set: number };
+		restSeedSec: number;
+		restRunning: boolean;
+		restStartedAtMs: number;
+		restAccumSec: number;
+		restHapticFired: boolean;
+	};
+}
+
 class WorkoutStore {
 	session = $state<WorkoutSession | null>(null);
 	meta = $state<Exercise[]>([]); // parallel to session.exercises
@@ -171,6 +215,16 @@ class WorkoutStore {
 	private interval: ReturnType<typeof setInterval> | null = null;
 	/** When the rest-over alert handed to the OS goes off, ms (0 = none handed off). */
 	private restAlertAtMs = 0;
+
+	/** The timed hold running, if any (see ActiveHold). .raw: it holds the store's own
+	 *  row objects, which must compare as themselves. */
+	hold = $state.raw<ActiveHold | null>(null);
+	/** When the hold-target alert handed to the OS goes off, ms (0 = none handed off). */
+	private holdAlertAtMs = 0;
+	/** Skip's Undo, for UNDO_WINDOW_MS after a skip from the status-column timer. */
+	private skipUndo = $state.raw<SkipUndo | null>(null);
+	private skipUndoTimer: ReturnType<typeof setTimeout> | null = null;
+	private undoSeq = 0;
 
 	constructor() {
 		if (typeof document !== 'undefined') {
@@ -263,6 +317,7 @@ class WorkoutStore {
 					haptic('heavy'); // rest hit zero — native buzz on iOS; on-screen cue everywhere
 				}
 			}
+			this.holdTick();
 		}, 1000);
 	}
 	private stopInterval() {
@@ -477,7 +532,11 @@ class WorkoutStore {
 		// (Only in the foreground. A Done tap on the Lock Screen relaunches a killed app
 		// IN THE BACKGROUND to run the intent, and this code runs there too: cancelling
 		// then would drop the alert that tap just scheduled.)
-		if (!this.outOfSight) this.dropRestAlert();
+		if (!this.outOfSight) {
+			this.dropRestAlert();
+			// a hold is never restored (ActiveHold): its alert, if the app was killed mid-hold, is stale
+			void cancelHoldTargetAlert();
+		}
 		// …and replay what was done from the Lock Screen BEFORE the Activity is re-synced
 		// to our state (reconcileLiveEvents ends with that sync).
 		void this.reconcileLiveEvents();
@@ -565,6 +624,7 @@ class WorkoutStore {
 	removeExercise(exIndex: number) {
 		const s = this.session;
 		if (!s || !s.exercises[exIndex]) return;
+		this.dropSkipUndo();
 		s.exercises.splice(exIndex, 1);
 		this.meta.splice(exIndex, 1);
 		this.plannedRest.splice(exIndex, 1);
@@ -589,6 +649,7 @@ class WorkoutStore {
 			this.activeEx = Math.max(0, s.exercises.length - 1);
 			this.activeSet = 0;
 		}
+		this.checkHold();
 		this.restLiveSync();
 	}
 
@@ -599,6 +660,7 @@ class WorkoutStore {
 		const s = this.session;
 		const le = s?.exercises[exIndex];
 		if (!s || !le) return;
+		this.dropSkipUndo();
 		const setCount = le.sets.length || 3;
 
 		this.meta[exIndex] = newEx;
@@ -627,6 +689,7 @@ class WorkoutStore {
 			this.restHapticFired = false;
 		}
 		this.setActiveToFirstIncomplete();
+		this.checkHold();
 		this.restLiveSync();
 		void this.hydrateSuggestionFor(newEx, s.exercises[exIndex]);
 	}
@@ -776,7 +839,11 @@ class WorkoutStore {
 	markWarmup(exIndex: number, setIndex: number, on: boolean) {
 		const set = this.session?.exercises[exIndex]?.sets[setIndex];
 		if (!set) return;
+		this.dropSkipUndo();
 		setWarmup(set, on);
+		// a warm-up with a working set done after it is skipped (setKind isSkippedWarmup):
+		// the pointer moves off it, as it does off a ticked set
+		this.setActiveToFirstIncomplete();
 		this.restLiveSync(); // its name on the Lock Screen changed ("warm-up 1" / "set 1/3")
 	}
 
@@ -805,6 +872,7 @@ class WorkoutStore {
 		if (neighborIndex < 0 || neighborIndex >= s.exercises.length) return;
 		const other = this.groupBounds(neighborIndex);
 		const [top, bottom] = dir === -1 ? [other, own] : [own, other];
+		this.dropSkipUndo();
 		// remap the rest pointer by object identity — index math across two moving
 		// blocks is exactly the kind of arithmetic that grows off-by-ones
 		const restLe = this.restForSet ? s.exercises[this.restForSet.ex] : null;
@@ -820,12 +888,14 @@ class WorkoutStore {
 			this.restForSet = { ...this.restForSet, ex: s.exercises.indexOf(restLe) };
 		}
 		this.setActiveToFirstIncomplete();
+		this.checkHold(); // a hold remembers its set's position too
 		this.restLiveSync();
 	}
 
 	addSet(exIndex: number) {
 		const le = this.session?.exercises[exIndex];
 		if (!le) return;
+		this.dropSkipUndo();
 		// Copy the numbers of the last WORKING set: "one more set" after a warm-up ladder
 		// means one more at the working weight, and the new set is a working set (no kind).
 		const last = lastWorkOrAny(le.sets);
@@ -857,6 +927,7 @@ class WorkoutStore {
 	removeSetAt(exIndex: number, setIndex: number) {
 		const le = this.session?.exercises[exIndex];
 		if (!le || le.sets.length <= 1 || !le.sets[setIndex]) return;
+		this.dropSkipUndo();
 		le.sets.splice(setIndex, 1);
 		le.sets.forEach((set, i) => (set.index = i));
 		this.plannedRest[exIndex]?.splice(setIndex, 1);
@@ -881,12 +952,14 @@ class WorkoutStore {
 		if (this.activeEx === exIndex && this.activeSet >= le.sets.length) {
 			this.activeSet = Math.max(0, le.sets.length - 1);
 		}
+		this.checkHold();
 		this.restLiveSync();
 	}
 
 	toggleSet(exIndex: number, setIndex: number) {
 		const set = this.session?.exercises[exIndex]?.sets[setIndex];
 		if (!set) return;
+		this.dropSkipUndo(); // a tick or an untick: Skip's Undo is over
 		if (set.completed) {
 			set.completed = false;
 			// If we were resting "for" this set, stop the timer — otherwise the active
@@ -902,12 +975,14 @@ class WorkoutStore {
 				this.restHapticFired = false;
 			}
 			this.setActiveToFirstIncomplete();
+			this.checkHold();
 			this.restLiveSync();
 			return;
 		}
 		haptic('medium'); // tactile confirm of a logged set
 		this.dropRestAlert(); // clear any pending alert from the rest we just ended
 		this.completeSetAt(exIndex, setIndex, Date.now());
+		this.checkHold(); // ticking the held set by hand ends its hold, unlogged
 		this.restLiveSync();
 	}
 
@@ -1102,6 +1177,7 @@ class WorkoutStore {
 		this.restLiveSync();
 	}
 	skipRest() {
+		this.dropSkipUndo();
 		if (this.restForSet) {
 			const prev = this.session?.exercises[this.restForSet.ex]?.sets[this.restForSet.set];
 			// not a rest gone stale: Skip is the obvious way to clear the overage left by hours
@@ -1117,6 +1193,200 @@ class WorkoutStore {
 		this.restForSet = null;
 		this.restHapticFired = false;
 		this.restLiveSync();
+	}
+
+	/**
+	 * Skip the rest, keeping what it changed for an Undo (the status-column timer's Skip,
+	 * which sits where a thumb can catch it by mistake). Returns the token Undo must hand
+	 * back, or null when there was no rest. The Undo lapses after UNDO_WINDOW_MS, and at
+	 * once on anything else that changes the workout (dropSkipUndo's callers).
+	 */
+	skipRestUndoable(): number | null {
+		const s = this.session;
+		const rf = this.restForSet;
+		if (!s || !rf) return null;
+		const set = s.exercises[rf.ex]?.sets[rf.set] ?? null;
+		const undo: SkipUndo = {
+			token: ++this.undoSeq,
+			atMs: Date.now(),
+			session: s,
+			set,
+			ex: rf.ex,
+			setIndex: rf.set,
+			// skipRest stamps restTakenSec on that set: put back its value, or its absence
+			hadTaken: set ? 'restTakenSec' in set : false,
+			taken: set?.restTakenSec,
+			rest: {
+				restForSet: { ...rf },
+				restSeedSec: this.restSeedSec,
+				restRunning: this.restRunning,
+				restStartedAtMs: this.restStartedAtMs,
+				restAccumSec: this.restAccumSec,
+				restHapticFired: this.restHapticFired
+			}
+		};
+		this.skipRest();
+		this.skipUndo = undo;
+		this.skipUndoTimer = setTimeout(() => {
+			if (this.skipUndo?.token === undo.token) this.dropSkipUndo();
+		}, UNDO_WINDOW_MS);
+		return undo.token;
+	}
+
+	/** The token of the Skip that can still be undone, or null. */
+	get skipUndoToken(): number | null {
+		return this.skipUndo?.token ?? null;
+	}
+
+	/**
+	 * Put the skipped rest back exactly as it was — its set, seed, start, banked time,
+	 * pause and buzz, and the rest stamped on its set — and tell the Lock Screen and the
+	 * rest alert. The rest keeps wall-clock time: restoring its original start is right,
+	 * the seconds since the skip were rest too. Refuses (false) once anything else has
+	 * changed: a tick, another rest, a Lock Screen replay, the set gone or moved, Finish,
+	 * another workout, or the window over.
+	 */
+	undoSkipRest(token: number): boolean {
+		const u = this.skipUndo;
+		if (!u || u.token !== token) return false;
+		this.dropSkipUndo();
+		if (Date.now() - u.atMs > UNDO_WINDOW_MS) return false;
+		const s = this.session;
+		if (!s || s !== u.session) return false;
+		if (this.restForSet != null || this.hold != null) return false;
+		const set = s.exercises[u.ex]?.sets[u.setIndex] ?? null;
+		if (set !== u.set) return false;
+		if (set) {
+			if (!set.completed) return false;
+			if (u.hadTaken) set.restTakenSec = u.taken;
+			else delete set.restTakenSec;
+		}
+		this.restForSet = { ...u.rest.restForSet };
+		this.restSeedSec = u.rest.restSeedSec;
+		this.restRunning = u.rest.restRunning;
+		this.restStartedAtMs = u.rest.restStartedAtMs;
+		this.restAccumSec = u.rest.restAccumSec;
+		this.restHapticFired = u.rest.restHapticFired;
+		this.nowMs = Date.now();
+		this.syncRestEndAlert();
+		this.restLiveSync();
+		return true;
+	}
+
+	private dropSkipUndo() {
+		if (this.skipUndoTimer) clearTimeout(this.skipUndoTimer);
+		this.skipUndoTimer = null;
+		if (this.skipUndo) this.skipUndo = null;
+	}
+
+	/**
+	 * Start timing a hold on an OPEN set of a time-hold exercise (the status-column
+	 * timer's Start). Not while a rest or another hold runs. Changes no data: only Stop
+	 * writes, and only through the set's Hold cell and the normal tick.
+	 */
+	startHold(exIndex: number, setIndex: number): boolean {
+		const s = this.session;
+		if (!s || this.hold || this.restForSet) return false;
+		const le = s.exercises[exIndex];
+		const set = le?.sets[setIndex];
+		const ex = this.meta[exIndex];
+		if (!le || !set || set.completed || !isHoldExercise(ex)) return false;
+		this.dropSkipUndo();
+		const now = Date.now();
+		this.hold = { session: s, le, set, ex: exIndex, setIndex, planned: set.durationSec, targetSec: holdTargetSec(set, ex), startedAtMs: now, reached: false };
+		this.nowMs = now;
+		this.ensureInterval();
+		return true;
+	}
+
+	/** Whole seconds held so far (what Stop would log). */
+	get holdElapsedSec(): number {
+		return this.hold ? heldSeconds(this.hold.startedAtMs, this.nowMs) : 0;
+	}
+
+	/**
+	 * Stop the hold and log it: the seconds actually held go into the set's Hold cell —
+	 * the same field a typed edit writes, so the normal snapshot persists it — and the set
+	 * is ticked through toggleSet (its haptic, its rest, the Lock Screen). Nothing is
+	 * logged if the set was ticked, removed, moved or edited meanwhile. Returns the
+	 * seconds written (null: nothing was), read from ONE clock reading that also moves
+	 * nowMs — so what is announced, what the digits last said and what is stored agree.
+	 */
+	stopHold(): number | null {
+		const h = this.hold;
+		if (!h) return null;
+		if (!this.holdStillValid(h)) {
+			this.cancelHold();
+			return null;
+		}
+		const now = Date.now();
+		this.nowMs = now;
+		const held = heldSeconds(h.startedAtMs, now);
+		this.hold = null;
+		this.dropHoldAlert();
+		h.set.durationSec = held;
+		this.toggleSet(h.ex, h.setIndex);
+		return held;
+	}
+
+	/** Throw the running hold away: nothing is written. */
+	cancelHold() {
+		if (!this.hold) return;
+		this.hold = null;
+		this.dropHoldAlert();
+	}
+
+	private holdStillValid(h: ActiveHold): boolean {
+		const s = this.session;
+		if (!s || s !== h.session) return false;
+		if (s.exercises[h.ex] !== h.le) return false;
+		if (h.le.sets[h.setIndex] !== h.set) return false;
+		if (h.set.completed) return false;
+		if (h.set.durationSec !== h.planned) return false;
+		return isHoldExercise(this.meta[h.ex]);
+	}
+
+	/** After anything that can tick, remove, move or edit sets: a hold whose set is no
+	 *  longer what it was ends, unlogged. */
+	private checkHold() {
+		if (this.hold && !this.holdStillValid(this.hold)) this.cancelHold();
+	}
+
+	/** Every second while a hold runs: drop it if its set changed; at the target, ONE
+	 *  heavy buzz — the rest-end setting, and not if the OS alert already went off. */
+	private holdTick() {
+		const h = this.hold;
+		if (!h) return;
+		if (!this.holdStillValid(h)) {
+			this.cancelHold();
+			return;
+		}
+		if (h.reached || h.targetSec <= 0) return;
+		if ((this.nowMs - h.startedAtMs) / 1000 < h.targetSec) return;
+		this.hold = { ...h, reached: true };
+		if (this.holdAlertAtMs > 0) return; // handed to the OS: its alert was the buzz
+		if (settings.current.hapticAtRestEnd) haptic('heavy');
+	}
+
+	/** The hold-target alert, like the rest's: scheduled while out of sight, else dropped
+	 *  — and coming back after it went off counts as reached (no second buzz). */
+	private syncHoldAlert() {
+		const h = this.hold;
+		if (this.outOfSight && h && h.targetSec > 0 && !h.reached) {
+			const at = h.startedAtMs + h.targetSec * 1000;
+			if (at > Date.now()) {
+				void scheduleHoldTargetAlert(at, this.meta[h.ex]?.name);
+				this.holdAlertAtMs = at;
+				return;
+			}
+		}
+		if (h && this.holdAlertAtMs > 0 && this.holdAlertAtMs <= Date.now()) this.hold = { ...h, reached: true };
+		this.dropHoldAlert();
+	}
+	private dropHoldAlert() {
+		if (this.holdAlertAtMs === 0) return;
+		this.holdAlertAtMs = 0;
+		void cancelHoldTargetAlert();
 	}
 
 	private resetTimerState() {
@@ -1176,6 +1446,7 @@ class WorkoutStore {
 	applyLiveEvents(events: readonly WorkoutLiveEvent[]) {
 		const s = this.session;
 		if (!s) return;
+		if (events.length) this.dropSkipUndo(); // a replay changes the rest under an Undo
 		// Whether the rest a +30 s or Skip refers to is the one running here. A Done that
 		// is dropped started a rest only on the Lock Screen; what follows it belongs to
 		// that rest, and stretching or ending this one with it would be wrong.
@@ -1226,6 +1497,7 @@ class WorkoutStore {
 		this.nowMs = Date.now();
 		// A rest that ran out while away already had its alert from the OS: no second buzz.
 		this.restHapticFired = this.restForSet != null && this.restElapsedSec >= this.restSeedSec;
+		this.checkHold(); // a Done on the Lock Screen for the held set ends the hold, unlogged
 	}
 
 	/** Take the Lock Screen's events, replay them, and hand it the workout as it now stands. */
@@ -1257,13 +1529,16 @@ class WorkoutStore {
 		if (!this.outOfSight) {
 			this.nowMs = Date.now();
 			this.syncRestEndAlert(); // back in-app — the on-screen + haptic cue takes over
+			this.syncHoldAlert();
 			reacquireWakeLock();
 			// replay whatever was done from the Lock Screen while away (sets logged, +30 s, skip)
 			void this.reconcileLiveEvents();
 		} else {
 			// backgrounded mid-rest: hand the rest-over alert to the OS so it still
-			// fires (sound + system buzz) while the app is suspended/locked
+			// fires (sound + system buzz) while the app is suspended/locked — and a timed
+			// hold's target the same way
 			this.syncRestEndAlert();
+			this.syncHoldAlert();
 			// Going out of sight is when the Lock Screen takes over. Hand it the rest of the
 			// workout as it stands NOW: a weight typed a moment ago changed a set's target
 			// without going through any method that syncs.
@@ -1331,6 +1606,8 @@ class WorkoutStore {
 	async finish(endedAtMs?: number): Promise<FinishResult> {
 		const s = this.session;
 		if (!s) return { status: 'empty' };
+		this.dropSkipUndo();
+		this.cancelHold();
 		const startMs = Date.parse(s.startedAt);
 		const endMs = endedAtMs != null && Number.isFinite(endedAtMs) ? Math.max(endedAtMs, startMs) : Date.now();
 		// Build the finished record on a SNAPSHOT — never mutate the live $state session
@@ -1373,6 +1650,8 @@ class WorkoutStore {
 	cancel() {
 		this.stopInterval();
 		allowSleep();
+		this.dropSkipUndo();
+		this.cancelHold();
 		this.dropRestAlert();
 		endWorkoutLiveActivity();
 		this.session = null;

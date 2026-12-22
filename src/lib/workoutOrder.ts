@@ -7,7 +7,7 @@
 //    front (`upcomingSets`), computed by replaying this same function — the two can
 //    never disagree about which set a tap logs.
 import type { Exercise, LoggedExercise, LoggedSet, TemplateExercise } from '$lib/types';
-import { isWarmup, setNames, type SetKind } from '$lib/setKind';
+import { isSkippedWarmup, isWarmup, setNames, type SetKind } from '$lib/setKind';
 import { nextOpenSet, plannedSetLabel } from '$lib/workoutNow';
 
 /** Exercises in order, a superset being a run of them sharing a groupId. A workout's
@@ -138,6 +138,8 @@ export function continuesRound(
  * with the other member's working sets and left its real sets to be done alone at the
  * end. So in a group every member's warm-ups come first (member by member), then the
  * rounds. A lone exercise simply runs top to bottom, warm-ups wherever they sit.
+ * A warm-up that a later working set of its exercise has gone past is SKIPPED, in
+ * either kind of block (`isSkippedWarmup`): it is never "next" again.
  *
  * `isDone` lets a caller pretend some sets are already logged (see upcomingSets).
  */
@@ -151,7 +153,9 @@ export function firstIncomplete(
 		const rows: number[][] = [];
 		for (let g = start; g <= end; g++) {
 			const sets = exercises[g].sets;
-			const all = sets.map((_, r) => r);
+			// a warm-up passed over for the working weight is not to do (setKind.ts)
+			const skipped = (r: number) => isSkippedWarmup(sets, r, (set, row) => isDone(set, g, row));
+			const all = sets.map((_, r) => r).filter((r) => !skipped(r));
 			if (start === end) {
 				rows.push(all);
 				continue;

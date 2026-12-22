@@ -11,7 +11,14 @@ const h = vi.hoisted(() => {
 	const template: { value: unknown } = { value: undefined };
 	const lastSession: { value: unknown } = { value: undefined };
 	const upsertError: { value: Error | null } = { value: null };
-	const calls = { cancelRestEndAlert: 0, haptics: 0, scheduled: [] as { atMs: number; label?: string }[] };
+	const calls = {
+		cancelRestEndAlert: 0,
+		haptics: 0,
+		mediumHaptics: 0,
+		scheduled: [] as { atMs: number; label?: string }[],
+		holdScheduled: [] as { atMs: number; label?: string }[],
+		holdCancels: 0
+	};
 	// what the Lock Screen did while the app was away, and what the app last told it
 	const pendingEvents: { value: unknown[] } = { value: [] };
 	const liveSyncs: unknown[] = [];
@@ -46,6 +53,13 @@ vi.mock('$lib/stores/settings.svelte', () => ({ settings: h.settings }));
 vi.mock('$lib/native', () => ({
 	haptic: async (kind?: string) => {
 		if (kind === 'heavy') h.calls.haptics++; // the rest-over buzz (taps use lighter ones)
+		if (kind === 'medium') h.calls.mediumHaptics++; // a logged set
+	},
+	scheduleHoldTargetAlert: async (atMs: number, label?: string) => {
+		h.calls.holdScheduled.push({ atMs, label });
+	},
+	cancelHoldTargetAlert: async () => {
+		h.calls.holdCancels++;
 	},
 	isNative: false,
 	keepAwake: async () => {},
@@ -72,6 +86,8 @@ vi.mock('$lib/native', () => ({
 }));
 
 import { workout } from '$lib/stores/workout.svelte';
+import { nextOpenSet } from '$lib/workoutNow';
+import { isSkippedWarmup } from '$lib/setKind';
 
 const RESUME_KEY = 'buffy:activeWorkout';
 const BASE = new Date('2026-06-12T10:00:00Z').getTime();
@@ -176,7 +192,10 @@ beforeEach(() => {
 	h.upsertError.value = null;
 	h.calls.cancelRestEndAlert = 0;
 	h.calls.haptics = 0;
+	h.calls.mediumHaptics = 0;
 	h.calls.scheduled.length = 0;
+	h.calls.holdScheduled.length = 0;
+	h.calls.holdCancels = 0;
 	h.pendingEvents.value = [];
 	h.liveSyncs.length = 0;
 	h.liveEnds.count = 0;
@@ -1576,6 +1595,26 @@ describe('warm-up sets', () => {
 		expect(saved.exercises[0].sets.map((s) => s.kind)).toEqual(['warmup', undefined]);
 	});
 
+	it('marking a set as a warm-up after a later working set is done moves the pointer off it', async () => {
+		h.template.value = { ...ramped, exercises: [{ exerciseId: 'bench', plannedSets: [0, 1, 2].map(() => ({ targetWeight: 80, targetReps: 8 })) }] };
+		await workout.startFromTemplate('tpl-1');
+		workout.toggleSet(0, 1);
+		expect(workout.activeSet).toBe(0); // row 1 is still the first open set
+		workout.markWarmup(0, 0, true); // now a skipped warm-up: set 2 done after it
+		expect(workout.activeSet).toBe(2);
+		expect(nextOpenSet(workout.session!.exercises, workout.activeEx, workout.activeSet)).toEqual({ ex: 0, set: 2 });
+	});
+
+	it('the last open set left is a skipped warm-up: nothing is next, and the pointed row is that skipped warm-up', async () => {
+		h.template.value = { ...ramped, exercises: [{ exerciseId: 'bench', plannedSets: [{ targetWeight: 40, targetReps: 8, kind: 'warmup' }, { targetWeight: 80, targetReps: 8 }] }] };
+		await workout.startFromTemplate('tpl-1');
+		expect(workout.activeSet).toBe(0); // on the warm-up
+		workout.toggleSet(0, 1); // the top set first
+		expect(nextOpenSet(workout.session!.exercises, workout.activeEx, workout.activeSet)).toBeNull();
+		// the pointer has nowhere to go, so the row highlight must ask isSkippedWarmup (+page.svelte)
+		expect(isSkippedWarmup(rows(), workout.activeSet)).toBe(true);
+	});
+
 	it('"one more set" copies the last WORKING set and is a working set', async () => {
 		h.template.value = { ...ramped, exercises: [{ exerciseId: 'bench', plannedSets: [{ targetWeight: 80, targetReps: 8 }, { targetWeight: 30, targetReps: 12, kind: 'warmup' }] }] };
 		await workout.startFromTemplate('tpl-1');
@@ -1985,5 +2024,328 @@ describe('starting before the layout has restored', () => {
 		expect(await fresh.startFromTemplate('tpl-1')).toEqual({ ok: false, reason: 'in-progress' });
 		expect(fresh.session?.title).toBe('Push Day');
 		fresh.cancel();
+	});
+});
+
+describe('Skip with Undo (the status-column timer)', () => {
+	/** A quick log with the press (60 s rest), its first set ticked: resting. */
+	function resting() {
+		workout.startAdhoc();
+		workout.addExercise(press);
+		workout.toggleSet(0, 0);
+	}
+	const restState = () => ({
+		restForSet: workout.restForSet ? { ...workout.restForSet } : null,
+		restSeedSec: workout.restSeedSec,
+		restRunning: workout.restRunning,
+		restStartedAtMs: workout.restStartedAtMs,
+		restAccumSec: workout.restAccumSec
+	});
+	const set0 = () => workout.session!.exercises[0].sets[0];
+
+	it('puts the rest back exactly, its start included — and the set loses the rest Skip stamped', () => {
+		resting();
+		jumpClock(20);
+		const before = restState();
+		expect('restTakenSec' in set0()).toBe(false);
+		const token = workout.skipRestUndoable();
+		expect(token).not.toBeNull();
+		expect(workout.restForSet).toBeNull();
+		expect(set0().restTakenSec).toBe(20);
+		expect(workout.skipUndoToken).toBe(token);
+		h.liveSyncs.length = 0;
+		jumpClock(2);
+		expect(workout.undoSkipRest(token!)).toBe(true);
+		expect(restState()).toEqual(before);
+		expect('restTakenSec' in set0()).toBe(false); // absent again, not undefined
+		// wall-clock: the two seconds since the skip were rest too
+		expect(Math.round(workout.restElapsedSec)).toBe(22);
+		// the Lock Screen shows the rest again
+		expect((h.liveSyncs[h.liveSyncs.length - 1] as { resting: boolean }).resting).toBe(true);
+		expect(workout.skipUndoToken).toBeNull();
+	});
+	it('restores a rest the set already carried (a value, not its absence)', () => {
+		resting();
+		set0().restTakenSec = 33;
+		jumpClock(20);
+		const token = workout.skipRestUndoable()!;
+		expect(set0().restTakenSec).toBe(20);
+		expect(workout.undoSkipRest(token)).toBe(true);
+		expect(set0().restTakenSec).toBe(33);
+	});
+	it('restores a paused rest paused, with its banked time', () => {
+		resting();
+		jumpClock(10);
+		workout.togglePause();
+		jumpClock(30);
+		const before = restState();
+		const token = workout.skipRestUndoable()!;
+		expect(workout.undoSkipRest(token)).toBe(true);
+		expect(restState()).toEqual(before);
+		expect(workout.restRunning).toBe(false);
+		expect(Math.round(workout.restRemaining)).toBe(50);
+	});
+	it('restores a rest that ran over without buzzing for it a second time', () => {
+		h.settings.current.hapticAtRestEnd = true;
+		resting();
+		vi.advanceTimersByTime(65_000);
+		expect(h.calls.haptics).toBe(1);
+		const token = workout.skipRestUndoable()!;
+		expect(workout.undoSkipRest(token)).toBe(true);
+		expect(workout.restOver).toBe(true);
+		vi.advanceTimersByTime(3_000);
+		expect(h.calls.haptics).toBe(1);
+	});
+	it('refuses after a tick or an untick', () => {
+		resting();
+		let token = workout.skipRestUndoable()!;
+		workout.toggleSet(0, 1);
+		expect(workout.skipUndoToken).toBeNull();
+		workout.toggleSet(0, 1); // untick: no rest running again, and still no Undo
+		expect(workout.undoSkipRest(token)).toBe(false);
+		workout.cancel();
+		resting();
+		token = workout.skipRestUndoable()!;
+		workout.toggleSet(0, 0); // untick the set the rest was for
+		expect(workout.undoSkipRest(token)).toBe(false);
+		expect(workout.restForSet).toBeNull();
+	});
+	it('refuses once another rest has started', () => {
+		resting();
+		const token = workout.skipRestUndoable()!;
+		workout.toggleSet(0, 1); // a new rest
+		expect(workout.restForSet).toEqual({ ex: 0, set: 1 });
+		expect(workout.undoSkipRest(token)).toBe(false);
+		expect(workout.restForSet).toEqual({ ex: 0, set: 1 }); // untouched
+	});
+	it('refuses after a Lock Screen replay', () => {
+		resting();
+		const token = workout.skipRestUndoable()!;
+		workout.applyLiveEvents([{ type: 'addRest', sessionId: workout.session!.id, atMs: Date.now(), endTimeMs: Date.now() + 30_000 }]);
+		expect(workout.undoSkipRest(token)).toBe(false);
+		expect(workout.restForSet).toBeNull();
+	});
+	it('refuses when the set or its exercise is gone', () => {
+		resting();
+		let token = workout.skipRestUndoable()!;
+		workout.removeSetAt(0, 0);
+		expect(workout.undoSkipRest(token)).toBe(false);
+		workout.cancel();
+		resting();
+		token = workout.skipRestUndoable()!;
+		workout.removeExercise(0);
+		expect(workout.undoSkipRest(token)).toBe(false);
+		expect(workout.restForSet).toBeNull();
+		// a set removed ABOVE it: another logged set now sits at its row — still refused
+		workout.cancel();
+		workout.startAdhoc();
+		workout.addExercise(press);
+		workout.toggleSet(0, 2);
+		workout.toggleSet(0, 1); // resting after set 2 (row 1)
+		token = workout.skipRestUndoable()!;
+		workout.removeSetAt(0, 0); // row 1 is now the logged set 3
+		expect(workout.session!.exercises[0].sets[1].completed).toBe(true);
+		expect(workout.undoSkipRest(token)).toBe(false);
+		expect(workout.restForSet).toBeNull();
+	});
+	it('lapses after 5 s — even if the timeout never ran — and on Finish', async () => {
+		resting();
+		let token = workout.skipRestUndoable()!;
+		vi.advanceTimersByTime(4_900);
+		expect(workout.skipUndoToken).toBe(token);
+		vi.advanceTimersByTime(200);
+		expect(workout.skipUndoToken).toBeNull();
+		expect(workout.undoSkipRest(token)).toBe(false);
+		// the page was suspended: the clock moved, the timeout did not run
+		workout.toggleSet(0, 1);
+		token = workout.skipRestUndoable()!;
+		vi.setSystemTime(Date.now() + 6_000);
+		expect(workout.undoSkipRest(token)).toBe(false);
+		expect(workout.restForSet).toBeNull();
+		// Finish
+		workout.toggleSet(0, 2);
+		token = workout.skipRestUndoable()!;
+		await workout.finish();
+		expect(workout.session).toBeNull();
+		expect(workout.undoSkipRest(token)).toBe(false);
+		// and a token from another skip never works
+		resting();
+		token = workout.skipRestUndoable()!;
+		expect(workout.undoSkipRest(token + 1)).toBe(false);
+	});
+});
+
+describe('timed holds (the status-column timer)', () => {
+	const plank: Exercise = {
+		id: 'plank',
+		name: 'Plank',
+		equipment: 'bodyweight',
+		primaryMuscles: ['Abs'],
+		secondaryMuscles: [],
+		trackingType: 'time_hold',
+		loadType: 'bodyweight',
+		defaultRestSec: 60
+	};
+	/** A quick log with a plank (3 sets, 45 s each) and the press. */
+	async function holds() {
+		workout.startAdhoc();
+		workout.addExercise(plank);
+		workout.addExercise(press);
+		await flush();
+		for (const set of workout.session!.exercises[0].sets) set.durationSec = 45;
+	}
+	const plankSets = () => workout.session!.exercises[0].sets;
+
+	it('Stop writes the seconds actually held, ticks that set and starts its rest', async () => {
+		await holds();
+		expect(workout.startHold(0, 1)).toBe(true);
+		expect(workout.hold).toMatchObject({ ex: 0, setIndex: 1, targetSec: 45 });
+		vi.advanceTimersByTime(47_400);
+		expect(workout.holdElapsedSec).toBe(47);
+		h.liveSyncs.length = 0;
+		expect(workout.stopHold()).toBe(47);
+		expect(plankSets()[1]).toMatchObject({ completed: true, durationSec: 47 });
+		expect(plankSets()[0]).toMatchObject({ completed: false, durationSec: 45 });
+		expect(workout.restForSet).toEqual({ ex: 0, set: 1 });
+		expect(workout.restRunning).toBe(true);
+		expect(workout.restSeedSec).toBe(60);
+		expect(h.calls.mediumHaptics).toBe(1); // the tick's own haptic
+		expect(workout.hold).toBeNull();
+		expect((h.liveSyncs[h.liveSyncs.length - 1] as { resting: boolean }).resting).toBe(true);
+	});
+	it('Stop returns the very seconds it wrote, whatever the 1 Hz tick\'s phase', async () => {
+		await holds();
+		vi.advanceTimersByTime(600); // the session's interval now ticks 0.6 s into each second
+		expect(workout.startHold(0, 0)).toBe(true);
+		vi.advanceTimersByTime(47_500); // the last tick was at +47.4 s into the hold
+		vi.setSystemTime(Date.now() + 500); // Stop lands at +48.0 s, before the next tick
+		expect(workout.holdElapsedSec).toBe(47); // what the digits said a moment ago
+		const said = workout.stopHold();
+		expect(said).toBe(48);
+		expect(plankSets()[0].durationSec).toBe(said);
+		expect(workout.holdElapsedSec).toBe(0);
+	});
+	it('Cancel changes nothing', async () => {
+		await holds();
+		const before = JSON.stringify(workout.session);
+		workout.startHold(0, 0);
+		vi.advanceTimersByTime(10_000);
+		workout.cancelHold();
+		expect(workout.hold).toBeNull();
+		expect(JSON.stringify(workout.session)).toBe(before);
+		expect(workout.restForSet).toBeNull();
+		expect(workout.stopHold()).toBeNull(); // nothing to stop
+	});
+	it('ends unlogged when its set is ticked by hand or from the Lock Screen', async () => {
+		await holds();
+		workout.startHold(0, 0);
+		workout.toggleSet(0, 0);
+		expect(workout.hold).toBeNull();
+		expect(plankSets()[0].durationSec).toBe(45); // the typed target, not a timed one
+		workout.toggleSet(0, 0); // untick
+		workout.startHold(0, 1);
+		workout.applyLiveEvents([{ type: 'done', sessionId: workout.session!.id, ex: 0, set: 1, atMs: Date.now() }]);
+		expect(workout.hold).toBeNull();
+		expect(plankSets()[1].durationSec).toBe(45);
+	});
+	it('ends unlogged when its set is removed, moved, or its Hold cell edited', async () => {
+		await holds();
+		workout.startHold(0, 2);
+		workout.removeSetAt(0, 0); // set 3 is now at row 1: not where the hold left it
+		expect(workout.hold).toBeNull();
+		workout.startHold(0, 1);
+		workout.moveExercise(0, 1);
+		expect(workout.hold).toBeNull();
+		workout.moveExercise(1, -1);
+		workout.startHold(0, 0);
+		plankSets()[0].durationSec = 30; // typed while it ran
+		vi.advanceTimersByTime(1_000);
+		expect(workout.hold).toBeNull();
+		expect(workout.stopHold()).toBeNull();
+		expect(plankSets()[0].completed).toBe(false);
+	});
+	it('ticking a different set does not end it', async () => {
+		await holds();
+		workout.startHold(0, 0);
+		workout.toggleSet(1, 0);
+		expect(workout.hold).not.toBeNull();
+	});
+	it('buzzes once at the target, with the rest-end setting; counting goes on', async () => {
+		h.settings.current.hapticAtRestEnd = true;
+		await holds();
+		workout.startHold(0, 0);
+		vi.advanceTimersByTime(44_000);
+		expect(h.calls.haptics).toBe(0);
+		vi.advanceTimersByTime(2_000);
+		expect(h.calls.haptics).toBe(1);
+		expect(workout.hold?.reached).toBe(true);
+		vi.advanceTimersByTime(30_000);
+		expect(h.calls.haptics).toBe(1);
+		expect(workout.holdElapsedSec).toBe(76);
+		workout.cancelHold();
+		h.settings.current.hapticAtRestEnd = false;
+		workout.startHold(0, 0);
+		vi.advanceTimersByTime(50_000);
+		expect(h.calls.haptics).toBe(1); // off: no buzz
+	});
+	it('is refused during a rest, on a lift, on a logged set, or with one already running', async () => {
+		await holds();
+		expect(workout.startHold(1, 0)).toBe(false); // the press
+		workout.toggleSet(0, 0);
+		expect(workout.startHold(0, 1)).toBe(false); // resting
+		workout.skipRest();
+		expect(workout.startHold(0, 0)).toBe(false); // logged
+		expect(workout.startHold(0, 1)).toBe(true);
+		expect(workout.startHold(0, 2)).toBe(false); // one at a time
+	});
+	describe('out of sight', () => {
+		function setVisible(visible: boolean) {
+			vi.stubGlobal('document', { visibilityState: visible ? 'visible' : 'hidden', addEventListener: () => {} });
+		}
+		afterEach(() => vi.unstubAllGlobals());
+		it('hands the target to an OS alert, and does not buzz again on the way back', async () => {
+			h.settings.current.hapticAtRestEnd = true;
+			await holds();
+			workout.startHold(0, 0);
+			const started = Date.now();
+			vi.advanceTimersByTime(10_000);
+			setVisible(false);
+			workout.visibilityChanged();
+			expect(h.calls.holdScheduled).toEqual([{ atMs: started + 45_000, label: 'Plank' }]);
+			jumpClock(60); // locked: the alert went off
+			setVisible(true);
+			vi.advanceTimersByTime(1_000); // the resumed timer can tick first
+			workout.visibilityChanged();
+			vi.advanceTimersByTime(3_000);
+			expect(h.calls.haptics).toBe(0);
+			expect(h.calls.holdCancels).toBe(1);
+			expect(workout.hold?.reached).toBe(true);
+		});
+		it('…and the event first (no tick before visibilitychange): still no second buzz', async () => {
+			h.settings.current.hapticAtRestEnd = true;
+			await holds();
+			workout.startHold(0, 0);
+			setVisible(false);
+			workout.visibilityChanged();
+			jumpClock(60); // locked: the alert went off
+			setVisible(true);
+			workout.visibilityChanged(); // before any tick
+			expect(workout.hold?.reached).toBe(true);
+			vi.advanceTimersByTime(3_000);
+			expect(h.calls.haptics).toBe(0);
+		});
+		it('back before the target: the alert is dropped and the app buzzes itself', async () => {
+			h.settings.current.hapticAtRestEnd = true;
+			await holds();
+			workout.startHold(0, 0);
+			setVisible(false);
+			workout.visibilityChanged();
+			jumpClock(20);
+			setVisible(true);
+			workout.visibilityChanged();
+			expect(h.calls.holdCancels).toBe(1);
+			vi.advanceTimersByTime(30_000);
+			expect(h.calls.haptics).toBe(1);
+		});
 	});
 });

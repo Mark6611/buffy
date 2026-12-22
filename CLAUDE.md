@@ -70,6 +70,10 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   difference worth a sync sheet.
 - The ladder (`warmupLadder`) is offered in the TEMPLATE editor only. Mid-workout a set
   can be marked, but not inserted.
+- A warm-up is SKIPPED once a working set after it in the same exercise is done
+  (`isSkippedWarmup`, setKind.ts): `firstIncomplete` (both branches), `nextOpenSet` and
+  `upcomingSets` step over it, so the row highlight, the Lock Screen's Done and the
+  status-column timer agree (a Done after skipped warm-ups used to log the warm-up).
 
 ## Gyms
 - A gym is a NAME on a template and on a session (`gym?: string`) — no gym table, no
@@ -257,6 +261,52 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
     next to a real Duo's status column: the 180pt line is from the user's screenshots.
   - Dark mode, when it lands: `.glass` is hard-coded white, and the current-section
     tint needs its own dark check, as Brew Log's did.
+- **The workout timer in the status column** (`WorkoutTimer.svelte`, rules in
+  `$lib/workoutTimer`, plain `.ts`): where the rail steps aside on /workout, the FOLDED
+  Duo's column carries a glass pill with the workout clock + set tally, the rest (+15,
+  Skip → Undo for 5 s, Resume when paused), and timed holds (Start / ✕ / ✓). It is NEVER
+  a link and never navigates — its read-out only scrolls the list (to the current set, or
+  the rest banner).
+  - Shown only when `statusRail.on`, the hinge reports `closed` (`<html data-hinge>`,
+    followed live by a MutationObserver — rules out the open display turned upright, Split
+    View, and the moment before the first hinge report), not the split (`watchSplit`,
+    live), no reference pane on screen (`isShown(paneEl)` via a ResizeObserver — that is
+    what rules out tabletop), a live session, and not finishing (`timerPillShown`). Hidden under `[data-typing]` /
+    `[data-kb]` like the rail; inert (and under the z 49+ scrims at z 40) while any sheet
+    or ConfirmSheet is up. Its own markup: `<section class="workout-timer"
+    aria-label="Timer">` — never a `<nav>`, never `.status-rail`, never "Sections" (gates
+    assert there is no Sections nav on /workout). `<html data-timer-pill>` (never
+    `data-rail-on`) hides the top bar's `.topbar-rest` digits only while the pill is the
+    thing showing the rest (`pillHasTheRest`: not under a sheet, not showing a hold).
+  - Double taps: the pill grows up from its bottom, so a tap that changes it puts a new
+    button under the finger (Start → Stop, Stop → Skip, Skip → Undo, Undo → Skip, Resume →
+    +15). A tap within 500 ms on the same spot as the pill tap before it is ignored
+    (`tapIgnored`); a change from anywhere else (a list tick, Undo running out) disarms
+    it. +15 never arms it (+15 twice is meant).
+  - Skip's Undo is `workout.skipRestUndoable()` / `undoSkipRest(token)`: restores the
+    exact pre-skip rest (and the `restTakenSec` Skip stamped, or its absence); every other
+    change (tick, rest, replay, remove/move, Finish…) calls `dropSkipUndo`. A new
+    mutating store method must too.
+  - A timed hold (`workout.hold`, `startHold` / `stopHold` / `cancelHold`) is IN MEMORY
+    ONLY — not in the resume snapshot, no Dexie/types change; a cold relaunch drops it.
+    It remembers its set by object AND position; anything else touching that set cancels
+    it unlogged (`checkHold`). Unfolding, a pane appearing, the hinge opening
+    (`holdPoseLost`) or leaving /workout cancels a running hold, unlogged — never on the
+    rail flag, which flickers while the folded Duo turns on its side. Stop writes the
+    floor of the seconds held into `set.durationSec` (what a Hold-cell edit writes) from
+    ONE clock reading that also moves `nowMs`, ticks via `toggleSet`, and returns that
+    number (null if nothing was written) — the announcement says exactly what was stored. Target
+    buzz: one `haptic('heavy')` under `hapticAtRestEnd`; out of sight it is a JS-scheduled
+    LocalNotification with its OWN id 1002 (`scheduleHoldTargetAlert`) — never 1001, which
+    Swift's RestEndAlert owns.
+  - Pinned by `verify-duo-layout.mjs` ("workout timer pill": present only on duo-outer and
+    duo-outer-side, absent unfolded/tabletop/turned/Split View/iPhone/column top or left; top ≥ 180 in every
+    state, bottom h − 42, centred, ≥ 24pt from the set table, 44pt buttons, hidden with a
+    field focused, under the confirm scrim + inert, opaque under Reduce Transparency, live
+    unfold — mutation-checked) and `e2e/workout-timer.spec.ts`. The scrim hit tests take
+    `inert` off for the measurement: Chromium skips inert nodes in `elementFromPoint`, and
+    iOS 15.0–15.4 has no inert, so the z-order is what they must prove. Never seen on a
+    real Duo.
 - Two buttons side by side in an action bar: use `.actionbar-pair` (a content-aware
   1.1 : 1.3 grid), never inline `flex:` ratios. A ratio from a zero basis starved the
   long label — "Auto-Progression" ran past its pill on every iPhone ≤402pt at large
@@ -377,7 +427,11 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
 - **Inputs** that hold up to five characters (a weight like 142.5, a rest like 02:00) are
   sized in `ch` (`input.inp[type=text]`, `.inp-kg`); weight fields carry
   `inputmode="decimal"`, reps `inputmode="numeric"` (type=number alone opens the small
-  punctuation keyboard on iOS).
+  punctuation keyboard on iOS). The workout's Rest, Hold and cardio Time cells are
+  `inputmode="numeric"` (no ":" key) with `enterkeyhint="done"`, and parse with
+  `parsePadTime` — digits are seconds ("90" = 1:30, "180" = 3:00), the same as
+  `parseMmss` in every other time field (one entry never means two things in one app);
+  it also reads a pasted "1.30" / "1,30". Incline and speed are `decimal`.
 - **Repository writes are counted** (`writeCount()` in `$lib/db`): Home paints its last
   read on return only when nothing was written since.
 - **Finish** asks about working sets left unticked in started exercises, and offers to

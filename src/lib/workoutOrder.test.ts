@@ -12,6 +12,8 @@ import {
 	upcomingSets
 } from '$lib/workoutOrder';
 import type { Exercise, LoggedExercise, LoggedSet } from '$lib/types';
+import { nextOpenSet } from '$lib/workoutNow';
+import { isSkippedWarmup } from '$lib/setKind';
 
 const S = (weight: number, reps = 8, completed = false): LoggedSet => ({ index: 0, completed, weight, reps });
 const W = (weight: number, reps = 8, completed = false): LoggedSet => ({ ...S(weight, reps, completed), kind: 'warmup' });
@@ -199,5 +201,59 @@ describe('upcomingSets', () => {
 	it('shows an open set with nothing filled in as just its place', () => {
 		const blank = [le('a', [{ index: 0, completed: false }])];
 		expect(upcomingSets(blank, meta, [[60]], 75, 0, 0)[0].detail).toBe('set 1/1');
+	});
+});
+
+describe('warm-ups skipped for the working weight', () => {
+	// going straight to the working weight skips the ramp-up: a warm-up with a working set
+	// AFTER it already done is never "next" again — for the pointer, the row highlight,
+	// the Lock Screen's Done, and the status-column timer alike
+	it('isSkippedWarmup: only an open warm-up with a later working set done', () => {
+		const sets = le('a', [W(40), W(55), S(80, 8, true), W(30), S(80)]).sets;
+		expect(sets.map((_, r) => isSkippedWarmup(sets, r))).toEqual([true, true, false, false, false]);
+		// a done warm-up is not skipped; nor one whose later working sets are all open
+		const open = le('a', [W(40, 8, true), W(55), S(80), S(80)]).sets;
+		expect(open.map((_, r) => isSkippedWarmup(open, r))).toEqual([false, false, false, false]);
+		// the caller's notion of done counts (the queue pretends listed sets are done)
+		expect(isSkippedWarmup(open, 1, (set, r) => set.completed || r === 3)).toBe(true);
+	});
+	it('a lone exercise: the pointer goes past the skipped warm-ups', () => {
+		const rows = [le('a', [W(40), W(55), S(80, 8, true), S(80)]), le('b', [S(40)])];
+		expect(firstIncomplete(rows)).toEqual({ ex: 0, set: 3 });
+		// a warm-up AFTER the done working set is not skipped by it
+		const late = [le('a', [S(80, 8, true), W(40), S(80)])];
+		expect(firstIncomplete(late)).toEqual({ ex: 0, set: 1 });
+	});
+	it('a superset: a member\'s skipped warm-ups are not done first', () => {
+		const rows = [le('a', [W(40), S(80, 8, true), S(80)], 'g'), le('b', [W(20), S(60), S(60)], 'g')];
+		// a's warm-up is skipped (its set 1 is done); b's is not — it still comes first
+		expect(firstIncomplete(rows)).toEqual({ ex: 1, set: 0 });
+		rows[1].sets[0].completed = true;
+		expect(firstIncomplete(rows)).toEqual({ ex: 1, set: 1 });
+		// b goes straight to its working set too: its warm-up is skipped, round 1 goes on
+		const skippedBoth = [le('a', [W(40), S(80, 8, true), S(80)], 'g'), le('b', [W(20), S(60, 8, true), S(60)], 'g')];
+		expect(firstIncomplete(skippedBoth)).toEqual({ ex: 0, set: 2 });
+	});
+	it('nextOpenSet: neither the pointer nor the fallback lands on a skipped warm-up', () => {
+		const rows = [le('a', [W(40), S(80, 8, true), S(80)])];
+		expect(nextOpenSet(rows, 0, 0)).toEqual({ ex: 0, set: 2 });
+		expect(nextOpenSet(rows, 0, 1)).toEqual({ ex: 0, set: 2 });
+	});
+	it('upcomingSets: the Lock Screen queue leaves the skipped warm-ups out, so Done logs the working set', () => {
+		const meta = [ex('a', 'Bench Press')];
+		const rows = [le('a', [W(40), W(55), S(80, 8, true), S(80), S(80)])];
+		// a stale pointer on the first warm-up changes nothing
+		const queue = upcomingSets(rows, meta, [[60, 60, 120, 120, 120]], 75, 0, 0);
+		expect(queue.map((q) => `${q.set} ${q.detail}`)).toEqual(['3 set 2/3 · 80×8', '4 set 3/3 · 80×8']);
+		// and the queue still agrees with the order the store walks
+		const walked = logAll(rows);
+		expect(walked).toEqual(['a3', 'a4']);
+	});
+	it('upcomingSets: a queue that starts at an open working set skips the warm-ups before it', () => {
+		const meta = [ex('a', 'Bench Press')];
+		const rows = [le('a', [W(40), S(80), S(80)])];
+		// pointer on set 1 (ahead of the open warm-up): once it is listed, the warm-up is skipped
+		const queue = upcomingSets(rows, meta, [[60, 120, 120]], 75, 0, 1);
+		expect(queue.map((q) => q.set)).toEqual([1, 2]);
 	});
 });
