@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { nextOpenSet, plannedSetLabel } from '$lib/workoutNow';
+import { defaultSetCount, nextOpenSet, plannedSetLabel, repsLabel } from '$lib/workoutNow';
 import type { ExerciseKind } from '$lib/exerciseHistory';
 import type { LoggedExercise, LoggedSet } from '$lib/types';
 
@@ -44,5 +44,23 @@ describe('plannedSetLabel', () => {
 		expect(plannedSetLabel(s(false, { timeSec: 600 }), TREADMILL)).toBe('10:00');
 		expect(plannedSetLabel(s(false), TREADMILL)).toBe('');
 		expect(plannedSetLabel(s(false), ROWER)).toBe('');
+	});
+});
+
+describe('repsLabel', () => {
+	it('is one number, or the range the plan covers', () => {
+		expect(repsLabel([8, 8, 8])).toBe('8');
+		expect(repsLabel([12, 8, 10])).toBe('8–12');
+	});
+	it('says nothing where nothing was planned', () => {
+		expect(repsLabel([])).toBe('');
+	});
+});
+
+describe('defaultSetCount', () => {
+	it('is one run on the treadmill, three sets of anything else', () => {
+		expect(defaultSetCount({ trackingType: 'cardio' })).toBe(1);
+		expect(defaultSetCount({ trackingType: 'weight_reps' })).toBe(3);
+		expect(defaultSetCount({ trackingType: 'time_hold' })).toBe(3);
 	});
 });

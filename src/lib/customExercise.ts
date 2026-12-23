@@ -1,6 +1,4 @@
-// What the Custom Exercise form offers and saves, by equipment. Plain .ts on purpose: a
-// mixed ||/&& in a .svelte file ships with its parentheses stripped (CLAUDE.md,
-// "Svelte gotchas") — and so tests can pin it.
+// What the Custom Exercise form offers and saves, by equipment. Plain .ts so tests can pin it.
 //
 // A bodyweight exercise logs REPS ONLY. create() always saved it that way, but the form
 // went on saying "Weight × reps — logs weight + reps" with Bodyweight picked (the user's

@@ -84,7 +84,10 @@
 	 * to a draft that was already gone. The template editor's draft survives the trip
 	 * on `keepDraft`, which it set before opening the picker.
 	 */
+	let handedOff = false;
 	function handoff(ex: Exercise) {
+		if (handedOff) return; // a double tap on "Use it" would add it twice, and go back twice
+		handedOff = true;
 		if (to === 'tpl') {
 			// no draft (the store was reset by a reload): the exercise is in the catalog
 			// now; the editor restores its own draft and it can be picked from there
@@ -114,7 +117,7 @@
 	}
 
 	async function create() {
-		if (!name.trim() || busy) return;
+		if (!name.trim() || busy || handedOff) return;
 		busy = true;
 		try {
 			const loadType = loadTypeFor(equipment, trackingType, perSide);

@@ -19,7 +19,7 @@ import type { Exercise, ID, LoggedSet, WorkoutSession } from '$lib/types';
 import { gymKey, normalizeGym } from '$lib/gyms';
 import { workSets } from '$lib/setKind';
 import { est1RM } from '$lib/analytics';
-import { countOf, kg, mmss } from '$lib/format';
+import { countOf, exactKg, mmss } from '$lib/format';
 import type { Suggestion } from '$lib/progression';
 
 export type HistoryScope = 'template' | 'gym' | 'all';
@@ -122,7 +122,7 @@ export function setLabel(set: LoggedSet, ex: ExerciseKind): string {
 		return mmss(set.timeSec ?? 0);
 	}
 	if (ex.loadType === 'bodyweight') return String(set.reps ?? 0);
-	return `${kg(set.weight ?? 0)}×${set.reps ?? 0}`;
+	return `${exactKg(set.weight ?? 0)}×${set.reps ?? 0}`;
 }
 
 /** How good a set was, comparable within one exercise — picks the best set. */
@@ -168,7 +168,7 @@ export function bestSet(entries: HistoryEntry[], ex: ExerciseKind): { label: str
 	if (!best) return null;
 	const s = best.set;
 	let label = setLabel(s, ex);
-	if (isLoaded(ex)) label = `${kg(s.weight ?? 0)} kg × ${s.reps ?? 0}`;
+	if (isLoaded(ex)) label = `${exactKg(s.weight ?? 0)} kg × ${s.reps ?? 0}`;
 	else if (ex.trackingType === 'weight_reps') label = countOf(s.reps ?? 0, 'rep');
 	else if (ex.trackingType === 'cardio' && ex.cardioMetric === 'distance') label = `${Math.round(s.distanceMeters ?? 0)} m`;
 	return { label, startedAt: best.startedAt };
@@ -178,7 +178,7 @@ export function bestSet(entries: HistoryEntry[], ex: ExerciseKind): { label: str
 export function nextTargetLabel(sg: Suggestion | null | undefined): string {
 	if (!sg) return '';
 	const one = (t: { weight?: number; reps?: number; durationSec?: number }): string => {
-		if (t.weight != null) return `${kg(t.weight)} kg`;
+		if (t.weight != null) return `${exactKg(t.weight)} kg`;
 		if (t.reps != null) return countOf(t.reps, 'rep');
 		if (t.durationSec != null) return mmss(t.durationSec);
 		return '';

@@ -2,6 +2,16 @@
 	import Icon from './Icon.svelte';
 	import { workout } from '$lib/stores/workout.svelte';
 	import { mmss, parsePadTime } from '$lib/format';
+	import { selectAll } from '$lib/selectAll';
+
+	/**
+	 * `compact`: the folded Duo's timer (WorkoutTimer) is counting this same rest, with +15
+	 * and Skip, a thumb away. The banner is then ONE row with only what that lacks: the
+	 * exact length, the presets, −15 and pause. The rows are hidden by CSS, not taken out,
+	 * so a field being typed in keeps its focus when the pose changes under it.
+	 * `onskip`: Skip was pressed (absent: this skips the rest itself).
+	 */
+	let { compact = false, onskip }: { compact?: boolean; onskip?: (e: MouseEvent) => void } = $props();
 
 	const over = $derived(workout.restOver);
 	const pct = $derived(
@@ -22,9 +32,6 @@
 	// iOS lifts the page for a field that is tapped and puts it back after, and does neither
 	// for one focused by script; and nothing changes size as it closes, so a tap on the
 	// banner's buttons that closes it still lands.
-	function select(e: FocusEvent & { currentTarget: HTMLInputElement }) {
-		e.currentTarget.select();
-	}
 	function commit(e: FocusEvent & { currentTarget: HTMLInputElement }) {
 		const el = e.currentTarget;
 		// Chromium also sends the blur when the rest is over and the banner goes
@@ -43,13 +50,13 @@
 	];
 </script>
 
-<div class="rest-banner {over ? 'warn' : 'accent'}" role="timer" aria-label="Rest timer">
+<div class="rest-banner {over ? 'warn' : 'accent'}" class:is-compact={compact} role="timer" aria-label="Rest timer">
 	<div class="rest-main">
-		<div class="rest-label">{over ? 'Next set — logging rest overage' : 'Rest'}</div>
+		<div class="rest-label">{over && !compact ? 'Rest over' : 'Rest'}</div>
 		<div class="rest-time-row">
 			<span class="rest-time" aria-hidden="true">{mmss(workout.restRemaining)}</span>
 			<span class="rest-seed">
-				<span aria-hidden="true">/</span>
+				<span class="rest-slash" aria-hidden="true">/</span>
 				<span class="rest-seed-box">
 					<input
 						class="rest-seed-inp"
@@ -59,7 +66,7 @@
 						autocomplete="off"
 						aria-label="Rest time"
 						value={mmss(workout.restSeedSec)}
-						onfocus={select}
+						onfocus={selectAll}
 						onblur={commit}
 						onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
 					/>
@@ -86,8 +93,8 @@
 		>
 			<Icon name={workout.restRunning ? 'pause' : 'play'} size={14} color="#fff" />
 		</button>
-		<button class="rest-ctrl" onclick={() => workout.adjustRest(15)}>+15</button>
-		<button class="rest-ctrl" onclick={() => workout.skipRest()} aria-label="skip">
+		<button class="rest-ctrl is-in-timer" onclick={() => workout.adjustRest(15)}>+15</button>
+		<button class="rest-ctrl is-in-timer" onclick={(e) => (onskip ? onskip(e) : workout.skipRest())} aria-label="skip">
 			<Icon name="skip" size={14} color="#fff" />
 		</button>
 	</div>

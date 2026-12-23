@@ -197,6 +197,48 @@ describe('the warm-up ladder', () => {
 		// a dumbbell has no bar: it steps from one increment
 		expect(warmupLadder(10, { ...bench, equipment: 'dumbbell', loadType: 'per_side', weightStep: 1 })).toEqual([{ weight: 5, reps: 8 }, { weight: 7, reps: 5 }, { weight: 9, reps: 3 }]);
 	});
+	it('rounds to the user\'s own step for a barbell, dumbbell or machine', () => {
+		const steps = { barbell: 1.25, dumbbellPerSide: 2, machinePin: 10 };
+		const weights = (w: number, over: Partial<Exercise> = {}) => warmupLadder(w, { ...bench, ...over }, steps).map((r) => r.weight);
+		expect(weights(80)).toEqual([40, 56.25, 67.5]); // 55 and 67.5 in steps of 2.5
+		expect(weights(82.5)).toEqual([41.25, 57.5, 70]);
+		expect(weights(20, { equipment: 'dumbbell', loadType: 'per_side', weightStep: 1 })).toEqual([10, 14, 18]);
+		expect(weights(60, { equipment: 'machine', weightStep: 5 })).toEqual([30, 40, 50]);
+		// a cable keeps its own
+		expect(weights(80, { equipment: 'cable', weightStep: 2.5 })).toEqual([40, 55, 67.5]);
+		// a stored zero is not a step
+		expect(warmupLadder(80, bench, { ...steps, barbell: 0 })).toEqual(warmupLadder(80, bench));
+	});
+	it('counts a bar\'s steps from the bar: 20, 23, 26 …', () => {
+		const three = { barbell: 3, dumbbellPerSide: 1, machinePin: 5 };
+		expect(warmupLadder(80, bench, three).map((r) => r.weight)).toEqual([41, 56, 68]);
+		for (const rung of warmupLadder(95, bench, three)) expect((rung.weight - 20) % 3).toBe(0);
+	});
+	it('rises strictly and stays under the working weight, whatever the step', () => {
+		// it did not: a 15 kg machine lift "warmed up" with three reps at 15
+		expect(warmupLadder(15, { ...bench, equipment: 'machine', weightStep: 5 })).toEqual([{ weight: 10, reps: 8 }]);
+		// counted by hand: an expect() for each of 60,000 rungs took over 5 s on a busy Mac
+		const wrong: string[] = [];
+		let rungsSeen = 0;
+		for (const equipment of ['barbell', 'machine', 'dumbbell'] as const) {
+			for (const step of [0.5, 1, 1.25, 2, 2.5, 3, 5, 7, 10, 20]) {
+				const steps = { barbell: step, dumbbellPerSide: step, machinePin: step };
+				for (let w = 1; w <= 200; w += 0.25) {
+					const rungs = warmupLadder(w, { ...bench, equipment }, steps);
+					let previous = 0;
+					for (const { weight, reps } of rungs) {
+						rungsSeen++;
+						// eight or five reps right under the working weight is a working set
+						const light = reps <= 3 || weight <= w * 0.87;
+						if (!(weight > previous && weight < w && light)) wrong.push(`${equipment}, step ${step}, working ${w}: ${JSON.stringify(rungs)}`);
+						previous = weight;
+					}
+				}
+			}
+		}
+		expect(wrong.slice(0, 5)).toEqual([]);
+		expect(rungsSeen).toBeGreaterThan(30_000);
+	});
 	it('offers nothing for bodyweight or timed exercises, or without a weight', () => {
 		expect(warmupLadder(80, { ...bench, loadType: 'bodyweight' })).toEqual([]);
 		expect(warmupLadder(80, { ...bench, trackingType: 'time_hold' })).toEqual([]);
@@ -215,6 +257,7 @@ describe('the warm-up ladder', () => {
 		const heavier = built.map((ps) => (ps.kind ? ps : { ...ps, targetWeight: 100 }));
 		expect(withWarmupLadder(heavier, bench)!.map((ps) => ps.targetWeight)).toEqual([50, 70, 85, 100, 100, 100]);
 		expect(withWarmupLadder([{ targetReps: 8 }], bench)).toBeNull(); // no weight to build from
+		expect(withWarmupLadder(work, bench, { barbell: 10, dumbbellPerSide: 1, machinePin: 5 })!.map((ps) => ps.targetWeight)).toEqual([40, 60, 70, 80, 80, 80]);
 	});
 });
 

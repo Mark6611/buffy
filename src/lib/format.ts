@@ -57,7 +57,15 @@ export function shortClock(totalSec: number): string {
 	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-/** kg number → trimmed string (40, 12.5, 5.7) */
+/** A lifted weight, as it stands in its row: "41.25", "40", "5.7". With a 1.25 kg step, one
+ *  decimal called the target "41.3 kg" while the row held 41.25. */
+export function exactKg(n: number | undefined | null): string {
+	if (n == null) return '';
+	return String(Math.round(n * 1000) / 1000);
+}
+
+/** kg number → one decimal at most (40, 12.5, 5.7): body weight and other measured values,
+ *  which can come with a long tail. A set's weight is exactKg. */
 export function kg(n: number | undefined | null): string {
 	if (n == null) return '';
 	return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, '');

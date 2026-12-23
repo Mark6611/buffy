@@ -4,6 +4,7 @@ import {
 	applyWeightsOnlySync,
 	buildTemplateFromSession,
 	forkTemplateFromSession,
+	freeTemplateName,
 	suggestForkName,
 	templateDiff,
 	templateNameTaken,
@@ -582,3 +583,10 @@ describe('a workout done at another gym than its template', () => {
 	});
 });
 
+describe('freeTemplateName', () => {
+	it('is the name itself when it is free, else the first free number', () => {
+		expect(freeTemplateName('Dec 23', [])).toBe('Dec 23');
+		expect(freeTemplateName('Dec 23', ['Dec 23'])).toBe('Dec 23 (2)');
+		expect(freeTemplateName('Dec 23', ['dec 23 ', 'Dec 23 (2)'])).toBe('Dec 23 (3)');
+	});
+});

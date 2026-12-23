@@ -52,7 +52,8 @@ vi.mock('$lib/db', () => ({ getRepository: () => h.repo, ensureSeeded: async () 
 vi.mock('$lib/stores/settings.svelte', () => ({ settings: h.settings }));
 vi.mock('$lib/native', () => ({
 	haptic: async (kind?: string) => {
-		if (kind === 'heavy') h.calls.haptics++; // the rest-over buzz (taps use lighter ones)
+		if (kind === 'double') h.calls.haptics++; // the end of a rest: two buzzes, only ever this
+		if (kind === 'heavy') h.calls.haptics++; // a timed hold's target
 		if (kind === 'medium') h.calls.mediumHaptics++; // a logged set
 	},
 	scheduleHoldTargetAlert: async (atMs: number, label?: string) => {
@@ -1053,6 +1054,20 @@ describe('startFromTemplate', () => {
 		expect(plannedSets.map((ps) => ps.targetWeight)).toEqual([10, 12, 14]);
 	});
 
+	it('steps by the dumbbell step from Settings, not the one written on the exercise', async () => {
+		h.settings.current.autoProgression = true;
+		h.template.value = templateWith([], { exercises: [{ exerciseId: 'press', plannedSets: [{ targetReps: 5, targetWeight: 10 }] }] });
+		h.lastSession.value = prevSession([{ reps: 5, weight: 10 }]);
+		const current = h.settings.current as { increments?: object };
+		current.increments = { barbell: 2.5, dumbbellPerSide: 2, machinePin: 5 };
+		try {
+			await workout.startFromTemplate('tpl-1', true);
+			expect(workout.session?.exercises[0].sets[0].weight).toBe(12); // the exercise's own step is 1
+		} finally {
+			delete current.increments;
+		}
+	});
+
 	it('applies separate suggestions to repeated exercises and moves them with their rows', async () => {
 		h.settings.current.autoProgression = true;
 		h.template.value = templateWith([], { exercises: [
@@ -1131,7 +1146,7 @@ describe('rest seed of zero means no rest', () => {
 	it('logging a cardio set with a 0 seed starts no timer', async () => {
 		await workout.startAdhoc();
 		workout.addExercise(treadmill); // defaultRestSec 0
-		expect(workout.plannedRest[0]).toEqual([0, 0, 0]);
+		expect(workout.plannedRest[0]).toEqual([0]); // one run, not three sets of it
 		workout.toggleSet(0, 0);
 		expect(workout.session?.exercises[0].sets[0].completed).toBe(true); // still logged
 		expect(workout.restRunning).toBe(false);
@@ -2251,6 +2266,376 @@ describe('Skip with Undo (the status-column timer)', () => {
 		resting();
 		token = workout.skipRestUndoable()!;
 		expect(workout.undoSkipRest(token + 1)).toBe(false);
+	});
+});
+
+/** Two exercises of three sets each, and a third after them; 60 s rests. */
+function threeExercises(over: { sourceTemplateId?: string | null } = {}) {
+	void workout.startAdhoc();
+	if (over.sourceTemplateId) workout.session!.sourceTemplateId = over.sourceTemplateId;
+	workout.addExercise(press);
+	workout.addExercise({ ...press, id: 'curl', name: 'Dumbbell Curl' });
+	workout.addExercise({ ...press, id: 'raise', name: 'Lateral Raise' });
+}
+const at = () => `${workout.session!.exercises[workout.activeEx].exerciseId}${workout.activeSet}`;
+const lastQueue = () => (h.liveSyncs[h.liveSyncs.length - 1] as { queue: { ex: number; set: number; restSec: number }[] }).queue;
+
+describe('what comes next stays with the exercise you are on', () => {
+	it('after skipping ahead, the rest of THAT exercise comes first, then back to the skipped one', () => {
+		threeExercises();
+		expect(at()).toBe('press0');
+		workout.toggleSet(1, 0); // the press bench was taken: on with the curls
+		expect(at()).toBe('curl1');
+		workout.toggleSet(1, 1);
+		expect(at()).toBe('curl2');
+		workout.toggleSet(1, 2); // curls done
+		expect(at()).toBe('press0');
+	});
+	it('the Lock Screen is handed the same order, so its Done logs the same sets', () => {
+		threeExercises();
+		workout.toggleSet(1, 0);
+		const queued = lastQueue().map((q) => `${workout.session!.exercises[q.ex].exerciseId}${q.set}`);
+		const walked: string[] = [];
+		for (let i = 0; i < 8; i++) {
+			walked.push(at());
+			workout.toggleSet(workout.activeEx, workout.activeSet);
+		}
+		expect(queued).toEqual(walked);
+		expect(queued.slice(0, 3)).toEqual(['curl1', 'curl2', 'press0']);
+	});
+	it('a Done tapped on the Lock Screen moves you on the same way', () => {
+		threeExercises();
+		const id = workout.session!.id;
+		workout.applyLiveEvents([{ type: 'done', sessionId: id, atMs: Date.now(), ex: 1, set: 0, exerciseId: 'curl' }] as never);
+		expect(at()).toBe('curl1');
+	});
+	it('follows the exercise when it is moved, and stays in the place of one swapped out', () => {
+		threeExercises();
+		workout.toggleSet(1, 0);
+		workout.moveExercise(1, 1); // curls now last
+		expect(at()).toBe('curl1');
+		workout.swapExercise(2, { ...press, id: 'hammer', name: 'Hammer Curl' });
+		expect(at()).toBe('hammer0');
+	});
+	it('goes back to the plain order when the exercise you were on is removed', () => {
+		threeExercises();
+		workout.toggleSet(1, 0);
+		workout.removeExercise(1);
+		expect(at()).toBe('press0');
+	});
+	it('in a superset it stays with the group, round by round, also when one partner is removed', () => {
+		threeExercises();
+		const rows = workout.session!.exercises;
+		rows[1].groupId = 'g';
+		rows[2].groupId = 'g';
+		workout.toggleSet(1, 0);
+		expect(at()).toBe('raise0');
+		workout.toggleSet(2, 0);
+		expect(at()).toBe('curl1');
+		workout.toggleSet(1, 1);
+		workout.removeExercise(1);
+		expect(at()).toBe('raise1'); // not back to the press
+	});
+	it('survives a relaunch; a snapshot without it uses the set being rested on', async () => {
+		const three = () => {
+			const snap = resumeSnapshot({ restRunning: false, restForSet: null, activeEx: 1, activeSet: 1 });
+			const row = (id: string, done: boolean[]) => ({
+				exerciseId: id, groupId: null, sets: done.map((completed, index) => ({ index, completed, reps: 10, weight: 12 }))
+			});
+			snap.session.exercises = [row('press', [false, false]), row('curl', [true, false, false])] as never;
+			return { ...snap, plannedRest: [[60, 60], [60, 60, 60]] };
+		};
+		backing.set(RESUME_KEY, JSON.stringify({ ...three(), onEx: 1 }));
+		workout.restore();
+		workout.toggleSet(0, 0); // onto the press by hand…
+		workout.toggleSet(0, 0); // …by mistake: back to the curls
+		expect(at()).toBe('curl1');
+		workout.cancel();
+		// build 31 kept its pointer on the press skipped: one Done would have logged that
+		const old = { ...three(), activeEx: 0, activeSet: 0, restForSet: { ex: 1, set: 0 }, restRunning: true, restStartedAtMs: BASE - 10_000 };
+		backing.set(RESUME_KEY, JSON.stringify(old));
+		workout.restore();
+		expect(at()).toBe('curl1');
+		await flush();
+	});
+	it('an exercise added when everything else is done is next, here and on the Lock Screen', () => {
+		void workout.startAdhoc();
+		workout.addExercise(press, 1);
+		workout.toggleSet(0, 0);
+		workout.addExercise({ ...press, id: 'curl', name: 'Dumbbell Curl' });
+		expect(at()).toBe('curl0');
+		expect(lastQueue()[0]).toMatchObject({ ex: 1, set: 0 });
+	});
+});
+
+describe('a wrong tick can be taken back whole', () => {
+	const rest = () => ({ on: workout.restForSet && { ...workout.restForSet }, seed: workout.restSeedSec, start: workout.restStartedAtMs, running: workout.restRunning });
+	it('gives the rest it ended back, still counting, and what it stamped on the set before', () => {
+		threeExercises();
+		workout.setPlannedRest(0, 0, 120);
+		workout.toggleSet(0, 0);
+		jumpClock(20);
+		const before = rest();
+		expect(before).toMatchObject({ on: { ex: 0, set: 0 }, seed: 120, running: true });
+		const lastSet = workout.lastSetAtMs;
+		workout.toggleSet(1, 2); // the wrong row
+		expect(workout.session!.exercises[0].sets[0].restTakenSec).toBe(20);
+		expect(workout.restForSet).toEqual({ ex: 1, set: 2 });
+		jumpClock(5);
+		workout.toggleSet(1, 2);
+		expect(rest()).toEqual(before);
+		expect(Math.round(workout.restElapsedSec)).toBe(25); // the time since was rest too
+		expect('restTakenSec' in workout.session!.exercises[0].sets[0]).toBe(false);
+		expect(workout.lastSetAtMs).toBe(lastSet);
+		expect(at()).toBe('press1');
+		expect((h.liveSyncs[h.liveSyncs.length - 1] as { resting: boolean }).resting).toBe(true);
+	});
+	it('also when that tick started no rest of its own (mid-superset)', () => {
+		threeExercises();
+		workout.session!.exercises[1].groupId = 'g';
+		workout.session!.exercises[2].groupId = 'g';
+		workout.toggleSet(0, 0);
+		jumpClock(10);
+		workout.toggleSet(1, 0);
+		expect(workout.restForSet).toBeNull();
+		workout.toggleSet(1, 0);
+		expect(workout.restForSet).toEqual({ ex: 0, set: 0 });
+		expect(Math.round(workout.restElapsedSec)).toBe(10);
+	});
+	it('a rest that ran out meanwhile comes back over, without a buzz for it', () => {
+		h.settings.current.hapticAtRestEnd = true;
+		threeExercises();
+		workout.toggleSet(0, 0);
+		jumpClock(50);
+		workout.toggleSet(1, 0);
+		jumpClock(30);
+		workout.toggleSet(1, 0);
+		vi.advanceTimersByTime(3_000);
+		expect(workout.restOver).toBe(true);
+		expect(h.calls.haptics).toBe(0);
+	});
+	it('a paused rest comes back paused', () => {
+		threeExercises();
+		workout.toggleSet(0, 0);
+		jumpClock(10);
+		workout.togglePause();
+		workout.toggleSet(1, 0);
+		jumpClock(30);
+		workout.toggleSet(1, 0);
+		expect(workout.restRunning).toBe(false);
+		expect(Math.round(workout.restElapsedSec)).toBe(10);
+	});
+	it('finds its set again after the list moved, and gives nothing back when it is gone', () => {
+		threeExercises();
+		workout.toggleSet(0, 0);
+		workout.toggleSet(1, 0);
+		workout.moveExercise(0, 1); // press is now second
+		workout.toggleSet(0, 0); // the curls' first set, unticked
+		expect(workout.restForSet).toEqual({ ex: 1, set: 0 });
+		workout.toggleSet(0, 0);
+		workout.removeExercise(1);
+		workout.toggleSet(0, 0);
+		expect(workout.restForSet).toBeNull();
+	});
+	it('only the LAST tick: unticking an earlier set leaves the running rest alone', () => {
+		threeExercises();
+		workout.toggleSet(0, 0);
+		workout.toggleSet(0, 1);
+		workout.toggleSet(0, 2);
+		workout.toggleSet(0, 0);
+		expect(workout.restForSet).toEqual({ ex: 0, set: 2 });
+	});
+	it('after Skip, unticking starts nothing again; after Skip and Undo it does', () => {
+		threeExercises();
+		workout.toggleSet(0, 0);
+		workout.toggleSet(1, 0);
+		workout.skipRest();
+		workout.toggleSet(1, 0);
+		expect(workout.restForSet).toBeNull();
+		workout.toggleSet(0, 1);
+		workout.toggleSet(1, 0);
+		workout.undoSkipRest(workout.skipRestUndoable()!);
+		workout.toggleSet(1, 0);
+		expect(workout.restForSet).toEqual({ ex: 0, set: 1 });
+	});
+});
+
+describe('+15 once the rest is over', () => {
+	it('is fifteen seconds from now, and buzzes again at its end', () => {
+		h.settings.current.hapticAtRestEnd = true;
+		threeExercises();
+		workout.toggleSet(0, 0);
+		vi.advanceTimersByTime(100_000); // 60 s rest, 40 over
+		expect(h.calls.haptics).toBe(1);
+		workout.adjustRest(15);
+		expect(Math.round(workout.restRemaining)).toBe(15);
+		expect(workout.restOver).toBe(false);
+		vi.advanceTimersByTime(16_000);
+		expect(h.calls.haptics).toBe(2);
+	});
+	it('still just lengthens one that is running', () => {
+		threeExercises();
+		workout.toggleSet(0, 0);
+		jumpClock(20);
+		workout.adjustRest(15);
+		expect(workout.restSeedSec).toBe(75);
+	});
+});
+
+describe('after the very last set', () => {
+	it('a workout from a template rests no more, and the Lock Screen is told so', () => {
+		threeExercises({ sourceTemplateId: 'shoulder-core' });
+		workout.toggleSet(0, 0);
+		const queue = lastQueue();
+		expect(queue.map((q) => q.restSec)).toEqual([...Array(queue.length - 1).fill(60), 0]);
+		for (const [e, r] of [[0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [2, 0], [2, 1]]) workout.toggleSet(e, r);
+		expect(workout.restForSet).toEqual({ ex: 2, set: 1 }); // one still to go
+		workout.toggleSet(2, 2);
+		expect(workout.restForSet).toBeNull();
+	});
+	describe('one more after all', () => {
+		const finishAll = () => {
+			threeExercises({ sourceTemplateId: 'shoulder-core' });
+			workout.removeExercise(2);
+			workout.removeExercise(1);
+			for (const r of [0, 1, 2]) {
+				workout.toggleSet(0, r);
+				jumpClock(10);
+			}
+			expect(workout.restForSet).toBeNull();
+		};
+		const lastSync = () => h.liveSyncs[h.liveSyncs.length - 1] as { resting: boolean };
+		it('a set added: the rest of the last one runs, counted from when it was logged', () => {
+			finishAll();
+			workout.addSet(0);
+			expect(workout.restForSet).toEqual({ ex: 0, set: 2 });
+			expect(Math.round(workout.restElapsedSec)).toBe(10);
+			expect(lastSync().resting).toBe(true);
+			jumpClock(30);
+			workout.toggleSet(0, 3);
+			expect(workout.session!.exercises[0].sets[2].restTakenSec).toBe(40);
+			expect(workout.restForSet).toBeNull(); // the last one again
+		});
+		it('an exercise added: the same', () => {
+			finishAll();
+			workout.addExercise({ ...press, id: 'curl', name: 'Dumbbell Curl' });
+			expect(workout.restForSet).toEqual({ ex: 0, set: 2 });
+			expect(Math.round(workout.restRemaining)).toBe(50);
+		});
+		it('one whose rest is already over does not buzz for it', () => {
+			h.settings.current.hapticAtRestEnd = true;
+			finishAll();
+			jumpClock(120);
+			workout.addSet(0);
+			vi.advanceTimersByTime(3_000);
+			expect(workout.restOver).toBe(true);
+			expect(h.calls.haptics).toBe(0);
+		});
+		it('taken away again: the workout is over, and its rest with it; added once more, it is back', () => {
+			h.settings.current.hapticAtRestEnd = true;
+			finishAll();
+			workout.addSet(0);
+			workout.removeSet(0);
+			expect(workout.restForSet).toBeNull();
+			expect(lastSync().resting).toBe(false);
+			vi.advanceTimersByTime(90_000);
+			expect(h.calls.haptics).toBe(0);
+			workout.addExercise({ ...press, id: 'curl', name: 'Dumbbell Curl' });
+			expect(workout.restForSet).toEqual({ ex: 0, set: 2 });
+			workout.removeExercise(1);
+			expect(workout.restForSet).toBeNull();
+			expect(lastSync().resting).toBe(false);
+			expect('restTakenSec' in workout.session!.exercises[0].sets[2]).toBe(false);
+		});
+		it('the last set given up while resting before it ends that rest; with others open it runs on', () => {
+			threeExercises({ sourceTemplateId: 'shoulder-core' });
+			workout.toggleSet(0, 0);
+			workout.toggleSet(0, 1);
+			workout.removeSet(0);
+			expect(workout.restForSet).toEqual({ ex: 0, set: 1 }); // two exercises to go
+			workout.removeExercise(2);
+			expect(workout.restForSet).toEqual({ ex: 0, set: 1 });
+			workout.removeExercise(1);
+			expect(workout.restForSet).toBeNull();
+		});
+		it('nothing starts where sets were still open, or where the last set has no rest', () => {
+			threeExercises({ sourceTemplateId: 'shoulder-core' });
+			workout.toggleSet(0, 0);
+			workout.skipRest();
+			workout.addSet(0);
+			expect(workout.restForSet).toBeNull();
+			workout.cancel();
+			finishAll();
+			workout.toggleSet(0, 2);
+			workout.setPlannedRest(0, 2, 0);
+			workout.toggleSet(0, 2);
+			workout.addExercise({ ...press, id: 'curl', name: 'Dumbbell Curl' });
+			expect(workout.restForSet).toBeNull();
+		});
+	});
+	it('nor when all that is left is a warm-up passed over', () => {
+		threeExercises({ sourceTemplateId: 'shoulder-core' });
+		workout.removeExercise(2);
+		workout.removeExercise(1);
+		workout.markWarmup(0, 0, true);
+		workout.toggleSet(0, 1);
+		workout.toggleSet(0, 2);
+		expect(workout.restForSet).toBeNull();
+	});
+	it('a quick log still does: there may be another exercise to add', () => {
+		threeExercises();
+		workout.removeExercise(2);
+		workout.removeExercise(1);
+		for (const r of [0, 1, 2]) workout.toggleSet(0, r);
+		expect(workout.restForSet).toEqual({ ex: 0, set: 2 });
+		expect(workout.restSeedSec).toBe(60);
+		workout.addSet(0);
+		workout.removeSet(0);
+		expect(workout.restForSet).toEqual({ ex: 0, set: 2 });
+	});
+});
+
+describe('cardio rows', () => {
+	it('start as one, and "Add set" repeats its time, incline, speed and distance', () => {
+		void workout.startAdhoc();
+		workout.addExercise(treadmill);
+		const sets = workout.session!.exercises[0].sets;
+		expect(sets).toHaveLength(1);
+		Object.assign(sets[0], { timeSec: 600, incline: 6, speed: 5.5, distanceMeters: 900 });
+		workout.addSet(0);
+		expect(sets[1]).toMatchObject({ timeSec: 600, incline: 6, speed: 5.5, distanceMeters: 900, completed: false });
+	});
+	it('swapping to or from cardio starts at the new kind\'s own number of rows', () => {
+		void workout.startAdhoc();
+		workout.addExercise(press, 5);
+		workout.swapExercise(0, treadmill);
+		expect(workout.session!.exercises[0].sets).toHaveLength(1);
+		expect(workout.plannedRest[0]).toHaveLength(1);
+		workout.swapExercise(0, press);
+		expect(workout.session!.exercises[0].sets).toHaveLength(3);
+	});
+});
+
+describe('the header\'s target reps', () => {
+	it('is the plan\'s, not the exercise\'s default, and does not follow what is typed or marked', async () => {
+		h.template.value = {
+			id: 't', name: 'T', createdAt: '', updatedAt: '', groups: [],
+			exercises: [{ exerciseId: 'press', plannedSets: [{ targetReps: 15, kind: 'warmup' }, { targetReps: 8 }, { targetReps: 8 }, { targetReps: 6 }] }]
+		};
+		await workout.startFromTemplate('t');
+		const le = () => workout.session!.exercises[0];
+		expect(workout.plannedReps(le())).toBe('6–8');
+		le().sets[3].reps = 3;
+		expect(workout.plannedReps(le())).toBe('6–8');
+		workout.addSet(0);
+		expect(workout.plannedReps(le())).toBe('6–8');
+	});
+	it('is the default for an exercise added by hand, and nothing where nothing was planned', () => {
+		void workout.startAdhoc();
+		workout.addExercise(press);
+		expect(workout.plannedReps(workout.session!.exercises[0])).toBe('10');
+		workout.addExercise({ ...press, id: 'free', defaultTargetReps: undefined });
+		expect(workout.plannedReps(workout.session!.exercises[1])).toBe('');
 	});
 });
 

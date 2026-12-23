@@ -327,6 +327,16 @@ export function templateNameTaken(name: string, existing: string[]): boolean {
 	return existing.some((n) => sameName(n, name));
 }
 
+/** `base` when no template has it, else the first free "<base> (2)", "<base> (3)", …: two
+ *  quick logs saved on one day were both offered the day's date as their name. */
+export function freeTemplateName(base: string, existing: string[]): string {
+	if (!templateNameTaken(base, existing)) return base;
+	for (let n = 2; ; n++) {
+		const candidate = `${base} (${n})`;
+		if (!templateNameTaken(candidate, existing)) return candidate;
+	}
+}
+
 /** First free name in the series "<base> copy", "<base> copy 2", "<base> copy 3", … */
 export function suggestForkName(base: string, existing: string[]): string {
 	const first = `${base} copy`;

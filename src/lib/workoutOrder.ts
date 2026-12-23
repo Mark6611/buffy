@@ -1,7 +1,7 @@
 // The order sets are logged in, and what is still to do. Pure and framework-free.
 //
 // One definition, two users:
-//  - the workout store moves its active pointer with `firstIncomplete` after every set;
+//  - the workout store moves its active pointer with `nextUp` after every set;
 //  - the Lock Screen "Done" button logs sets while the app is suspended, so it cannot
 //    ask the store what comes next. The store hands it the whole remaining order up
 //    front (`upcomingSets`), computed by replaying this same function — the two can
@@ -132,15 +132,54 @@ export function continuesRound(
 }
 
 /**
- * The first set still to do, in logging order. Exercises run top to bottom. A superset
- * runs in ROUNDS — set 1 of each member, then set 2 of each — and rounds are of WORKING
- * sets: with a warm-up ladder on one member, going by row position paired its warm-ups
- * with the other member's working sets and left its real sets to be done alone at the
- * end. So in a group every member's warm-ups come first (member by member), then the
- * rounds. A lone exercise simply runs top to bottom, warm-ups wherever they sit.
+ * The first set still to do in one block: a lone exercise, or a whole superset
+ * ([start, end], from groupBounds). A lone exercise runs top to bottom, warm-ups
+ * wherever they sit. A superset runs in ROUNDS — set 1 of each member, then set 2 of
+ * each — and rounds are of WORKING sets: with a warm-up ladder on one member, going by
+ * row position paired its warm-ups with the other member's working sets and left its
+ * real sets to be done alone at the end. So in a group every member's warm-ups come
+ * first (member by member), then the rounds.
  * A warm-up that a later working set of its exercise has gone past is SKIPPED, in
  * either kind of block (`isSkippedWarmup`): it is never "next" again.
- *
+ */
+function firstOpenIn(
+	exercises: readonly LoggedExercise[],
+	start: number,
+	end: number,
+	isDone: IsDone
+): { ex: number; set: number } | null {
+	const rows: number[][] = [];
+	for (let g = start; g <= end; g++) {
+		const sets = exercises[g].sets;
+		// a warm-up passed over for the working weight is not to do (setKind.ts)
+		const skipped = (r: number) => isSkippedWarmup(sets, r, (set, row) => isDone(set, g, row));
+		const all = sets.map((_, r) => r).filter((r) => !skipped(r));
+		if (start === end) {
+			rows.push(all);
+			continue;
+		}
+		for (const r of all) {
+			if (!isWarmup(sets[r])) continue;
+			if (isDone(sets[r], g, r)) continue;
+			return { ex: g, set: r };
+		}
+		rows.push(all.filter((r) => !isWarmup(sets[r])));
+	}
+	let maxSets = 0;
+	for (const list of rows) maxSets = Math.max(maxSets, list.length);
+	for (let k = 0; k < maxSets; k++) {
+		for (let g = start; g <= end; g++) {
+			const r = rows[g - start][k];
+			if (r === undefined) continue;
+			if (isDone(exercises[g].sets[r], g, r)) continue;
+			return { ex: g, set: r };
+		}
+	}
+	return null;
+}
+
+/**
+ * The first set still to do in the whole workout, block by block from the top.
  * `isDone` lets a caller pretend some sets are already logged (see upcomingSets).
  */
 export function firstIncomplete(
@@ -150,36 +189,34 @@ export function firstIncomplete(
 	let e = 0;
 	while (e < exercises.length) {
 		const { start, end } = groupBounds(exercises, e);
-		const rows: number[][] = [];
-		for (let g = start; g <= end; g++) {
-			const sets = exercises[g].sets;
-			// a warm-up passed over for the working weight is not to do (setKind.ts)
-			const skipped = (r: number) => isSkippedWarmup(sets, r, (set, row) => isDone(set, g, row));
-			const all = sets.map((_, r) => r).filter((r) => !skipped(r));
-			if (start === end) {
-				rows.push(all);
-				continue;
-			}
-			for (const r of all) {
-				if (!isWarmup(sets[r])) continue;
-				if (isDone(sets[r], g, r)) continue;
-				return { ex: g, set: r };
-			}
-			rows.push(all.filter((r) => !isWarmup(sets[r])));
-		}
-		let maxSets = 0;
-		for (const list of rows) maxSets = Math.max(maxSets, list.length);
-		for (let k = 0; k < maxSets; k++) {
-			for (let g = start; g <= end; g++) {
-				const r = rows[g - start][k];
-				if (r === undefined) continue;
-				if (isDone(exercises[g].sets[r], g, r)) continue;
-				return { ex: g, set: r };
-			}
-		}
+		const at = firstOpenIn(exercises, start, end, isDone);
+		if (at) return at;
 		e = end + 1;
 	}
 	return null;
+}
+
+/**
+ * What comes next: the rest of what you are ON — the exercise (or superset) a set was
+ * last logged in, `on` — and only when that is done, the first set still open anywhere.
+ *
+ * Skip a busy machine and go on to the next one, and Done, the highlight and the Lock
+ * Screen all used to go back to the skipped machine after every set: one tap then logged
+ * a set nobody had done. Now they stay, and come back to the machine once this exercise
+ * is finished (the user's choice, 2026-12-23). `on` null (nothing logged yet) is the
+ * plain order from the top.
+ */
+export function nextUp(
+	exercises: readonly LoggedExercise[],
+	on: number | null,
+	isDone: IsDone = completed
+): { ex: number; set: number } | null {
+	if (on != null && exercises[on]) {
+		const { start, end } = groupBounds(exercises, on);
+		const here = firstOpenIn(exercises, start, end, isDone);
+		if (here) return here;
+	}
+	return firstIncomplete(exercises, isDone);
 }
 
 /** "set 2/3" or "warm-up 1" — working sets are counted among themselves (setKind.ts). */
@@ -210,8 +247,11 @@ export interface UpcomingSet {
 
 /**
  * Every set still to do, in the order the store would reach them: the one the active
- * pointer rests on (when it is open), then whatever `firstIncomplete` says next, with
+ * pointer rests on (when it is open), then whatever `nextUp` says after logging it, with
  * each set counted as logged once it has been listed.
+ *
+ * `restAfterLast` false: no rest follows the very last set (a workout from a template is
+ * over then; in a quick log there may be another exercise to add).
  */
 export function upcomingSets(
 	exercises: readonly LoggedExercise[],
@@ -222,7 +262,8 @@ export function upcomingSets(
 	activeSet: number,
 	// a guard, not a cut: a workout runs out of sets long before this. A short queue
 	// would end the Lock Screen's workout early ("All sets logged" with sets to go).
-	limit = 1000
+	limit = 1000,
+	restAfterLast = true
 ): UpcomingSet[] {
 	const listed = new Set<string>();
 	const isDone: IsDone = (set, ex, row) => set.completed || listed.has(`${ex}:${row}`);
@@ -234,10 +275,13 @@ export function upcomingSets(
 		const caption = setCaption(sets, at.set);
 		const target = ex ? plannedSetLabel(sets[at.set], ex) : '';
 		// the rest the store will time when this set is logged, with everything listed
-		// before it (and it) counted as done — the same two questions completeSetAt asks
+		// before it (and it) counted as done — the same questions completeSetAt asks
 		listed.add(`${at.ex}:${at.set}`);
 		const from = restSource(exercises, at.ex, at.set, (i) => holdsRest(meta[i]));
-		const rest = continuesRound(exercises, at.ex, at.set, isDone) ? 0 : (plannedRest[from.ex]?.[from.set] ?? defaultRestSec);
+		const then = nextUp(exercises, at.ex, isDone);
+		let rest = plannedRest[from.ex]?.[from.set] ?? defaultRestSec;
+		if (continuesRound(exercises, at.ex, at.set, isDone)) rest = 0;
+		if (!then && !restAfterLast) rest = 0;
 		out.push({
 			ex: at.ex,
 			set: at.set,
@@ -246,7 +290,7 @@ export function upcomingSets(
 			detail: target ? `${caption} · ${target}` : caption,
 			restSec: rest > 0 ? rest : 0
 		});
-		at = firstIncomplete(exercises, isDone);
+		at = then;
 	}
 	return out;
 }

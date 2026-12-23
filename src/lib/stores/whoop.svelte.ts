@@ -12,6 +12,8 @@
 import { isNative, nativeHttpGet, openAuthBrowser, closeAuthBrowser } from '$lib/native';
 import { bestOverlap } from '$lib/whoopMatch';
 import { newId } from '$lib/id';
+import { localDayKey, nightIsOver } from '$lib/today';
+import { today } from './today.svelte';
 
 const SITE = isNative ? 'https://buffy-six.vercel.app' : '';
 const AUTH_URL = 'https://api.prod.whoop.com/oauth/oauth2/auth';
@@ -20,7 +22,13 @@ const REDIRECT_URI = 'https://buffy-six.vercel.app/whoop/callback';
 const SCOPES = 'read:recovery read:cycles read:sleep read:workout read:profile offline';
 const TOKENS_KEY = 'buffy:whoopTokens';
 const STATE_KEY = 'buffy:whoopAuthState';
+/** "Whoop ended the connection": a mark, not a token and not health data. Beside the
+ *  tokens, so that Home can still say so after a relaunch. */
+const DROPPED_KEY = 'buffy:whoopDropped';
+const DROPPED_ERROR = 'Whoop connection expired — reconnect from Settings.';
 const TODAY_TTL_MS = 15 * 60_000;
+/** CapacitorHttp waits 600 s by default. Home says "couldn't reach Whoop" well before. */
+const GET_TIMEOUT_MS = 20_000;
 
 interface Tokens {
 	accessToken: string;
@@ -61,41 +69,147 @@ function prefs() {
 	return import('@capacitor/preferences');
 }
 
+/** Wait for an answer, but no longer than GET_TIMEOUT_MS (then it rejects). Only the
+ *  waiting stops. A token exchange carries on: its answer holds the one live refresh token,
+ *  it is saved whenever it comes, and the next read joins it (`refreshing`). */
+async function inTime<T>(answer: Promise<T>): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const tooSlow = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new Error('Whoop took too long')), GET_TIMEOUT_MS);
+	});
+	try {
+		return await Promise.race([answer, tooSlow]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+/** A read of Whoop's API. */
+const httpGet = (path: string, token: string): Promise<{ status: number; data: unknown }> =>
+	inTime(nativeHttpGet(`${API}${path}`, { Authorization: `Bearer ${token}` }));
+
+/** One answer about today, before it is published. */
+interface TodayAnswer {
+	/** null: the current cycle was not among it (or nothing came back at all) */
+	numbers: WhoopToday | null;
+	cycleId: number | null;
+	/** something asked for got no answer: offline, a server error, too slow */
+	failed: boolean;
+}
+
 class WhoopStore {
 	connected = $state(false);
 	connecting = $state(false);
-	today = $state<WhoopToday | null>(null);
 	/** set when /api/whoop/config says the Vercel env isn't set up yet */
 	unconfigured = $state(false);
 	/** last user-facing failure — cleared on the next attempt/success */
 	lastError = $state('');
+	/** Whoop ended the connection, not the user. Kept across launches until they
+	 *  reconnect, disconnect or dismiss it. */
+	dropped = $state(false);
+	/** the stored connection has been read: `connected` and `dropped` can be believed */
+	hydrated = $state(false);
+	/** today's numbers are being asked for */
+	reading = $state(false);
+
+	/** resolves with `hydrated`; never rejects */
+	readonly ready: Promise<void>;
 
 	private tokens: Tokens | null = null;
+	// What was last fetched and on which day. Read through `today` and `lastRead` only:
+	// the app stays in memory overnight, and yesterday's Recovery must not be handed out
+	// while this morning's is on its way (or when it never comes).
+	private numbers = $state.raw<WhoopToday | null>(null);
+	private numbersDay = $state('');
+	private readDay = $state('');
+	private readResult = $state<'answered' | 'failed'>('answered');
+	private numbersCycle: number | null = null;
 	private todayFetchedMs = 0;
+	private todayRead: Promise<WhoopToday | null> | null = null;
 	private refreshing: Promise<string | null> | null = null;
-	private ready: Promise<void>;
 
 	constructor() {
 		this.ready = this.hydrate();
 	}
 
-	private async hydrate() {
-		try {
-			const { Preferences } = await prefs();
-			const { value } = await Preferences.get({ key: TOKENS_KEY });
-			this.tokens = value ? (JSON.parse(value) as Tokens) : null;
-		} catch {
-			this.tokens = null;
-		}
-		this.connected = this.tokens !== null;
+	/** Numbers fetched on the current local day — null the moment the day turns. */
+	get today(): WhoopToday | null {
+		return today.is(this.numbersDay) ? this.numbers : null;
 	}
 
-	private async save(t: Tokens | null) {
+	/** How the last read finished today ended; null before the first. "Answered" without
+	 *  numbers is a score Whoop has not made yet, which is not a failure. */
+	get lastRead(): 'answered' | 'failed' | null {
+		return today.is(this.readDay) ? this.readResult : null;
+	}
+
+	private async hydrate() {
+		if (!isNative) {
+			this.hydrated = true; // no Whoop on the web, so nothing to wait for
+			return;
+		}
+		let tokens: Tokens | null = null;
+		let dropped = false;
+		try {
+			const { Preferences } = await prefs();
+			const [kept, mark] = await Promise.all([
+				Preferences.get({ key: TOKENS_KEY }),
+				Preferences.get({ key: DROPPED_KEY }).catch(() => ({ value: null }))
+			]);
+			tokens = kept.value ? (JSON.parse(kept.value) as Tokens) : null;
+			dropped = mark.value !== null;
+		} catch {
+			tokens = null;
+		}
+		this.tokens = tokens;
+		this.connected = tokens !== null;
+		// a mark left beside a working connection (killed between the two writes) is old news
+		if (tokens === null && dropped) {
+			this.dropped = true;
+			this.lastError = DROPPED_ERROR; // Settings is where the card leads: it says why
+		}
+		this.hydrated = true;
+	}
+
+	/** `dropped`: with no tokens, whether it was Whoop that ended it. Everything in memory
+	 *  changes before the first await, so a caller's check just before still holds. */
+	private async save(t: Tokens | null, dropped = false) {
+		const wasDropped = this.dropped;
 		this.tokens = t;
 		this.connected = t !== null;
+		this.dropped = dropped;
 		const { Preferences } = await prefs();
-		if (t) await Preferences.set({ key: TOKENS_KEY, value: JSON.stringify(t) });
-		else await Preferences.remove({ key: TOKENS_KEY });
+		if (t) {
+			await Preferences.set({ key: TOKENS_KEY, value: JSON.stringify(t) });
+			if (wasDropped) await Preferences.remove({ key: DROPPED_KEY }).catch(() => {});
+			return;
+		}
+		// Both asked for at once, the mark first. The bridge keeps their order, a kill between
+		// them leaves tokens Whoop will simply refuse again, and a reconnect cannot slip in
+		// between and have its new tokens removed.
+		await Promise.all([
+			(dropped ? Preferences.set({ key: DROPPED_KEY, value: '1' }) : Preferences.remove({ key: DROPPED_KEY })).catch(() => {}),
+			Preferences.remove({ key: TOKENS_KEY })
+		]);
+	}
+
+	/** The user has read "Whoop disconnected" and does not want to hear it again. */
+	async dismissDropped(): Promise<void> {
+		this.dropped = false;
+		if (this.lastError === DROPPED_ERROR) this.lastError = '';
+		try {
+			const { Preferences } = await prefs();
+			await Preferences.remove({ key: DROPPED_KEY });
+		} catch {
+			/* it comes back at the next launch, and can be dismissed again */
+		}
+	}
+
+	private forgetToday() {
+		this.numbers = null;
+		this.numbersDay = '';
+		this.numbersCycle = null;
+		this.readDay = '';
+		this.todayFetchedMs = 0;
 	}
 
 	/** Kick off the OAuth flow in the in-app browser sheet. */
@@ -186,9 +300,8 @@ class WhoopStore {
 	async disconnect(): Promise<void> {
 		await this.ready;
 		const token = this.tokens?.accessToken ?? null;
-		await this.save(null);
-		this.today = null;
-		this.todayFetchedMs = 0;
+		this.forgetToday();
+		await this.save(null); // the user's choice: no "Whoop disconnected" on Home
 		if (token) {
 			try {
 				const { CapacitorHttp } = await import('@capacitor/core');
@@ -222,18 +335,17 @@ class WhoopStore {
 						// the grant we set out to refresh, a fresh connect already replaced it —
 						// don't wipe the new tokens (or flip to disconnected) on our stale 400.
 						//
-						// Two named statements, NOT `(a || b) && c`: the production bundle
-						// (Svelte 5.56 through Vite 8 / Rolldown) emits that shape with the
-						// grouping parentheses stripped — evidence in exerciseSearch.ts — which
-						// turned this guard into `400 || (401 && ours)`: a stale 400 wiped a
-						// grant a concurrent reconnect had just installed.
+						// Two named statements, NOT `(a || b) && c`: esrap 2.2.10, the printer inside
+						// Svelte's compiler, dropped those parentheses (fixed by 2.2.11 on 2026-12-23,
+						// pinned by compilerParens.test.ts), which turned this guard into
+						// `400 || (401 && ours)`: a stale 400 wiped a grant a concurrent reconnect
+						// had just installed.
 						const rejected = r.status === 400 || r.status === 401;
 						const stillOurGrant = this.tokens?.refreshToken === t.refreshToken;
 						if (rejected && stillOurGrant) {
-							await this.save(null);
-							this.today = null; // stop rendering a now-revoked connection's stats
-							this.todayFetchedMs = 0;
-							this.lastError = 'Whoop connection expired — reconnect from Settings.';
+							this.forgetToday(); // stop rendering a now-revoked connection's stats
+							this.lastError = DROPPED_ERROR;
+							await this.save(null, true);
 						}
 						return null;
 					}
@@ -260,60 +372,103 @@ class WhoopStore {
 		return this.refreshing;
 	}
 
-	private async get(path: string): Promise<unknown | null> {
-		const token = await this.accessToken();
-		if (!token) return null;
+	/** `undefined`: no answer (offline, a server error, too slow, no longer connected).
+	 *  `null`: Whoop answered that there is nothing there — a cycle has no recovery or sleep
+	 *  until it is scored, and asking for one is a 404, not a fault. */
+	private async get(path: string): Promise<unknown> {
 		try {
-			const r = await nativeHttpGet(`${API}${path}`, { Authorization: `Bearer ${token}` });
+			const token = await inTime(this.accessToken());
+			if (!token) return undefined;
+			let r = await httpGet(path, token);
 			if (r.status === 401) {
 				// dead before its local expiry (revoked server-side) — force a refresh;
 				// if the grant is truly gone this 400s and flips `connected` honestly
-				const fresh = await this.accessToken(true);
-				if (!fresh) return null;
-				const r2 = await nativeHttpGet(`${API}${path}`, { Authorization: `Bearer ${fresh}` });
-				return r2.status >= 200 && r2.status < 300 ? r2.data : null;
+				const fresh = await inTime(this.accessToken(true));
+				if (!fresh) return undefined;
+				r = await httpGet(path, fresh);
 			}
-			return r.status >= 200 && r.status < 300 ? r.data : null;
+			if (r.status === 404) return null;
+			return r.status >= 200 && r.status < 300 ? r.data : undefined;
 		} catch {
-			return null;
+			return undefined;
 		}
 	}
 
 	/** Today's recovery + day strain (null when disconnected or not yet scored).
 	 *  Memoized only briefly AND only once fully scored AND only same-day —
 	 *  a pending morning must keep re-asking, and yesterday's Recovery must
-	 *  never be served as today's. */
+	 *  never be served as today's. Asked for while it is already being read, it
+	 *  waits for that answer. */
 	async refreshToday(force = false): Promise<WhoopToday | null> {
 		if (!isNative) return null;
 		await this.ready;
 		if (!this.connected) return null;
-		const memoValid =
-			this.today !== null &&
-			this.today.recoveryScore != null &&
-			Date.now() - this.todayFetchedMs < TODAY_TTL_MS &&
-			new Date(this.todayFetchedMs).toDateString() === new Date().toDateString();
-		if (memoValid && !force) return this.today;
+		if (nightIsOver(this.todayFetchedMs)) this.forgetToday();
+		const have = this.today; // fetched today, or null
+		const memoValid = have !== null && have.recoveryScore != null && Date.now() - this.todayFetchedMs < TODAY_TTL_MS;
+		if (memoValid && !force) return have;
+		if (!this.todayRead) {
+			this.reading = true;
+			this.todayRead = this.readToday().finally(() => {
+				this.todayRead = null;
+				this.reading = false;
+			});
+		}
+		return this.todayRead;
+	}
+
+	private async readToday(): Promise<WhoopToday | null> {
+		const day = localDayKey(new Date());
+		const askedMs = Date.now();
+		const got = await this.askToday();
+		if (!this.connected) return null; // ended meanwhile, by the user or by Whoop
+		// The day turned while this was out (iOS froze the app mid-request at night): the
+		// answer is about yesterday. Ask again for today.
+		if (!today.is(day)) return this.readToday();
+		// So did the night: asked before bed, answered in the morning, on the same date.
+		if (nightIsOver(askedMs)) return this.readToday();
+		// Cut off by the app going to the background, not by the network: try once more
+		// rather than say Whoop can't be reached.
+		if (got.failed && today.openedMs > askedMs) return this.readToday();
+
+		this.readDay = day;
+		this.readResult = got.failed ? 'failed' : 'answered';
+		if (!got.numbers) {
+			// A failed fetch keeps what was fetched earlier today (`today` never hands out
+			// anything older); an answer without a current cycle clears it.
+			if (!got.failed) {
+				this.numbers = null;
+				this.numbersCycle = null;
+				this.todayFetchedMs = Date.now();
+			}
+			return this.today;
+		}
+		// Preserve same-day fields whose sub-fetch failed this round rather than blanking
+		// a value already on screen — a transient recovery/sleep miss shouldn't wipe the
+		// Recovery % the user is looking at. Of the same cycle only: read just after
+		// midnight, "today" was still the last cycle, and its Recovery is not this morning's.
+		const prev = got.cycleId === this.numbersCycle ? this.today : null;
+		this.numbers = { ...prev, ...got.numbers };
+		this.numbersDay = day;
+		this.numbersCycle = got.cycleId;
+		this.todayFetchedMs = Date.now();
+		return this.numbers;
+	}
+
+	private async askToday(): Promise<TodayAnswer> {
 		// current physiological cycle = the one with end: null
 		const cycles = (await this.get('/v2/cycle?limit=1')) as
 			| { records?: { id: number; start?: string; end?: string | null; score_state?: string; score?: { strain?: number } }[] }
-			| null;
-		const cycle = cycles?.records?.[0];
-		if (!cycle) {
-			// Fetch failed. The memo guard above is bypassed when !force, so fall back to
-			// this.today ONLY if it was itself fetched today — never serve yesterday's
-			// scores as today's.
-			const sameDay =
-				this.today != null && new Date(this.todayFetchedMs).toDateString() === new Date().toDateString();
-			return sameDay ? this.today : null;
-		}
+			| null
+			| undefined;
+		// anything but a list (a hotel Wi-Fi's sign-in page, say) is no answer
+		const records = cycles?.records;
+		if (!Array.isArray(records)) return { numbers: null, cycleId: null, failed: true };
+		const cycle = records[0];
 		// Only the CURRENT cycle (end === null) is "today". If the strap hasn't synced,
 		// `limit=1` returns the latest COMPLETED cycle instead, whose recovery/strain were
 		// scored days ago — publishing it would show stale physiology as today's readiness.
-		if (cycle.end != null) {
-			this.today = null;
-			this.todayFetchedMs = Date.now();
-			return null;
-		}
+		if (!cycle || cycle.end != null) return { numbers: null, cycleId: null, failed: false };
 		const out: WhoopToday = {};
 		if (cycle.score_state === 'SCORED' && typeof cycle.score?.strain === 'number') {
 			out.dayStrain = cycle.score.strain;
@@ -323,7 +478,8 @@ class WhoopStore {
 					score_state?: string;
 					score?: { recovery_score?: number; resting_heart_rate?: number; hrv_rmssd_milli?: number };
 			  }
-			| null;
+			| null
+			| undefined;
 		// recovery stays PENDING_SCORE until the user wakes + syncs — treat as absent
 		if (rec?.score_state === 'SCORED' && rec.score) {
 			out.recoveryScore = rec.score.recovery_score;
@@ -342,7 +498,8 @@ class WhoopStore {
 						};
 					};
 			  }
-			| null;
+			| null
+			| undefined;
 		if (sleep?.score_state === 'SCORED' && sleep.score) {
 			out.sleepPerformancePct = sleep.score.sleep_performance_percentage;
 			const st = sleep.score.stage_summary;
@@ -352,14 +509,7 @@ class WhoopStore {
 				(st?.total_rem_sleep_time_milli ?? 0);
 			if (ms > 0) out.sleepHours = ms / 3_600_000;
 		}
-		// Preserve same-day fields whose sub-fetch failed this round rather than blanking
-		// a value already on screen — a transient recovery/sleep miss shouldn't wipe the
-		// Recovery % the user is looking at.
-		const prevSameDay =
-			this.today != null && new Date(this.todayFetchedMs).toDateString() === new Date().toDateString();
-		this.today = prevSameDay ? { ...this.today, ...out } : out;
-		this.todayFetchedMs = Date.now();
-		return this.today;
+		return { numbers: out, cycleId: cycle.id, failed: rec === undefined || sleep === undefined };
 	}
 
 	/** The Whoop workout matching a Buffy session's time window, if any. */
@@ -383,7 +533,8 @@ class WhoopStore {
 						score?: { strain?: number; average_heart_rate?: number; max_heart_rate?: number; kilojoule?: number };
 					}[];
 			  }
-			| null;
+			| null
+			| undefined;
 		const scored = (res?.records ?? [])
 			.filter((w) => w.score_state === 'SCORED' && typeof w.score?.strain === 'number')
 			.map((w) => ({

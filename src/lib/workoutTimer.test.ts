@@ -14,6 +14,7 @@ import {
 	readoutText,
 	restFraction,
 	restPhase,
+	restSeedAfter,
 	buttonName,
 	setTally,
 	skippedPast,
@@ -80,6 +81,18 @@ describe('pillMode and restPhase', () => {
 		expect(restFraction(-5, 90)).toBe(0);
 		expect(restFraction(120, 90)).toBe(1);
 		expect(restFraction(10, 0)).toBe(0);
+	});
+});
+
+describe('restSeedAfter — −15 and +15', () => {
+	it('adds to a running rest, and to NOW once it has run out', () => {
+		expect(restSeedAfter(90, 20, 15)).toBe(105);
+		expect(restSeedAfter(90, 130.4, 15)).toBe(145);
+		expect(restSeedAfter(90, 90, 15)).toBe(105);
+	});
+	it('takes off the length, never below five seconds', () => {
+		expect(restSeedAfter(90, 20, -15)).toBe(75);
+		expect(restSeedAfter(10, 2, -15)).toBe(5);
 	});
 });
 

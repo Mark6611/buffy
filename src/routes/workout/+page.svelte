@@ -4,6 +4,7 @@
 	import { workout } from '$lib/stores/workout.svelte';
 	import { suggestionLastLabel, suggestionTargetLabel, suggestionVerdict } from '$lib/progression';
 	import { countOf, durationLabel, elapsedClock, mmss, parsePadTime } from '$lib/format';
+	import { selectAll } from '$lib/selectAll';
 	import { cardioSplit500Sec } from '$lib/compute';
 	import Button from '$lib/components/Button.svelte';
 	import { platesPerSide, formatPerSide } from '$lib/plates';
@@ -19,6 +20,7 @@
 		applyWeightsOnlySync,
 		buildTemplateFromSession,
 		forkTemplateFromSession,
+		freeTemplateName,
 		suggestForkName,
 		templateNameTaken,
 		templateDiff,
@@ -211,6 +213,9 @@
 		rests: SetRest[][];
 	} | null>(null);
 	let newTemplateName = $state('');
+	/** the templates there already are, for a quick log saved as one more */
+	let templateNames = $state.raw<string[]>([]);
+	const newNameTaken = $derived(templateNameTaken(newTemplateName, templateNames));
 	// The workout was done at another gym than its template's: its machine and cable
 	// weights are that gym's and no sync writes them (templateSync.ts). Named here so
 	// the sheet can say so instead of leaving "Update weights only" to quietly skip them.
@@ -420,7 +425,13 @@
 				}
 				syncPrompt = { savedId: id, session: saved, template: tpl, diff, rests };
 			} else {
-				newTemplateName = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+				const today = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+				// only the names: without them the date is still a fair name to offer
+				templateNames = await repo.listTemplates().then(
+					(list) => list.map((t) => t.name),
+					() => []
+				);
+				newTemplateName = freeTemplateName(today, templateNames);
 				syncPrompt = { savedId: id, session: saved, template: null, diff: null, rests };
 			}
 		} catch (e) {
@@ -559,6 +570,12 @@
 		void tick().then(() => syncSheetEl?.focus());
 	}
 	async function saveAsNewTemplate(save: boolean) {
+		// the keyboard's Done comes here too, past the disabled button
+		if (save) {
+			if (syncBusy) return;
+			if (!newTemplateName.trim()) return;
+			if (newNameTaken) return;
+		}
 		if (save && syncPrompt) {
 			syncBusy = true;
 			syncError = '';
@@ -760,10 +777,21 @@
 			flushSync(() => (keepPlaceTop = h));
 		}
 	}
-	async function toggleKeepingPlace(exIndex: number, set: number, el: HTMLElement) {
+	const toggleKeepingPlace = (exIndex: number, set: number, el: HTMLElement) =>
+		keepingPlace(el, () => workout.toggleSet(exIndex, set));
+	/** Add set can start a rest too (the workout was over): its banner opens under the
+	 *  exercise logged last, which may be above this one. The rows here stay put. */
+	function addSetKeepingPlace(exIndex: number) {
+		const last = (workout.session?.exercises[exIndex]?.sets.length ?? 0) - 1;
+		const row = setRow({ ex: exIndex, set: last });
+		const add = () => workout.addSet(exIndex);
+		if (row) void keepingPlace(row, add);
+		else add();
+	}
+	async function keepingPlace(el: HTMLElement, change: () => void) {
 		const scroller = el.closest<HTMLElement>('.screen-body');
 		const before = el.getBoundingClientRect().top;
-		workout.toggleSet(exIndex, set);
+		change();
 		await tick();
 		if (!scroller) return;
 		if (!el.isConnected) return;
@@ -893,6 +921,32 @@
 		root.toggleAttribute('data-timer-pill', pillHasTheRest({ pillShown, sheetUp, holding: workout.hold != null }));
 		return () => root.removeAttribute('data-timer-pill');
 	});
+	/** the rest banner is one row while the pill counts the same rest: not while it shows a
+	 *  timed hold instead (nothing else then has the countdown, +15 and Skip) */
+	const bannerCompact = $derived(pillShown && workout.hold == null);
+	// Skip in the banner takes the banner away, and Undo with it: so Undo comes up at the
+	// bottom of the screen instead, over the list, which it must not push about (it leaves
+	// by itself after 5 s, and a row that moved up then would do it under a thumb). With the
+	// pill on screen Undo is in Skip's own place there.
+	const undoSkip = $derived.by(() => {
+		if (pillShown) return null;
+		return workout.skipUndoToken;
+	});
+	let undoEl = $state<HTMLButtonElement>();
+	async function skipFromBanner(e: MouseEvent) {
+		// only a keyboard, VoiceOver or Switch Control leaves focus on the button
+		const hadFocus = document.activeElement === e.currentTarget;
+		if (workout.skipRestUndoable() == null) return;
+		await tick();
+		if (hadFocus) undoEl?.focus({ preventScroll: true });
+	}
+	async function undoSkipFromToast(token: number, e: MouseEvent) {
+		const hadFocus = document.activeElement === e.currentTarget;
+		if (!workout.undoSkipRest(token)) return;
+		await tick();
+		if (hadFocus) bodyEl?.querySelector<HTMLElement>('.rest-banner [aria-label="skip"]')?.focus({ preventScroll: true });
+	}
+
 	/** the list's own row for a set */
 	function setRow(at: { ex: number; set: number }): HTMLElement | null {
 		return bodyEl?.querySelectorAll('.ex-block')[at.ex]?.querySelectorAll<HTMLElement>('tbody tr')[at.set] ?? null;
@@ -1054,16 +1108,6 @@
 		setDrag = null;
 		setDragStart = null;
 	}
-	// Tapping a weight to change it shouldn't mean backspacing the old number first.
-	// select() is spec'd only for text-ish inputs, so on engines that no-op it for
-	// type="number" this is simply inert — never a hard dependency.
-	function selectOnFocus(e: FocusEvent & { currentTarget: HTMLInputElement }) {
-		try {
-			e.currentTarget.select();
-		} catch {
-			/* not a selectable input type in this engine */
-		}
-	}
 	// What a weight cell held when it was focused — propagateWeight needs it to tell
 	// "this exercise is all at one load" from a deliberate pyramid or drop set.
 	let weightBefore: number | undefined;
@@ -1117,7 +1161,7 @@
 		<!-- every pending set gets its own seed input, set 1 included: its rest is the
 		     one the timer uses most, and toggleSet reads plannedRest[ex][0] for it.
 		     Except mid-round in a superset: no rest there, the round's is on its last exercise. -->
-		{#if set.completed}{set.restTakenSec != null ? mmss(set.restTakenSec) : '—'}{:else if midRound(exIndex, s)}<span class="rest-none"><span aria-hidden="true">—</span><span class="sr-only">{name}: no rest of its own, the round's rest is on the superset's last exercise</span></span>{:else}<input class="inp rest-inp" type="text" inputmode="numeric" enterkeyhint="done" aria-label="{name} planned rest" onfocus={selectOnFocus} value={mmss(workout.plannedRest[exIndex]?.[s] ?? 0)} onchange={(e) => workout.setPlannedRest(exIndex, s, parsePadTime(e.currentTarget.value))} />{/if}
+		{#if set.completed}{set.restTakenSec != null ? mmss(set.restTakenSec) : '—'}{:else if midRound(exIndex, s)}<span class="rest-none"><span aria-hidden="true">—</span><span class="sr-only">{name}: no rest of its own, the round's rest is on the superset's last exercise</span></span>{:else}<input class="inp rest-inp" type="text" inputmode="numeric" enterkeyhint="done" aria-label="{name} planned rest" onfocus={selectAll} value={mmss(workout.plannedRest[exIndex]?.[s] ?? 0)} onchange={(e) => workout.setPlannedRest(exIndex, s, parsePadTime(e.currentTarget.value))} />{/if}
 	</td>
 {/snippet}
 
@@ -1186,7 +1230,7 @@
 									<div class="ex-title">
 										<div class="ex-name">{ex?.name}</div>
 										<div class="ex-meta">
-											{countOf(workCount, 'set')}{#if warmCount}{' '}+ {countOf(warmCount, 'warm-up')}{/if}{#if tt === 'weight_reps' && !bw}{' '}· target {ex?.defaultTargetReps} reps{/if}
+											{countOf(workCount, 'set')}{#if warmCount}{' '}+ {countOf(warmCount, 'warm-up')}{/if}{#if tt === 'weight_reps' && !bw}{@const target = workout.plannedReps(le) || (ex?.defaultTargetReps ?? '')}{#if target}{' '}· target {target} reps{/if}{/if}
 											{#if tt === 'time_hold'}<span class="tt-badge" style="margin-left:6px">time-hold</span>{/if}
 											{#if tt === 'cardio'}<span class="tt-badge" style="margin-left:6px">cardio · log-only</span>{/if}
 											{#if bw}<span class="tt-badge" style="margin-left:6px">bodyweight</span>{/if}
@@ -1268,34 +1312,36 @@
 									>
 										<td class="c">
 											<button class="setcheck {set.completed ? 'done' : ''}" onclick={(e) => { spread = null; void toggleKeepingPlace(exIndex, s, e.currentTarget); }} role="checkbox" aria-checked={set.completed} aria-label="{names[s]?.name ?? `Set ${s + 1}`} of {ex?.name} complete">
-												{#if set.completed}<Icon name="check" size={14} sw={2.6} color="#fff" />{/if}
+												<!-- always there, drawn or not by app.css: so it moves when a set is
+												     ticked, and not for every set already done when the screen opens -->
+												<Icon name="check" size={14} sw={2.6} color="#fff" />
 											</button>
 										</td>
 										<td class="l muted {set.kind === 'warmup' ? 'set-warm' : ''}" style="font-weight:600;{isActive ? 'color:var(--accent-ink)' : ''}" aria-label={names[s]?.name}>{names[s]?.mark ?? s + 1}</td>
 
 										{#if tt === 'cardio'}
 											{#if cardioDist}
-												<td><input class="inp" type="text" inputmode="numeric" enterkeyhint="done" aria-label="{names[s]?.name ?? `Set ${s + 1}`} time" value={mmss(set.timeSec ?? 0)} onfocus={selectOnFocus} onchange={(e) => { set.timeSec = parsePadTime(e.currentTarget.value); offerSpread(exIndex, s, 'timeSec', mmss(set.timeSec ?? 0)); }} /></td>
-												<td><input class="inp inp-kg" type="number" inputmode="numeric" aria-label="{names[s]?.name ?? `Set ${s + 1}`} meters" value={set.distanceMeters ?? ''} oninput={(e) => (set.distanceMeters = numOrUndef(e.currentTarget.value))} /></td>
+												<td><input class="inp" type="text" inputmode="numeric" enterkeyhint="done" aria-label="{names[s]?.name ?? `Set ${s + 1}`} time" value={mmss(set.timeSec ?? 0)} onfocus={selectAll} onchange={(e) => { set.timeSec = parsePadTime(e.currentTarget.value); offerSpread(exIndex, s, 'timeSec', mmss(set.timeSec ?? 0)); }} /></td>
+												<td><input class="inp inp-kg" type="number" inputmode="numeric" aria-label="{names[s]?.name ?? `Set ${s + 1}`} meters" value={set.distanceMeters ?? ''} onfocus={selectAll} oninput={(e) => (set.distanceMeters = numOrUndef(e.currentTarget.value))} /></td>
 												<td class="muted">{cardioSplit500Sec(set) != null ? mmss(cardioSplit500Sec(set)!) : '—'}</td>
 											{:else}
-												<td><input class="inp" type="text" inputmode="numeric" enterkeyhint="done" aria-label="{names[s]?.name ?? `Set ${s + 1}`} time" value={mmss(set.timeSec ?? 0)} onfocus={selectOnFocus} onchange={(e) => { set.timeSec = parsePadTime(e.currentTarget.value); offerSpread(exIndex, s, 'timeSec', mmss(set.timeSec ?? 0)); }} /></td>
-												<td><input class="inp inp-kg" type="number" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} incline" value={set.incline ?? ''} oninput={(e) => (set.incline = numOrUndef(e.currentTarget.value))} /></td>
-												<td><input class="inp inp-kg" type="number" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} speed" value={set.speed ?? ''} oninput={(e) => (set.speed = numOrUndef(e.currentTarget.value))} /></td>
+												<td><input class="inp" type="text" inputmode="numeric" enterkeyhint="done" aria-label="{names[s]?.name ?? `Set ${s + 1}`} time" value={mmss(set.timeSec ?? 0)} onfocus={selectAll} onchange={(e) => { set.timeSec = parsePadTime(e.currentTarget.value); offerSpread(exIndex, s, 'timeSec', mmss(set.timeSec ?? 0)); }} /></td>
+												<td><input class="inp inp-kg" type="number" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} incline" value={set.incline ?? ''} onfocus={selectAll} oninput={(e) => (set.incline = numOrUndef(e.currentTarget.value))} /></td>
+												<td><input class="inp inp-kg" type="number" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} speed" value={set.speed ?? ''} onfocus={selectAll} oninput={(e) => (set.speed = numOrUndef(e.currentTarget.value))} /></td>
 											{/if}
 										{:else if tt === 'time_hold'}
 											{@render restCell(exIndex, s, set, names[s]?.name ?? `Set ${s + 1}`)}
-											<td><input class="inp" type="text" inputmode="numeric" enterkeyhint="done" aria-label="{names[s]?.name ?? `Set ${s + 1}`} hold time" value={mmss(set.durationSec ?? 0)} onfocus={selectOnFocus} onchange={(e) => { set.durationSec = parsePadTime(e.currentTarget.value); offerSpread(exIndex, s, 'durationSec', mmss(set.durationSec ?? 0)); }} /></td>
+											<td><input class="inp" type="text" inputmode="numeric" enterkeyhint="done" aria-label="{names[s]?.name ?? `Set ${s + 1}`} hold time" value={mmss(set.durationSec ?? 0)} onfocus={selectAll} onchange={(e) => { set.durationSec = parsePadTime(e.currentTarget.value); offerSpread(exIndex, s, 'durationSec', mmss(set.durationSec ?? 0)); }} /></td>
 										{:else}
 											{@render restCell(exIndex, s, set, names[s]?.name ?? `Set ${s + 1}`)}
-											<td><input class="inp" type="number" inputmode="numeric" aria-label="{names[s]?.name ?? `Set ${s + 1}`} reps" value={set.reps ?? ''} onfocus={selectOnFocus} oninput={(e) => (set.reps = numOrUndef(e.currentTarget.value))} /></td>
+											<td><input class="inp" type="number" inputmode="numeric" aria-label="{names[s]?.name ?? `Set ${s + 1}`} reps" value={set.reps ?? ''} onfocus={selectAll} oninput={(e) => (set.reps = numOrUndef(e.currentTarget.value))} /></td>
 											{#if !bw}
 												<!-- on commit, the new load carries down to the later sets that still
 												     agreed with the old one (see workout.propagateWeight) -->
-												<td><input class="inp inp-kg" type="number" step="0.5" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} weight in kilograms" value={set.weight ?? ''} onfocus={(e) => { weightBefore = set.weight; selectOnFocus(e); }} oninput={(e) => (set.weight = numOrUndef(e.currentTarget.value))} onchange={() => { workout.propagateWeight(exIndex, s, weightBefore); offerSpread(exIndex, s, 'weight', `${set.weight} kg`); }} /></td>
+												<td><input class="inp inp-kg" type="number" step="0.5" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} weight in kilograms" value={set.weight ?? ''} onfocus={(e) => { weightBefore = set.weight; selectAll(e); }} oninput={(e) => (set.weight = numOrUndef(e.currentTarget.value))} onchange={() => { workout.propagateWeight(exIndex, s, weightBefore); offerSpread(exIndex, s, 'weight', `${set.weight} kg`); }} /></td>
 											{/if}
 											{#if settings.current.trackRpe}
-												<td><input class="inp" type="number" step="0.5" min="6" max="10" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} RPE" value={set.rpe ?? ''} oninput={(e) => (set.rpe = numOrUndef(e.currentTarget.value))} /></td>
+												<td><input class="inp" type="number" step="0.5" min="6" max="10" inputmode="decimal" aria-label="{names[s]?.name ?? `Set ${s + 1}`} RPE" value={set.rpe ?? ''} onfocus={selectAll} oninput={(e) => (set.rpe = numOrUndef(e.currentTarget.value))} /></td>
 											{/if}
 										{/if}
 									</tr>
@@ -1326,7 +1372,7 @@
 							<button
 								class="txt-sm tap-row"
 								style="display:flex;align-items:center;gap:6px;padding:9px 2px 0;color:var(--ink-2);background:none;border:none"
-								onclick={() => { spread = null; workout.addSet(exIndex); }}
+								onclick={() => { spread = null; addSetKeepingPlace(exIndex); }}
 							>
 								<Icon name="plus" size={13} sw={2.2} color="var(--ink-3)" />Add set
 							</button>
@@ -1376,7 +1422,7 @@
 						{/if}
 
 						{#if workout.restForSet?.ex === exIndex}
-							<div style="margin:14px 0"><RestBanner /></div>
+							<div style="margin:14px 0"><RestBanner compact={bannerCompact} onskip={skipFromBanner} /></div>
 						{/if}
 					</div>
 				{/each}
@@ -1401,6 +1447,18 @@
 					<Button variant="destructive" size="regular" onclick={discardWorkout}>Discard workout</Button>
 				</div>
 			</div>
+		</div>
+		<!-- Skip in the rest banner: its Undo, over the list for a few seconds. No height of
+		     its own, so nothing in the list moves when it comes or goes. -->
+		<div class="undo-toast">
+			{#if undoSkip != null}
+				{@const token = undoSkip}
+				<div class="undo-toast-pill" out:backdropOut>
+					<span aria-hidden="true">Rest skipped</span>
+					<button type="button" class="undo-toast-btn" aria-label="Undo skip" onclick={(e) => void undoSkipFromToast(token, e)} bind:this={undoEl}>Undo</button>
+				</div>
+			{/if}
+			<span class="sr-only" role="status">{undoSkip != null ? 'Rest skipped. Undo is available for 5 seconds' : ''}</span>
 		</div>
 	</div>
 	<!-- The left half of the unfolded iPhone Duo, or the raised half in the tabletop
@@ -1508,7 +1566,11 @@
 	<button class="sheet-backdrop" aria-label="Dismiss" onclick={finalizeSync} disabled={syncBusy} out:backdropOut></button>
 	<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1" bind:this={syncSheetEl} use:dialogFocus={dismissSyncIfIdle} use:sheetDrag={dismissSyncIfIdle} out:sheetOut>
 		<div class="sheet-grip" aria-hidden="true"></div>
-		<span class="stat-ic" style="width:46px;height:46px;background:var(--accent-tint);margin-bottom:14px"><Icon name="swap" size={22} color="var(--accent-ink)" /></span>
+		<!-- Not over the naming step: that one opens with the keyboard up, and on the folded
+		     Duo the icon's height is what cut Back and Save in half (seen 2026-12-24). -->
+		{#if !fork}
+			<span class="stat-ic" style="width:46px;height:46px;background:var(--accent-tint);margin-bottom:14px"><Icon name="swap" size={22} color="var(--accent-ink)" /></span>
+		{/if}
 
 		{#if syncPrompt.template && fork}
 			<!-- Step 2 of "Save as a new template": name it. The source template is not
@@ -1573,10 +1635,25 @@
 		{:else}
 			<div class="h-card" id="sheet-title" style="font-size:calc(var(--dt-base)*19/17);margin-bottom:6px">Save as a template?</div>
 			<div class="txt" style="margin-bottom:14px">Turn this quick-logged workout into a reusable template.</div>
-			<input class="inp" style="width:100%;height:44px;margin-bottom:16px" type="text" placeholder="Template name" bind:value={newTemplateName} />
+			<input
+				class="inp"
+				style="width:100%;height:44px;margin-bottom:8px;text-align:left;padding-inline:12px"
+				type="text"
+				placeholder="Template name"
+				aria-label="Template name"
+				aria-invalid={newNameTaken}
+				aria-describedby="new-name-hint"
+				autocapitalize="words"
+				enterkeyhint="done"
+				bind:value={newTemplateName}
+				onkeydown={(e) => e.key === 'Enter' && void saveAsNewTemplate(true)}
+			/>
+			<div id="new-name-hint" class="txt-sm" style="min-height:1.4em;margin:0 4px 12px;color:var(--warn)" aria-live="polite">
+				{#if newNameTaken}You already have a template with this name.{/if}
+			</div>
 			<div style="display:flex;gap:10px">
 				<Button variant="bordered" style="flex:1" onclick={() => saveAsNewTemplate(false)} disabled={syncBusy}>Don't save</Button>
-				<Button style="flex:1.3" onclick={() => saveAsNewTemplate(true)} disabled={syncBusy || !newTemplateName.trim()}>
+				<Button style="flex:1.3" onclick={() => saveAsNewTemplate(true)} disabled={syncBusy || !newTemplateName.trim() || newNameTaken}>
 					{syncBusy ? 'Working…' : 'Save as template'}
 				</Button>
 			</div>

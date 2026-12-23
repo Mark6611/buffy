@@ -16,7 +16,7 @@
 	import { setNames } from '$lib/setKind';
 	import { holdsRest, planShape, restsMidRound } from '$lib/workoutOrder';
 	import type { PlannedSet } from '$lib/types';
-	import { kg } from '$lib/format';
+	import { exactKg } from '$lib/format';
 	import { tick } from 'svelte';
 	import { backdropOut, dialogFocus, sheetDrag, sheetOut } from '$lib/sheet';
 
@@ -279,7 +279,7 @@
 		const names = setNames(te.plannedSets);
 		return te.plannedSets.map((ps, i) => {
 			const reps = ps.targetReps != null ? `${ps.targetReps}` : '';
-			const weight = ps.targetWeight != null ? kg(ps.targetWeight) : '';
+			const weight = ps.targetWeight != null ? exactKg(ps.targetWeight) : '';
 			const hold = ps.targetDurationSec != null ? mmss(ps.targetDurationSec) : '';
 			const detail = weight ? (reps ? `${weight}×${reps}` : `${weight} kg`) : ps.targetReps != null ? countOf(ps.targetReps, 'rep') : hold;
 			return { name: names[i].name, detail, warmup: ps.kind === 'warmup' };

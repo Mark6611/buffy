@@ -4,6 +4,7 @@ import {
 	firstIncomplete,
 	groupBounds,
 	holdsRest,
+	nextUp,
 	planShape,
 	roundMates,
 	restSource,
@@ -53,6 +54,31 @@ describe('firstIncomplete', () => {
 		expect(firstIncomplete(rows, (set, e, r) => set.completed || (e === 0 && r === 1))).toEqual({ ex: 1, set: 0 });
 		expect(firstIncomplete([le('a', [S(80, 8, true)])])).toBeNull();
 		expect(firstIncomplete([])).toBeNull();
+	});
+});
+
+describe('nextUp — the rest of what you are on, then the first set still open', () => {
+	it('with nothing logged yet it is the plain order', () => {
+		expect(nextUp([le('a', [S(80)]), le('b', [S(40)])], null)).toEqual({ ex: 0, set: 0 });
+	});
+	it('stays in the exercise after skipping ahead, then comes back for the skipped one', () => {
+		const rows = [le('a', [S(80), S(80)]), le('b', [S(40, 8, true), S(40)]), le('c', [S(10)])];
+		expect(nextUp(rows, 1)).toEqual({ ex: 1, set: 1 });
+		rows[1].sets[1].completed = true;
+		expect(nextUp(rows, 1)).toEqual({ ex: 0, set: 0 });
+	});
+	it('stays in the whole superset, round by round', () => {
+		const rows = [le('a', [S(80)]), le('b', [S(40, 8, true), S(40)], 'g'), le('c', [S(10), S(10)], 'g')];
+		expect(nextUp(rows, 1)).toEqual({ ex: 2, set: 0 });
+		rows[2].sets[0].completed = true;
+		expect(nextUp(rows, 2)).toEqual({ ex: 1, set: 1 });
+	});
+	it('leaves an exercise whose only open set is a warm-up passed over', () => {
+		const rows = [le('a', [S(80)]), le('b', [W(20), S(40, 8, true)])];
+		expect(nextUp(rows, 1)).toEqual({ ex: 0, set: 0 });
+	});
+	it('an exercise that is no longer there is the plain order again', () => {
+		expect(nextUp([le('a', [S(80)])], 4)).toEqual({ ex: 0, set: 0 });
 	});
 });
 
@@ -181,6 +207,17 @@ describe('upcomingSets', () => {
 		expect(queue.map((q) => [q.ex, q.set])).toEqual([[2, 0], [0, 0], [0, 1], [1, 0], [0, 2], [1, 1]]);
 	});
 
+	it('stays with the exercise its first set is in, as the pointer will', () => {
+		const rows = [le('a', [S(80), S(80)]), le('b', [S(40, 8, true), S(40), S(40)])];
+		const queue = upcomingSets(rows, [ex('a', 'A'), ex('b', 'B')], [[60, 60], [30, 30, 30]], 90, 1, 1);
+		expect(queue.map((q) => [q.ex, q.set])).toEqual([[1, 1], [1, 2], [0, 0], [0, 1]]);
+	});
+	it('plans no rest after the last set when the workout ends with it', () => {
+		const rows = [le('a', [S(80), S(80)])];
+		const rests = (after: boolean) => upcomingSets(rows, [ex('a', 'A')], [[60, 60]], 90, 0, 0, undefined, after).map((q) => q.restSec);
+		expect(rests(true)).toEqual([60, 60]);
+		expect(rests(false)).toEqual([60, 0]);
+	});
 	it('leaves out logged sets, falls back to the default rest, and survives missing metadata', () => {
 		const exercises = rows();
 		exercises[0].sets[0].completed = true;

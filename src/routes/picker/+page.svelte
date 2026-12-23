@@ -61,7 +61,12 @@
 		goto(`/exercise/new?${params}`);
 	}
 
+	// The row stays on screen while the way back runs: a double tap added (or swapped in)
+	// the exercise twice, and stepped back twice, out of the workout.
+	let picked = false;
 	function pick(ex: Exercise) {
+		if (picked) return;
+		picked = true;
 		if (to === 'tpl') editor.addExercise(ex);
 		else if (swapIndex != null) workout.swapExercise(swapIndex, ex);
 		else workout.addExercise(ex);

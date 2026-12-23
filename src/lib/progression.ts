@@ -1,8 +1,9 @@
 // Auto-progression suggestion logic — pure & framework-free so it's unit-testable.
-import type { Exercise, LoggedSet, PlannedSet, Template, TemplateExercise, WorkoutSession } from '$lib/types';
+import type { Exercise, LoggedSet, PlannedSet, ProgressionIncrements, Template, TemplateExercise, WorkoutSession } from '$lib/types';
 import type { ReadinessBand } from '$lib/readiness';
-import { countOf, kg } from '$lib/format';
+import { countOf, exactKg } from '$lib/format';
 import { isWarmup, pairWithPlan, workSets } from '$lib/setKind';
+import { weightStepFor } from '$lib/weightStep';
 
 export interface Suggestion {
 	last: string;
@@ -51,6 +52,9 @@ export interface SuggestionOpts {
 	/** Never add a step: return where to START (the plan as written, filled from what
 	 *  was lifted where it is blank). For filling rows when auto-progression is off. */
 	hold?: boolean;
+	/** The user's steps (Settings → Auto-progression): what a barbell, dumbbell or machine
+	 *  exercise goes up by (weightStep.ts). Omitted ⇒ every exercise uses its own step. */
+	increments?: ProgressionIncrements;
 }
 
 /**
@@ -106,7 +110,7 @@ function suggestFrom(
 		const planWins = !!opts.planEditedAt && !!lastAt && opts.planEditedAt > lastAt;
 		// Frozen: the plan as written (it is this gym's plan, or its weights were already
 		// taken out by the caller), filled from the other gym only where it is blank.
-		return plannedSuggestion(ex, working, done, opts.plannedSets, strained, planWins || frozen);
+		return plannedSuggestion(ex, working, done, opts.plannedSets, strained, planWins || frozen, opts.increments);
 	}
 	if (ex.trackingType === 'time_hold') {
 		const lastDur = Math.max(...working.map((s) => s.durationSec ?? 0));
@@ -144,12 +148,12 @@ function suggestFrom(
 		};
 	}
 
-	const step = ex.weightStep ?? (ex.loadType === 'per_side' ? 1 : 2.5);
+	const step = weightStepFor(ex, opts.increments);
 	const topWeight = Math.max(...working.map((s) => s.weight ?? 0));
 	return {
-		last: `${lastSet.reps ?? 0}×${kg(lastSet.weight)}kg${ex.loadType === 'per_side' ? ' ×2' : ''}`,
-		nextWeight: advance ? topWeight + step : topWeight,
-		stepLabel: advance ? `+${kg(step)}` : held ? 'hold (recovery)' : 'hold',
+		last: `${lastSet.reps ?? 0}×${exactKg(lastSet.weight)}kg${ex.loadType === 'per_side' ? ' ×2' : ''}`,
+		nextWeight: advance ? increased(topWeight, step) : topWeight,
+		stepLabel: advance ? `+${exactKg(step)}` : held ? 'hold (recovery)' : 'hold',
 		hit,
 		heldForRecovery: held
 	};
@@ -177,7 +181,8 @@ function plannedSuggestion(
 	done: LoggedSet[],
 	plan: readonly PlannedSet[],
 	strained: boolean,
-	planWins: boolean
+	planWins: boolean,
+	increments: ProgressionIncrements | undefined
 ): Suggestion | null {
 	if (!plan.length) return null;
 	// Planned warm-ups are rows like any other — they are paired and filled by index —
@@ -213,7 +218,7 @@ function plannedSuggestion(
 		? `${Math.floor((lastSet.durationSec ?? 0) / 60)}:${String((lastSet.durationSec ?? 0) % 60).padStart(2, '0')} hold`
 		: bodyweight
 			? countOf(lastSet.reps ?? 0, 'rep')
-			: `${lastSet.reps ?? 0}×${kg(lastSet.weight)}kg${ex.loadType === 'per_side' ? ' ×2' : ''}`;
+			: `${lastSet.reps ?? 0}×${exactKg(lastSet.weight)}kg${ex.loadType === 'per_side' ? ' ×2' : ''}`;
 	const metric = (v: Pick<LoggedSet, 'weight' | 'reps' | 'durationSec'> | undefined): number | undefined =>
 		hold ? v?.durationSec : bodyweight ? v?.reps : v?.weight;
 	const asTarget = (value: number | undefined): NextSet =>
@@ -243,7 +248,7 @@ function plannedSuggestion(
 		return meetsTarget(set.weight, target.weight);
 	});
 	const advance = hit && !strained;
-	const step = hold ? 5 : bodyweight ? 1 : ex.weightStep ?? (ex.loadType === 'per_side' ? 1 : 2.5);
+	const step = hold ? 5 : bodyweight ? 1 : weightStepFor(ex, increments);
 	const nextSets = targets.map((target, i) => {
 		if (isWarmup(plan[i])) return warmupTarget(i);
 		const planned = metric(target);
@@ -257,7 +262,7 @@ function plannedSuggestion(
 		nextSets,
 		hit,
 		heldForRecovery: hit && strained,
-		stepLabel: advance ? `+${kg(step)}${hold ? 's' : bodyweight ? ' rep' : ''}` : hit && strained ? 'hold (recovery)' : 'hold'
+		stepLabel: advance ? `+${exactKg(step)}${hold ? 's' : bodyweight ? ' rep' : ''}` : hit && strained ? 'hold (recovery)' : 'hold'
 	};
 }
 
@@ -338,7 +343,7 @@ export function applySuggestion(sets: LoggedSet[], suggestion: Suggestion): void
 /** The preview and logger display the same per-set targets that Start applies. */
 export function suggestionTargetLabel(suggestion: Suggestion): string {
 	const sets = suggestion.nextSets?.filter((set) => !set.warmup) ?? [{ weight: suggestion.nextWeight, reps: suggestion.nextReps, durationSec: suggestion.nextDurationSec }];
-	const labels = sets.map((set) => set.weight != null ? `${kg(set.weight)}kg` : set.reps != null ? countOf(set.reps, 'rep') : set.durationSec != null ? `${set.durationSec}s` : '—');
+	const labels = sets.map((set) => set.weight != null ? `${exactKg(set.weight)}kg` : set.reps != null ? countOf(set.reps, 'rep') : set.durationSec != null ? `${set.durationSec}s` : '—');
 	return labels.every((label) => label === labels[0]) ? labels[0] ?? '' : labels.join(' / ');
 }
 

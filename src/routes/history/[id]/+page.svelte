@@ -6,7 +6,7 @@
 	import { captureSessionIntensity } from '$lib/sessionIntensity';
 	import { cardioSplit500Sec } from '$lib/compute';
 	import { setNames } from '$lib/setKind';
-	import { mmss, kg } from '$lib/format';
+	import { mmss, exactKg } from '$lib/format';
 	import { takeJustSaved } from '$lib/justSaved';
 	import { buildTemplateFromSession, forkTemplateFromSession, suggestForkName, templateNameTaken } from '$lib/templateSync';
 	import { sheetOut, backdropOut, sheetDrag, dialogFocus } from '$lib/sheet';
@@ -48,9 +48,9 @@
 		// after the workout ended, so viewing a session is the natural retry point.
 		//
 		// Nested, with the OR on its own line, ON PURPOSE. This was
-		// `sess && (!sess.intensity || …)`, and the production bundle emits that
-		// shape with the grouping parentheses stripped (see exerciseSearch.ts), which
-		// turned a missing session into a TypeError here instead of a skipped backfill.
+		// `sess && (!sess.intensity || …)`, and Svelte's compiler then dropped the grouping
+		// parentheses (fixed since: compilerParens.test.ts), which turned a missing session
+		// into a TypeError here instead of a skipped backfill.
 		if (sess) {
 			const incomplete = !sess.intensity || !sess.whoop || !sess.calories;
 			if (incomplete) {
@@ -224,7 +224,7 @@
 					{:else if tt === 'time_hold'}
 						<td class="muted">{set.restTakenSec ? mmss(set.restTakenSec) : '—'}</td><td>{mmss(set.durationSec ?? 0)}</td>
 					{:else}
-						<td class="muted">{set.restTakenSec ? mmss(set.restTakenSec) : '—'}</td><td>{set.reps ?? ''}</td>{#if !bw}<td>{kg(set.weight)}</td>{/if}{#if hasRpe}<td class="muted">{set.rpe ?? '—'}</td>{/if}
+						<td class="muted">{set.restTakenSec ? mmss(set.restTakenSec) : '—'}</td><td>{set.reps ?? ''}</td>{#if !bw}<td>{exactKg(set.weight)}</td>{/if}{#if hasRpe}<td class="muted">{set.rpe ?? '—'}</td>{/if}
 					{/if}
 				</tr>
 			{/each}

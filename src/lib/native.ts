@@ -6,14 +6,20 @@ import { parseHingeState, type HingeState } from './hinge';
 export const isNative = Capacitor.isNativePlatform();
 
 /** Haptic feedback — native impact on iOS/Android; Web Vibration fallback (no-op on iOS Safari). */
-export async function haptic(style: 'light' | 'medium' | 'heavy' = 'medium'): Promise<void> {
+/** `double` is the end of a rest: two heavy taps, so that in a pocket or on a bench it
+ *  cannot be taken for the single one a logged set gives. */
+export async function haptic(style: 'light' | 'medium' | 'heavy' | 'double' = 'medium'): Promise<void> {
 	try {
 		if (isNative) {
 			const { Haptics, ImpactStyle } = await import('@capacitor/haptics');
-			const map = { light: ImpactStyle.Light, medium: ImpactStyle.Medium, heavy: ImpactStyle.Heavy };
+			const map = { light: ImpactStyle.Light, medium: ImpactStyle.Medium, heavy: ImpactStyle.Heavy, double: ImpactStyle.Heavy };
 			await Haptics.impact({ style: map[style] });
+			if (style !== 'double') return;
+			await new Promise((resolve) => setTimeout(resolve, 180));
+			await Haptics.impact({ style: ImpactStyle.Heavy });
 		} else if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-			navigator.vibrate(style === 'heavy' ? 60 : style === 'medium' ? 35 : 15);
+			const ms = { light: 15, medium: 35, heavy: 60, double: [60, 120, 60] };
+			navigator.vibrate(ms[style]);
 		}
 	} catch {
 		/* haptics are best-effort */

@@ -2,7 +2,7 @@
 // wrong in its first version are pinned by tests.
 import type { LoggedExercise, LoggedSet } from '$lib/types';
 import type { ExerciseKind } from '$lib/exerciseHistory';
-import { countOf, kg, mmss } from '$lib/format';
+import { countOf, exactKg, mmss } from '$lib/format';
 import { isSkippedWarmup } from '$lib/setKind';
 
 /**
@@ -45,8 +45,22 @@ export function plannedSetLabel(set: LoggedSet, ex: ExerciseKind): string {
 	}
 	const reps = set.reps != null ? `${set.reps}` : '';
 	if (ex.loadType === 'bodyweight') return set.reps != null ? countOf(set.reps, 'rep') : '';
-	const weight = set.weight != null ? kg(set.weight) : '';
+	const weight = set.weight != null ? exactKg(set.weight) : '';
 	if (weight && reps) return `${weight}×${reps}`;
 	if (weight) return `${weight} kg`;
 	return set.reps != null ? countOf(set.reps, 'rep') : '';
+}
+
+/** How many rows a freshly added exercise starts with: three sets, but one run or row. */
+export function defaultSetCount(ex: Pick<ExerciseKind, 'trackingType'>): number {
+	return ex.trackingType === 'cardio' ? 1 : 3;
+}
+
+/** The reps planned for a list of sets: "8", or "8–12" when they differ; '' for none. */
+export function repsLabel(reps: readonly (number | undefined)[]): string {
+	const known = reps.filter((n): n is number => n != null && n > 0);
+	if (!known.length) return '';
+	const low = Math.min(...known);
+	const high = Math.max(...known);
+	return low === high ? `${low}` : `${low}–${high}`;
 }

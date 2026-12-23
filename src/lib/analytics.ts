@@ -7,7 +7,7 @@ import {
   sessionDurationSec,
   cardioDistanceKm,
 } from "$lib/compute";
-import { countOf, kg, volK, mmss } from "$lib/format";
+import { countOf, exactKg, volK, mmss } from "$lib/format";
 import { workSets } from "$lib/setKind";
 // PR dates are ALL-TIME, so they can be years old — dayWithYear keeps "Sat 31 May"
 // from meaning two different years (relativeDay never prints one).
@@ -387,7 +387,7 @@ export function progression(
       prs.push({
         ic: "dumbbell",
         l: "All-time heaviest",
-        v: `${kg(bestW)} kg`,
+        v: `${exactKg(bestW)} kg`,
         when: dayWithYear(bestWDate, now),
       });
     if (best1)
@@ -401,7 +401,7 @@ export function progression(
       prs.push({
         ic: "arrowU",
         l: "All-time most reps",
-        v: `${bestReps} @ ${kg(bestRepsW)} kg`,
+        v: `${bestReps} @ ${exactKg(bestRepsW)} kg`,
         when: dayWithYear(bestRepsDate, now),
       });
     if (bestVol)
@@ -440,7 +440,7 @@ export function progression(
   const last = topset[topset.length - 1] ?? 0;
   const pct = first > 0 ? Math.round(((last - first) / first) * 100) : 0;
   const fmt = (n: number) =>
-    hasWeight ? `${kg(n)}` : isTime ? mmss(n) : `${n}`;
+    hasWeight ? `${exactKg(n)}` : isTime ? mmss(n) : `${n}`;
   const unit = hasWeight ? " kg" : bw ? " reps" : "";
   const summary = topset.length
     ? `${fmt(first)} → ${fmt(last)}${unit} · ${pct >= 0 ? "+" : ""}${pct}%`
@@ -528,14 +528,14 @@ export function recentPRs(
         ? countOf(best, "rep")
         : isCardio
         ? dist(best)
-        : `${kg(best)} kg`,
+        : `${exactKg(best)} kg`,
       delta: isTime
         ? `+${Math.round(d)}s`
         : bw
         ? `+${d}`
         : isCardio
         ? `+${dist(d)}`
-        : `+${kg(d)}`,
+        : `+${exactKg(d)}`,
       when: dayWithYear(date, now),
       date,
     });

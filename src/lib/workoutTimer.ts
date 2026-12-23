@@ -1,7 +1,6 @@
 // The timer pill in the folded iPhone Duo's status column, on the live workout
 // (WorkoutTimer.svelte): when it shows, what it shows, and what it says. Pure, so the
-// rules are pinned by tests — and plain .ts on purpose: a mixed ||/&& in a .svelte or
-// .svelte.ts file ships with its parentheses stripped (CLAUDE.md, "Svelte gotchas").
+// rules are pinned by tests.
 //
 // The status-column rail (StatusRail) steps aside in the live workout: a tap there must
 // never leave the workout. This pill takes the empty column instead, and never
@@ -93,6 +92,15 @@ export function restFraction(remainingSec: number, seedSec: number): number {
 	return seedSec > 0 ? Math.max(0, Math.min(1, remainingSec / seedSec)) : 0;
 }
 
+/**
+ * A rest's length after −15 or +15. Adding to one that has run out starts from now: at 0:40
+ * over, +15 is fifteen seconds more, as the Lock Screen's +30 already is. Never under 5 s.
+ */
+export function restSeedAfter(seedSec: number, elapsedSec: number, delta: number): number {
+	const from = delta > 0 ? Math.max(seedSec, elapsedSec) : seedSec;
+	return Math.max(5, Math.round(from + delta));
+}
+
 /** Whether this exercise's sets are timed holds (the Hold column). */
 export function isHoldExercise(ex: Pick<Exercise, 'trackingType'> | undefined): boolean {
 	return ex?.trackingType === 'time_hold';
@@ -131,8 +139,8 @@ export function whichShort(sets: readonly LoggedSet[], index: number): string {
 
 /**
  * Whether the workout has gone past the set `at`: one that comes after it in the logging
- * order is done. The machine was busy, say, so the user went on. What comes next is still
- * the first set left open, on the list and on the Lock Screen as well.
+ * order is done. The machine was busy, say, so the user went on, finished that exercise,
+ * and what comes next is the one passed over ($lib/workoutOrder nextUp).
  *
  * In a superset the order is every warm-up, one exercise after the other, then rounds
  * (workoutOrder.ts): A1, B1, A2 is the usual way round; A2 done before B1 (straight

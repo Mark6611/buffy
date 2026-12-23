@@ -14,9 +14,6 @@
 // Brew Log) insets both sides — the notch side and its mirror, 59–62pt each — and
 // the Duo's status area moved to the top leaves the right at 0. `foldable` stands in
 // for `native` where the shell is faked (verify-duo-layout, e2e).
-//
-// Plain .ts on purpose: a mixed ||/&& in a .svelte or .svelte.ts file ships with its
-// parentheses stripped (CLAUDE.md, "Svelte gotchas").
 import type { IconName } from './icons';
 
 export type RailSection = 'workouts' | 'trends' | 'history' | 'settings';

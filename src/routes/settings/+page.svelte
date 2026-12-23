@@ -1,14 +1,17 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { settings } from '$lib/stores/settings.svelte';
-	import { mmss, parseMmss } from '$lib/format';
+	import { mmss, parsePadTime } from '$lib/format';
+	import { selectAll } from '$lib/selectAll';
 	import { isNative, requestHealthAuthorization, requestHealthReadAuthorization, cloudSyncIsAvailable } from '$lib/native';
 	import { recovery } from '$lib/stores/recovery.svelte';
 	import { whoop } from '$lib/stores/whoop.svelte';
 	import { runCloudSync, LAST_CLOUD_SYNC_KEY } from '$lib/cloudSync';
 	import { exportJSON } from '$lib/data';
 	import { getRepository } from '$lib/db';
-	import { isDemoSessionId } from '$lib/db/seed';
+	import { DEFAULT_SETTINGS, isDemoSessionId } from '$lib/db/seed';
+	import { isUsableStep, stepsInForce } from '$lib/weightStep';
+	import type { ProgressionIncrements } from '$lib/types';
 	import { relativeDay } from '$lib/format';
 	import TopBar from '$lib/components/TopBar.svelte';
 	import Button from '$lib/components/Button.svelte';
@@ -149,12 +152,38 @@
 
 	const s = $derived(settings.current);
 
-	function saveRest(v: string) {
-		settings.save({ defaultRestSec: parseMmss(v) });
+	// ── Numbers that cannot be blank or zero. A blank Default rest was saved as 0 (a rest
+	// that is over as it starts) and a step of 0 would never add any weight. The field goes
+	// back to what is stored and a line under its card says why, until the next good entry.
+	let restError = $state('');
+	let stepError = $state('');
+	function saveRest(field: HTMLInputElement) {
+		const sec = parsePadTime(field.value);
+		if (sec <= 0) {
+			field.value = mmss(s.defaultRestSec);
+			restError = 'Default rest has to be more than 00:00. It was not changed.';
+			return;
+		}
+		restError = '';
+		field.value = mmss(sec); // "90" → "01:30", also when that is what was stored already
+		settings.save({ defaultRestSec: sec });
 	}
-	function saveIncrement(key: 'barbell' | 'dumbbellPerSide' | 'machinePin', v: string) {
-		const n = parseFloat(v);
-		if (Number.isFinite(n)) settings.save({ increments: { ...s.increments, [key]: n } });
+	const steps = $derived(stepsInForce(s.increments, DEFAULT_SETTINGS.increments));
+	const STEP_NAME: Record<keyof ProgressionIncrements, string> = {
+		barbell: 'Barbell step',
+		dumbbellPerSide: 'Dumbbell step',
+		machinePin: 'Machine pin step'
+	};
+	function saveIncrement(key: keyof ProgressionIncrements, field: HTMLInputElement) {
+		const n = parseFloat(field.value);
+		if (!isUsableStep(n)) {
+			field.value = String(steps[key]);
+			stepError = `${STEP_NAME[key]} has to be more than 0 kg. It was not changed.`;
+			return;
+		}
+		stepError = '';
+		field.value = String(n);
+		settings.save({ increments: { ...s.increments, [key]: n } });
 	}
 
 	async function toggleHealth() {
@@ -227,7 +256,6 @@
 		}
 	}
 
-	// script-level guard — see home's whoopToday note (compiler paren-drop bug)
 	const whoopTodayRow = $derived.by(() => {
 		const t = whoop.today;
 		if (!t) return null;
@@ -318,9 +346,12 @@
 				<div class="card">
 					<div class="row" style="justify-content:space-between">
 						<div><div style="font-weight:500">Default rest</div><div class="txt-sm">seeds the countdown</div></div>
-						<input class="inp" type="text" aria-label="Default rest, minutes and seconds" value={mmss(s.defaultRestSec)} onchange={(e) => saveRest(e.currentTarget.value)} />
+						<input class="inp" type="text" inputmode="numeric" enterkeyhint="done" aria-label="Default rest, minutes and seconds" value={mmss(s.defaultRestSec)} onfocus={selectAll} onchange={(e) => saveRest(e.currentTarget)} />
 					</div>
 				</div>
+				{#if restError}
+					<div class="txt-sm" role="alert" style="color:var(--warn);margin-top:8px;padding-inline:4px">{restError}</div>
+				{/if}
 			</div>
 
 			<div>
@@ -338,20 +369,23 @@
 					<div class="divider"></div>
 					<div class="row" style="justify-content:space-between">
 						<div style="font-weight:500">Barbell step</div>
-						<input class="inp inp-kg" type="number" step="0.5" aria-label="Barbell step in kilograms" value={s.increments.barbell} onchange={(e) => saveIncrement('barbell', e.currentTarget.value)} />
+						<input class="inp inp-kg" type="number" step="0.5" inputmode="decimal" enterkeyhint="done" aria-label="Barbell step in kilograms" value={steps.barbell} onfocus={selectAll} onchange={(e) => saveIncrement('barbell', e.currentTarget)} />
 					</div>
 					<div class="divider"></div>
 					<div class="row" style="justify-content:space-between">
 						<div style="font-weight:500">Dumbbell step <span class="txt-sm">per side</span></div>
-						<input class="inp inp-kg" type="number" step="0.5" aria-label="Dumbbell step per side in kilograms" value={s.increments.dumbbellPerSide} onchange={(e) => saveIncrement('dumbbellPerSide', e.currentTarget.value)} />
+						<input class="inp inp-kg" type="number" step="0.5" inputmode="decimal" enterkeyhint="done" aria-label="Dumbbell step per side in kilograms" value={steps.dumbbellPerSide} onfocus={selectAll} onchange={(e) => saveIncrement('dumbbellPerSide', e.currentTarget)} />
 					</div>
 					<div class="divider"></div>
 					<div class="row" style="justify-content:space-between">
 						<div style="font-weight:500">Machine pin step</div>
-						<input class="inp inp-kg" type="number" step="1" aria-label="Machine pin step in kilograms" value={s.increments.machinePin} onchange={(e) => saveIncrement('machinePin', e.currentTarget.value)} />
+						<input class="inp inp-kg" type="number" step="1" inputmode="decimal" enterkeyhint="done" aria-label="Machine pin step in kilograms" value={steps.machinePin} onfocus={selectAll} onchange={(e) => saveIncrement('machinePin', e.currentTarget)} />
 					</div>
 				</div>
-				<div class="txt-sm" style="margin-top:8px;padding-inline:4px">Thresholds & increments are yours to tune — nothing is hard-coded.</div>
+				{#if stepError}
+					<div class="txt-sm" role="alert" style="color:var(--warn);margin-top:8px;padding-inline:4px">{stepError}</div>
+				{/if}
+				<div class="txt-sm" style="margin-top:8px;padding-inline:4px">These steps apply to every barbell, dumbbell and machine exercise. Cables and kettlebells keep their own.</div>
 			</div>
 
 			<div>
@@ -368,7 +402,7 @@
 					<div class="card card-pad" data-web-only style="margin-top:8px;display:flex;gap:10px;background:var(--warn-tint);border-color:transparent">
 						<Icon name="bolt" size={18} color="var(--warn)" />
 						<div class="txt-sm" style="color:var(--ink-2)">
-							<b style="color:var(--ink)">In the browser:</b> Safari can’t vibrate, so the buzz is in the iPhone app only. Here, watch for the on-screen “Next set” cue — the in-app countdown is the source of truth.
+							<b style="color:var(--ink)">In the browser:</b> Safari can’t vibrate, so the buzz is in the iPhone app only. Here, watch for the on-screen “Rest over” cue — the in-app countdown is the source of truth.
 						</div>
 					</div>
 				{/if}

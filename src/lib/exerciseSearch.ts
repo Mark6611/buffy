@@ -84,24 +84,15 @@ export function matchesExercise(ex: Exercise, query: string): boolean {
  *
  * Lives in this plain module ON PURPOSE, written as statements rather than one
  * boolean. It used to be `(filter === 'All' || equipLabel(e.equipment) === filter)
- * && matchesExercise(e, q)` inside the picker's $derived, and the production
- * bundle emitted that with the grouping parentheses stripped — `All || (equip &&
- * matches)` — so under the default "All" chip every row passed and typing did
- * nothing.
+ * && matchesExercise(e, q)` inside the picker's $derived, and that shipped with the
+ * grouping parentheses stripped — `All || (equip && matches)` — so under the default
+ * "All" chip every row passed and typing did nothing.
  *
- * Where the drop happens (verified 2026-08-11, svelte 5.56.1 / vite 8.0.16 /
- * rolldown 1.0.3): NOT Svelte's compiler — `compile()` on this exact source
- * preserves the parens in dev and prod — and NOT the minifier, since a
- * `--minify false` bundle already lacks them. It is Rolldown's handling of
- * vite-plugin-svelte's output: in that same unminified bundle, identical shapes
- * in plain .ts modules (sessionIntensity.ts) kept their parens verbatim, while
- * every .svelte / .svelte.ts site lost them (this one, whoop.svelte.ts, the
- * history detail page; editor.svelte.ts and the home page hit it earlier).
- *
- * So: mixed `||` / `&&` logic does not belong in a .svelte or .svelte.ts file.
- * Put it in a plain module, or write it as statements. Unit tests pin this
- * function's behaviour; e2e/picker.spec.ts pins it against the production
- * bundle, the only place the bug can actually appear.
+ * The cause (settled 2026-12-23): esrap 2.2.10, the printer inside Svelte's compiler.
+ * It dropped the parentheses of a mixed `||` / `&&` in every .svelte and .svelte.ts
+ * file; a plain .ts file never goes through it. (An earlier note here blamed Rolldown.)
+ * The lock file holds 2.2.11, which keeps them, and src/lib/compilerParens.test.ts fails if
+ * another version loses them; e2e/picker.spec.ts pins this one in the production bundle.
  *
  * The sort belongs here too: listExercises() returns IndexedDB key order (UTF-16
  * code units), where every capitalised name sorts above every lowercase one, so a

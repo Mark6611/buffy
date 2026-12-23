@@ -9,7 +9,7 @@ import { applySuggestion, computeSuggestion, topCompletedLoad, type Suggestion }
 import { recovery } from './recovery.svelte';
 import { isGymScoped, lastTimeFor, normalizeGym, planWeightsApply, sameGym } from '$lib/gyms';
 import { isWarmup, lastWorkOrAny, setWarmup } from '$lib/setKind';
-import { continuesRound, firstIncomplete, groupBounds, holdsRest, restSource, upcomingSets } from '$lib/workoutOrder';
+import { continuesRound, groupBounds, holdsRest, nextUp, restSource, upcomingSets } from '$lib/workoutOrder';
 import {
 	haptic,
 	keepAwake,
@@ -25,7 +25,8 @@ import {
 	cancelHoldTargetAlert,
 	type WorkoutLiveEvent
 } from '$lib/native';
-import { heldSeconds, holdTargetSec, isHoldExercise, UNDO_WINDOW_MS } from '$lib/workoutTimer';
+import { heldSeconds, holdTargetSec, isHoldExercise, restSeedAfter, UNDO_WINDOW_MS } from '$lib/workoutTimer';
+import { defaultSetCount, repsLabel } from '$lib/workoutNow';
 import { newId } from '$lib/id';
 import { IDLE_AFTER_LAST_SET_MS } from '$lib/finishCheck';
 import type { PlanRow, SetRest } from '$lib/templateSync';
@@ -37,19 +38,6 @@ import type { PlanRow, SetRest } from '$lib/templateSync';
 // the right store and the repository boundary doesn't apply.
 const RESUME_KEY = 'buffy:activeWorkout';
 
-/**
- * Today's recovery band for the suggestions — but a start never waits more than a
- * moment for it. With Whoop connected the refresh is a network call (CapacitorHttp's
- * own timeout is 600 s), and on a gym's weak signal Start looked dead. Past 1.5 s the
- * workout starts on the last band known; the refresh carries on and is there next time.
- */
-async function recoveryInTime(): Promise<void> {
-	await Promise.race([
-		recovery.refresh().catch(() => {}),
-		new Promise<void>((resolve) => setTimeout(resolve, 1500))
-	]);
-}
-
 interface ResumeSnapshot {
 	session: WorkoutSession;
 	plannedRest: number[][];
@@ -57,6 +45,10 @@ interface ResumeSnapshot {
 	typedRest?: boolean[][];
 	/** The planned set each one was started from (SetRest.from). Absent likewise. */
 	planRow?: (PlanRow | null)[][];
+	/** The reps each set was planned with. Absent in snapshots from builds up to 31. */
+	planReps?: (number | null)[][];
+	/** The exercise a set was last logged in (onRow), by position. Absent likewise. */
+	onEx?: number | null;
 	/** Exercise metadata parallel to session.exercises. Snapshotted (rather than
 	 *  re-read on resume) so the table renders with the RIGHT columns on the first
 	 *  paint, and so the Live Activity keeps the exercise name instead of falling
@@ -139,7 +131,8 @@ async function suggestAtGym(
 		occurrence: plan.occurrence,
 		// a hand edit of the template's targets is about ITS gym's numbers
 		planEditedAt: weightsApply ? plan.planEditedAt : undefined,
-		elsewhere
+		elsewhere,
+		increments: settings.current.increments // Settings → Auto-progression
 	};
 	return { last, suggestion: computeSuggestion(ex, last, opts), start: computeSuggestion(ex, last, { ...opts, hold: true }) };
 }
@@ -165,6 +158,15 @@ export interface ActiveHold {
 	reached: boolean;
 }
 
+/** A rest as it stood, to be put back (Skip's Undo, a tick taken back). */
+interface RestState {
+	restSeedSec: number;
+	restRunning: boolean;
+	restStartedAtMs: number;
+	restAccumSec: number;
+	restHapticFired: boolean;
+}
+
 /** Everything Skip changed, for Undo (skipRestUndoable / undoSkipRest). */
 interface SkipUndo {
 	token: number;
@@ -175,14 +177,26 @@ interface SkipUndo {
 	setIndex: number;
 	hadTaken: boolean;
 	taken: number | undefined;
-	rest: {
-		restForSet: { ex: number; set: number };
-		restSeedSec: number;
-		restRunning: boolean;
-		restStartedAtMs: number;
-		restAccumSec: number;
-		restHapticFired: boolean;
-	};
+	rest: RestState & { restForSet: { ex: number; set: number } };
+	/** the tick that rest followed can still be taken back once the skip is undone */
+	tick: TickUndo | null;
+}
+
+/**
+ * Everything the last tick changed besides the set itself, so that unticking the same set
+ * takes ALL of it back: a tick on the wrong row used to end the rest that was running and
+ * stamp it on the set before, and unticking gave neither back.
+ * The rows are held by OBJECT, so a move or a deletion in between needs no bookkeeping. In
+ * memory only: after a relaunch an untick just unticks.
+ */
+interface TickUndo {
+	set: LoggedSet;
+	on: LoggedExercise | null;
+	lastSetAtMs: number;
+	idleFromMs: number;
+	resumedAtMs: number;
+	/** the rest the tick ended, and what it stamped on the set that rest was for */
+	rest: (RestState & { le: LoggedExercise; set: LoggedSet; hadTaken: boolean; taken: number | undefined }) | null;
 }
 
 class WorkoutStore {
@@ -206,8 +220,16 @@ class WorkoutStore {
 	 *  after a skip, a move or a deletion it can no longer be found by counting. */
 	private planRow = new WeakMap<LoggedSet, PlanRow>();
 
+	/** The reps each set was planned with, for the exercise's header: the cell itself
+	 *  becomes what was really done. Kept and persisted like the two above. */
+	private planReps = new WeakMap<LoggedSet, number>();
+
 	activeEx = $state(0);
 	activeSet = $state(0);
+	/** The exercise a set was last logged in: what comes next stays in it (or in its
+	 *  superset) until it is done — see nextUp in $lib/workoutOrder. By object, so moving
+	 *  the list around it changes nothing; persisted by position. */
+	private onRow = $state.raw<LoggedExercise | null>(null);
 
 	// Rest timer — wall-clock based. Elapsed is DERIVED from timestamps (see the
 	// restElapsedSec getter), never incremented tick-by-tick, so it stays correct
@@ -247,6 +269,8 @@ class WorkoutStore {
 	private skipUndo = $state.raw<SkipUndo | null>(null);
 	private skipUndoTimer: ReturnType<typeof setTimeout> | null = null;
 	private undoSeq = 0;
+	/** What the last tick changed, until another tick or a skipped rest (see TickUndo). */
+	private tickUndo: TickUndo | null = null;
 
 	constructor() {
 		if (typeof document !== 'undefined') {
@@ -272,6 +296,8 @@ class WorkoutStore {
 						plannedRest: $state.snapshot(this.plannedRest) as number[][],
 						typedRest: this.session.exercises.map((le) => le.sets.map((set) => this.typedRest.has(set))),
 						planRow: this.session.exercises.map((le) => le.sets.map((set) => this.planRow.get(set) ?? null)),
+						planReps: this.session.exercises.map((le) => le.sets.map((set) => this.planReps.get(set) ?? null)),
+						onEx: this.onIndex,
 						meta: $state.snapshot(this.meta) as Exercise[],
 						suggestions: $state.snapshot(this.suggestions),
 						activeEx: this.activeEx,
@@ -338,7 +364,7 @@ class WorkoutStore {
 				if (this.restAlertAtMs > 0) this.restHapticFired = true;
 				else if (settings.current.hapticAtRestEnd) {
 					this.restHapticFired = true;
-					haptic('heavy'); // rest hit zero — native buzz on iOS; on-screen cue everywhere
+					haptic('double'); // rest hit zero: two buzzes, unlike a logged set's one
 				}
 			}
 			this.holdTick();
@@ -411,7 +437,7 @@ class WorkoutStore {
 		const occurrences = new Map<string, number>();
 		// A workout starts at its template's gym; the gym row on the workout screen moves it.
 		const gym = normalizeGym(tpl.gym);
-		if (settings.current.autoProgression) await recoveryInTime(); // suggestions must see today's band, not last view's
+		if (settings.current.autoProgression) await recovery.inTime(); // suggestions must see today's band; never waits long for it
 		for (const [i, ex] of meta.entries()) {
 			const occurrence = occurrences.get(ex.id) ?? 0;
 			occurrences.set(ex.id, occurrence + 1);
@@ -448,8 +474,9 @@ class WorkoutStore {
 				this.planRow.set(set, { ex: planIndex[e], warmup: isWarmup(set), nth });
 			})
 		);
+		this.session.exercises.forEach((le) => this.keepPlanReps(le));
 		this.resetTimerState();
-		this.setActiveToFirstIncomplete();
+		this.pointToNext();
 		this.nowMs = Date.now();
 		this.ensureInterval();
 		keepAwake();
@@ -556,8 +583,13 @@ class WorkoutStore {
 				if (snap.typedRest?.[e]?.[i]) this.typedRest.add(set);
 				const from = snap.planRow?.[e]?.[i];
 				if (from) this.planRow.set(set, from);
+				const reps = snap.planReps?.[e]?.[i];
+				if (reps != null) this.planReps.set(set, reps);
 			})
 		);
+		// a snapshot from before the field: the set being rested on says which exercise it is
+		this.onRow = this.session.exercises[snap.onEx ?? snap.restForSet?.ex ?? -1] ?? null;
+		this.pointToNext(); // …and such a snapshot's pointer is still on the exercise skipped
 		this.nowMs = Date.now();
 
 		this.dropStaleRest();
@@ -597,7 +629,7 @@ class WorkoutStore {
 		const sugg = new Map<LoggedExercise, Suggestion | null>();
 		const tpl = s.sourceTemplateId ? await repo.getTemplate(s.sourceTemplateId) : undefined;
 		const occurrences = new Map<string, number>();
-		if (settings.current.autoProgression) await recoveryInTime(); // suggestions must see today's band, not last view's
+		if (settings.current.autoProgression) await recovery.inTime(); // suggestions must see today's band; never waits long for it
 		for (const le of rows) {
 			const preserved = saved.get(le);
 			if (preserved !== undefined) {
@@ -639,7 +671,7 @@ class WorkoutStore {
 		this.restLiveSync();
 	}
 
-	addExercise(ex: Exercise, sets = 3) {
+	addExercise(ex: Exercise, sets = defaultSetCount(ex)) {
 		if (!this.session) return;
 		this.meta.push(ex);
 		this.suggestions.push(null);
@@ -655,9 +687,15 @@ class WorkoutStore {
 				perSide: ex.loadType === 'per_side' ? true : undefined
 			}))
 		});
+		const added = this.session.exercises[this.session.exercises.length - 1];
+		this.keepPlanReps(added);
+		this.restAfterAll();
+		// with everything else done, this is what comes next: here and on the Lock Screen
+		this.pointToNext();
+		this.restLiveSync();
 		// Same call swapExercise ends with: an exercise added mid-session has a history
 		// too — it feeds the "last time" readout AND primes the blank cells from it.
-		void this.hydrateSuggestionFor(ex, this.session.exercises[this.session.exercises.length - 1]);
+		void this.hydrateSuggestionFor(ex, added);
 	}
 
 	/** Remove an exercise entirely from the in-progress workout (any logged sets on it are lost). */
@@ -665,6 +703,11 @@ class WorkoutStore {
 		const s = this.session;
 		if (!s || !s.exercises[exIndex]) return;
 		this.dropSkipUndo();
+		// taken out of a superset: its partners are what the user is still on
+		if (this.onIndex === exIndex) {
+			const { start, end } = this.groupBounds(exIndex);
+			this.onRow = start === end ? null : s.exercises[exIndex > start ? exIndex - 1 : exIndex + 1];
+		}
 		s.exercises.splice(exIndex, 1);
 		this.meta.splice(exIndex, 1);
 		this.plannedRest.splice(exIndex, 1);
@@ -672,18 +715,13 @@ class WorkoutStore {
 
 		if (this.restForSet?.ex === exIndex) {
 			// the exercise we were resting for is gone — nothing left to record it against
-			this.dropRestAlert();
-			this.restRunning = false;
-			this.restAccumSec = 0;
-			this.restStartedAtMs = 0;
-			this.restSeedSec = 0;
-			this.restForSet = null;
-			this.restHapticFired = false;
+			this.clearRest();
 		} else if (this.restForSet && this.restForSet.ex > exIndex) {
 			this.restForSet = { ...this.restForSet, ex: this.restForSet.ex - 1 };
 		}
-		this.setActiveToFirstIncomplete();
-		// all sets complete: setActiveToFirstIncomplete leaves activeEx untouched,
+		this.noRestIfOver();
+		this.pointToNext();
+		// all sets complete: pointToNext leaves activeEx untouched,
 		// which can now point past the shortened list (UI would read "2/1")
 		if (this.activeEx >= s.exercises.length) {
 			this.activeEx = Math.max(0, s.exercises.length - 1);
@@ -701,7 +739,11 @@ class WorkoutStore {
 		const le = s?.exercises[exIndex];
 		if (!s || !le) return;
 		this.dropSkipUndo();
-		const setCount = le.sets.length || 3;
+		// the same number of sets, except to or from cardio: four rows of treadmill are not
+		// four sets of bench, and one treadmill row is not one set of it
+		const cardioChanged = (this.meta[exIndex]?.trackingType === 'cardio') !== (newEx.trackingType === 'cardio');
+		const setCount = cardioChanged ? defaultSetCount(newEx) : le.sets.length || defaultSetCount(newEx);
+		const wasOn = this.onIndex === exIndex;
 
 		this.meta[exIndex] = newEx;
 		this.suggestions[exIndex] = null;
@@ -717,6 +759,8 @@ class WorkoutStore {
 				perSide: newEx.loadType === 'per_side' ? true : undefined
 			}))
 		};
+		this.keepPlanReps(s.exercises[exIndex]);
+		if (wasOn) this.onRow = s.exercises[exIndex]; // the same place in the workout
 
 		if (this.restForSet?.ex === exIndex) {
 			// the exercise identity changed mid-rest — nothing left to record the old rest against
@@ -728,7 +772,7 @@ class WorkoutStore {
 			this.restForSet = null;
 			this.restHapticFired = false;
 		}
-		this.setActiveToFirstIncomplete();
+		this.pointToNext();
 		this.checkHold();
 		this.restLiveSync();
 		void this.hydrateSuggestionFor(newEx, s.exercises[exIndex]);
@@ -883,7 +927,7 @@ class WorkoutStore {
 		setWarmup(set, on);
 		// a warm-up with a working set done after it is skipped (setKind isSkippedWarmup):
 		// the pointer moves off it, as it does off a ticked set
-		this.setActiveToFirstIncomplete();
+		this.pointToNext();
 		this.restLiveSync(); // its name on the Lock Screen changed ("warm-up 1" / "set 1/3")
 	}
 
@@ -927,7 +971,7 @@ class WorkoutStore {
 		if (restLe && this.restForSet) {
 			this.restForSet = { ...this.restForSet, ex: s.exercises.indexOf(restLe) };
 		}
-		this.setActiveToFirstIncomplete();
+		this.pointToNext();
 		this.checkHold(); // a hold remembers its set's position too
 		this.restLiveSync();
 	}
@@ -945,14 +989,22 @@ class WorkoutStore {
 			reps: last?.reps,
 			weight: last?.weight,
 			durationSec: last?.durationSec,
+			// a treadmill or a rower: the same time, incline, speed and distance again
+			timeSec: last?.timeSec,
+			incline: last?.incline,
+			speed: last?.speed,
+			distanceMeters: last?.distanceMeters,
 			perSide: last?.perSide
 		});
+		const planned = last ? this.planReps.get(last) : undefined;
+		if (planned != null) this.planReps.set(le.sets[le.sets.length - 1], planned);
 		// ...and its rest from that same row, not from whatever happens to be last
 		const from = last ? le.sets.indexOf(last) : -1;
 		const rests = this.plannedRest[exIndex];
 		rests?.push((from >= 0 ? rests[from] : undefined) ?? rests[rests.length - 1] ?? settings.current.defaultRestSec);
+		this.restAfterAll();
 		// if everything was complete, the new set is now the workout's next target
-		this.setActiveToFirstIncomplete();
+		this.pointToNext();
 		this.restLiveSync();
 	}
 
@@ -975,18 +1027,13 @@ class WorkoutStore {
 		if (this.restForSet?.ex === exIndex) {
 			if (this.restForSet.set === setIndex) {
 				// the set we were resting after is gone — nothing to record the rest against
-				this.dropRestAlert();
-				this.restRunning = false;
-				this.restAccumSec = 0;
-				this.restStartedAtMs = 0;
-				this.restSeedSec = 0;
-				this.restForSet = null;
-				this.restHapticFired = false;
+				this.clearRest();
 			} else if (this.restForSet.set > setIndex) {
 				this.restForSet = { ...this.restForSet, set: this.restForSet.set - 1 };
 			}
 		}
-		this.setActiveToFirstIncomplete();
+		this.noRestIfOver();
+		this.pointToNext();
 		// mirror removeExercise's clamp: with everything complete the active pointer
 		// can be left past the shortened set list
 		if (this.activeEx === exIndex && this.activeSet >= le.sets.length) {
@@ -1014,7 +1061,8 @@ class WorkoutStore {
 				this.restForSet = null;
 				this.restHapticFired = false;
 			}
-			this.setActiveToFirstIncomplete();
+			if (this.tickUndo?.set === set) this.takeBackTick(this.tickUndo);
+			this.pointToNext();
 			this.checkHold();
 			this.restLiveSync();
 			return;
@@ -1027,6 +1075,38 @@ class WorkoutStore {
 	}
 
 	/**
+	 * The set ticked last was unticked: put back everything else that tick changed — the
+	 * rest it ended (with the time since: that was rest too), what it stamped on the set
+	 * before, the exercise being trained, and when the last set was logged.
+	 */
+	private takeBackTick(u: TickUndo) {
+		this.tickUndo = null;
+		const s = this.session;
+		if (!s) return;
+		this.onRow = u.on;
+		this.lastSetAtMs = u.lastSetAtMs;
+		this.idleFromMs = u.idleFromMs;
+		this.resumedAtMs = u.resumedAtMs;
+		if (!u.rest || this.restForSet) return;
+		// its exercise or its set may have been removed, or unticked, since
+		const ex = s.exercises.indexOf(u.rest.le);
+		const set = ex < 0 ? -1 : s.exercises[ex].sets.indexOf(u.rest.set);
+		if (set < 0 || !u.rest.set.completed) return;
+		if (u.rest.hadTaken) u.rest.set.restTakenSec = u.rest.taken;
+		else delete u.rest.set.restTakenSec;
+		this.restForSet = { ex, set };
+		this.restSeedSec = u.rest.restSeedSec;
+		this.restRunning = u.rest.restRunning;
+		this.restStartedAtMs = u.rest.restStartedAtMs;
+		this.restAccumSec = u.rest.restAccumSec;
+		this.nowMs = Date.now();
+		// it may have run out meanwhile: that is on screen, and a buzz now would be for nothing
+		this.restHapticFired = u.rest.restHapticFired || this.restElapsedSec >= this.restSeedSec;
+		this.dropStaleRest();
+		this.syncRestEndAlert();
+	}
+
+	/**
 	 * Log one set as done AT `atMs` and start the rest that follows it. Shared by the tap
 	 * in the app (atMs = now) and by the replay of a Lock Screen "Done" (atMs = when it
 	 * was tapped, possibly minutes ago) — which is why every time here is `atMs` and none
@@ -1034,9 +1114,12 @@ class WorkoutStore {
 	 * are facts about the tap, not about when the app next woke up.
 	 */
 	private completeSetAt(exIndex: number, setIndex: number, atMs: number) {
-		const set = this.session?.exercises[exIndex]?.sets[setIndex];
-		if (!set) return;
+		const le = this.session?.exercises[exIndex];
+		const set = le?.sets[setIndex];
+		if (!le || !set) return;
+		this.tickUndo = this.beforeTick(set);
 		set.completed = true;
+		this.onRow = le;
 		// A set ticked long after the one before is usually the forgotten last set, ticked
 		// on coming back to Finish. Remember where that gap began: lastSetAtMs moving to
 		// now would otherwise hide the hours left running, and Finish would save them all
@@ -1058,9 +1141,11 @@ class WorkoutStore {
 		// order (straight sets on one member) every set past the first still rests.
 		const exercises = this.session!.exercises;
 		const from = restSource(exercises, exIndex, setIndex, (i) => holdsRest(this.meta[i]));
-		const seed = continuesRound(exercises, exIndex, setIndex)
-			? 0
-			: (this.plannedRest[from.ex]?.[from.set] ?? settings.current.defaultRestSec);
+		let seed = this.plannedRest[from.ex]?.[from.set] ?? settings.current.defaultRestSec;
+		if (continuesRound(exercises, exIndex, setIndex)) seed = 0;
+		// Nor after the very last set of a template's workout: there is nothing to rest for,
+		// and a countdown (and its buzz) ran on while you were packing up.
+		if (!this.restAfterLast && !nextUp(exercises, exIndex)) seed = 0;
 		if (seed <= 0) {
 			// A seed of 0 means "no rest for this set" — mid-round in a superset, the seeded
 			// cardio machines, a blanked Rest cell. Arming the timer anyway
@@ -1073,7 +1158,7 @@ class WorkoutStore {
 			this.restForSet = null;
 			this.restHapticFired = false;
 			this.nowMs = Date.now();
-			this.setActiveToFirstIncomplete();
+			this.pointToNext();
 			return;
 		}
 		this.restSeedSec = seed;
@@ -1083,7 +1168,97 @@ class WorkoutStore {
 		this.restRunning = true;
 		this.restHapticFired = false;
 		this.nowMs = Date.now();
-		this.setActiveToFirstIncomplete();
+		this.pointToNext();
+	}
+
+	/**
+	 * A set or an exercise was added: if the set ticked last got no rest because it was the
+	 * last of a template's workout (restAfterLast), it gets it now, counted from when it was
+	 * logged. After a skipped rest or a relaunch no tick is remembered, and none starts.
+	 */
+	private restAfterAll() {
+		const last = this.tickUndo?.set;
+		if (!this.session || !last?.completed || this.restForSet) return;
+		const exercises = this.session.exercises;
+		const ex = exercises.findIndex((le) => le.sets.includes(last));
+		if (ex < 0) return;
+		const set = exercises[ex].sets.indexOf(last);
+		if (continuesRound(exercises, ex, set)) return; // the added set is its partner's
+		const from = restSource(exercises, ex, set, (i) => holdsRest(this.meta[i]));
+		const seed = this.plannedRest[from.ex]?.[from.set] ?? settings.current.defaultRestSec;
+		if (seed <= 0) return;
+		this.restForSet = { ex, set };
+		this.restSeedSec = seed;
+		this.restStartedAtMs = this.lastSetAtMs;
+		this.restAccumSec = 0;
+		this.restRunning = true;
+		this.nowMs = Date.now();
+		this.restHapticFired = this.restElapsedSec >= seed; // no buzz for one already over
+		this.dropStaleRest();
+	}
+
+	/** The other way round: a set or an exercise was removed and nothing is left to do (one
+	 *  added by mistake, or the last one given up). A template's workout is over then, and
+	 *  its countdown and buzz with it. tickUndo stays: adding again gives the rest back. */
+	private noRestIfOver() {
+		if (this.restAfterLast || !this.restForSet) return;
+		if (nextUp(this.session?.exercises ?? [], null)) return;
+		this.clearRest();
+	}
+
+	/** The rest is gone, with nothing recorded for it. */
+	private clearRest() {
+		this.dropRestAlert();
+		this.restRunning = false;
+		this.restAccumSec = 0;
+		this.restStartedAtMs = 0;
+		this.restSeedSec = 0;
+		this.restForSet = null;
+		this.restHapticFired = false;
+	}
+
+	/** What a tick on `set` is about to change (TickUndo). */
+	private beforeTick(set: LoggedSet): TickUndo {
+		const rf = this.restForSet;
+		const le = rf ? this.session?.exercises[rf.ex] : undefined;
+		const rested = rf ? le?.sets[rf.set] : undefined;
+		return {
+			set,
+			on: this.onRow,
+			lastSetAtMs: this.lastSetAtMs,
+			idleFromMs: this.idleFromMs,
+			resumedAtMs: this.resumedAtMs,
+			rest:
+				le && rested
+					? { le, set: rested, hadTaken: 'restTakenSec' in rested, taken: rested.restTakenSec, ...this.restState() }
+					: null
+		};
+	}
+
+	private restState(): RestState {
+		return {
+			restSeedSec: this.restSeedSec,
+			restRunning: this.restRunning,
+			restStartedAtMs: this.restStartedAtMs,
+			restAccumSec: this.restAccumSec,
+			restHapticFired: this.restHapticFired
+		};
+	}
+
+	/** A quick log goes on until Finish; a template's workout is over with its last set. */
+	private get restAfterLast(): boolean {
+		return this.session?.sourceTemplateId == null;
+	}
+
+	/** Remember the reps a fresh exercise's sets were planned with (planReps). */
+	private keepPlanReps(le: LoggedExercise) {
+		for (const set of le.sets) if (set.reps != null) this.planReps.set(set, set.reps);
+	}
+
+	/** The reps an exercise's working sets were planned with: "8", "8–12", or '' when none
+	 *  were. Not the exercise's own default, which a template need not use. */
+	plannedReps(le: LoggedExercise): string {
+		return repsLabel(le.sets.filter((set) => !isWarmup(set)).map((set) => this.planReps.get(set)));
 	}
 
 	/**
@@ -1179,8 +1354,11 @@ class WorkoutStore {
 		return targets.length;
 	}
 
+	/** −15 / +15. Once the rest has run out, +15 is fifteen seconds from NOW: added to its
+	 *  old length, with 40 s gone past, it only made the overage smaller. */
 	adjustRest(delta: number) {
-		this.restSeedSec = Math.max(5, this.restSeedSec + delta);
+		this.nowMs = Date.now();
+		this.restSeedSec = restSeedAfter(this.restSeedSec, this.restElapsedSec, delta);
 		if (this.restElapsedSec < this.restSeedSec) this.restHapticFired = false; // re-arm if we pushed past the buzz
 		this.restLiveSync();
 	}
@@ -1221,6 +1399,9 @@ class WorkoutStore {
 	}
 	skipRest() {
 		this.dropSkipUndo();
+		// the rest after the last tick was called off on purpose: unticking that set is
+		// then only an untick, and must not start the rest before it again
+		this.tickUndo = null;
 		if (this.restForSet) {
 			const prev = this.session?.exercises[this.restForSet.ex]?.sets[this.restForSet.set];
 			// not a rest gone stale: Skip is the obvious way to clear the overage left by hours
@@ -1239,8 +1420,8 @@ class WorkoutStore {
 	}
 
 	/**
-	 * Skip the rest, keeping what it changed for an Undo (the status-column timer's Skip,
-	 * which sits where a thumb can catch it by mistake). Returns the token Undo must hand
+	 * Skip the rest, keeping what it changed for an Undo (every Skip on screen sits where a
+	 * thumb can catch it by mistake). Returns the token Undo must hand
 	 * back, or null when there was no rest. The Undo lapses after UNDO_WINDOW_MS, and at
 	 * once on anything else that changes the workout (dropSkipUndo's callers).
 	 */
@@ -1259,14 +1440,8 @@ class WorkoutStore {
 			// skipRest stamps restTakenSec on that set: put back its value, or its absence
 			hadTaken: set ? 'restTakenSec' in set : false,
 			taken: set?.restTakenSec,
-			rest: {
-				restForSet: { ...rf },
-				restSeedSec: this.restSeedSec,
-				restRunning: this.restRunning,
-				restStartedAtMs: this.restStartedAtMs,
-				restAccumSec: this.restAccumSec,
-				restHapticFired: this.restHapticFired
-			}
+			rest: { restForSet: { ...rf }, ...this.restState() },
+			tick: this.tickUndo
 		};
 		this.skipRest();
 		this.skipUndo = undo;
@@ -1310,6 +1485,7 @@ class WorkoutStore {
 		this.restStartedAtMs = u.rest.restStartedAtMs;
 		this.restAccumSec = u.rest.restAccumSec;
 		this.restHapticFired = u.rest.restHapticFired;
+		this.tickUndo = u.tick;
 		this.nowMs = Date.now();
 		this.syncRestEndAlert();
 		this.restLiveSync();
@@ -1441,6 +1617,8 @@ class WorkoutStore {
 		this.restHapticFired = false;
 		this.activeEx = 0;
 		this.activeSet = 0;
+		this.onRow = null;
+		this.tickUndo = null;
 	}
 
 	/**
@@ -1472,7 +1650,9 @@ class WorkoutStore {
 				$state.snapshot(this.plannedRest) as number[][],
 				settings.current.defaultRestSec,
 				this.activeEx,
-				this.activeSet
+				this.activeSet,
+				undefined,
+				this.restAfterLast
 			)
 		});
 	}
@@ -1511,7 +1691,7 @@ class WorkoutStore {
 				if (late) {
 					// log it, but leave the rest the app has since started alone
 					set.completed = true;
-					this.setActiveToFirstIncomplete();
+					this.pointToNext();
 					continue;
 				}
 				this.completeSetAt(event.ex, event.set, event.atMs);
@@ -1529,6 +1709,7 @@ class WorkoutStore {
 				const prev = s.exercises[this.restForSet.ex]?.sets[this.restForSet.set];
 				const taken = this.restTakenAt(event.atMs);
 				if (prev && taken != null) prev.restTakenSec = taken;
+				this.tickUndo = null; // as skipRest does
 				this.restRunning = false;
 				this.restAccumSec = 0;
 				this.restStartedAtMs = 0;
@@ -1626,16 +1807,20 @@ class WorkoutStore {
 		return groupBounds(s.exercises, exIndex);
 	}
 
-	/** True if finishing (exIndex, round) is a mid-superset step — another exercise in
-	 *  the group still owes that round — so we go straight on with no rest between. */
-	// Advance in superset round order: set r of every exercise in a group (A1→B1→A2→B2…)
-	// before moving on. Standalone exercises log linearly (a group of one).
-	private setActiveToFirstIncomplete() {
+	/** Where the exercise being trained (onRow) sits now, or null: none yet, or gone. */
+	private get onIndex(): number | null {
+		const at = this.onRow ? (this.session?.exercises.indexOf(this.onRow) ?? -1) : -1;
+		return at < 0 ? null : at;
+	}
+
+	/** Move the active pointer to what comes next: the rest of the exercise (or superset,
+	 *  round by round) being trained, then the first set still open anywhere. */
+	private pointToNext() {
 		const s = this.session;
 		if (!s) return;
 		// the order lives in $lib/workoutOrder: the Lock Screen queue is built from the
 		// same function, so a "Done" there logs exactly the set this would point at
-		const at = firstIncomplete(s.exercises);
+		const at = nextUp(s.exercises, this.onIndex);
 		if (!at) return;
 		this.activeEx = at.ex;
 		this.activeSet = at.set;

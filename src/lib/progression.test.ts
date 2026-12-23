@@ -162,6 +162,43 @@ describe('computeSuggestion', () => {
 	});
 });
 
+describe('the user\'s own steps (Settings → Auto-progression)', () => {
+	const increments = { barbell: 1.25, dumbbellPerSide: 2, machinePin: 10 };
+	const flat: PlannedSet[] = [0, 1].map(() => ({ targetWeight: 40, targetReps: 8 }));
+	const lifted = () => session('inc', [0, 1].map((index) => set({ index, weight: 40, reps: 8 })));
+
+	it('adds the setting for that kind of equipment, not the exercise\'s own step', () => {
+		const next = (over: Partial<Exercise>) => {
+			const sg = computeSuggestion(exercise(over), lifted(), { plannedSets: flat, increments })!;
+			return [sg.nextSets?.[0].weight, sg.stepLabel, suggestionTargetLabel(sg)];
+		};
+		// said to the second decimal: "+1.3" and "41.3kg" would not be what goes in the row
+		expect(next({ equipment: 'barbell', weightStep: 2.5 })).toEqual([41.25, '+1.25', '41.25kg']);
+		expect(next({ equipment: 'dumbbell', loadType: 'per_side', weightStep: 1 })).toEqual([42, '+2', '42kg']);
+		expect(next({ equipment: 'machine', weightStep: 5 })).toEqual([50, '+10', '50kg']);
+		expect(next({ equipment: 'cable', weightStep: 2.5 })).toEqual([42.5, '+2.5', '42.5kg']);
+	});
+
+	it('does the same for an exercise with no plan of its own', () => {
+		const sg = computeSuggestion(exercise({ equipment: 'machine', weightStep: 5 }), lifted(), { increments })!;
+		expect(sg.nextWeight).toBe(50);
+		expect(sg.stepLabel).toBe('+10');
+	});
+
+	it('never lets a stored zero freeze the weight', () => {
+		const stored = { ...increments, barbell: 0 };
+		expect(computeSuggestion(exercise({}), lifted(), { plannedSets: flat, increments: stored })!.nextSets?.[0].weight).toBe(42.5);
+		expect(computeSuggestion(exercise({}), lifted(), { increments: stored })!.nextWeight).toBe(42.5);
+	});
+
+	it('leaves reps, holds and a day held for recovery alone', () => {
+		const reps = computeSuggestion(exercise({ equipment: 'machine', loadType: 'bodyweight' }), lifted(), { plannedSets: flat, increments })!;
+		expect(reps.nextSets?.[0].reps).toBe(9);
+		const held = computeSuggestion(exercise({}), lifted(), { plannedSets: flat, increments, readiness: 'strained' })!;
+		expect(held.nextSets?.[0].weight).toBe(40);
+	});
+});
+
 describe('template progression', () => {
 	const plannedSets: PlannedSet[] = [10, 12, 14].map((targetWeight) => ({ targetWeight, targetReps: 5 }));
 	const completedPlan = () => session('inc', plannedSets.map((ps, index) => set({ index, weight: ps.targetWeight, reps: ps.targetReps })));

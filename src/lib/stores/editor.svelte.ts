@@ -5,6 +5,7 @@ import { newId } from "$lib/id";
 import { clone } from "$lib/clone";
 import { isGymScoped, lastTimeFor, normalizeGym, sameGym } from "$lib/gyms";
 import { isWarmup, lastWorkOrAny, setWarmup, warmupLadder, withWarmupLadder } from "$lib/setKind";
+import { settings } from "./settings.svelte";
 import type {
   Exercise,
   PlannedSet,
@@ -188,7 +189,7 @@ function rebuildLadder(te: TemplateExercise, ex: Exercise): void {
   const warm = te.plannedSets.filter((ps) => isWarmup(ps));
   if (warm.length === 0) return;
   if (warm.some((ps) => ps.targetWeight != null)) return;
-  const ladder = withWarmupLadder($state.snapshot(te.plannedSets), ex);
+  const ladder = withWarmupLadder($state.snapshot(te.plannedSets), ex, settings.current.increments);
   if (ladder) te.plannedSets = ladder;
 }
 
@@ -213,6 +214,21 @@ function workingCount(sets: readonly PlannedSet[]): number {
   let n = 0;
   for (const ps of sets) if (!isWarmup(ps)) n++;
   return n;
+}
+
+/**
+ * A warm-up ladder rounds to the user's own steps (Settings → Auto-progression), so they
+ * have to be read before one is built: opened cold on the editor, nothing else may have
+ * read them yet. Never rejects — with the settings unreadable the ladder uses the default
+ * steps, and the template can still be edited.
+ */
+async function readSteps(): Promise<void> {
+  if (settings.loaded) return;
+  try {
+    await settings.load();
+  } catch {
+    /* the store keeps its defaults */
+  }
 }
 
 /** What load() did: kept the in-progress draft (back from the picker / custom-exercise
@@ -331,12 +347,10 @@ class EditorStore {
     // Matching loadedFor alone missed that re-entry and threw the whole draft away
     // for a template the DB has never seen, leaving a blank editor and a dead Save.
     //
-    // Written as nested ifs ON PURPOSE. Do NOT fold this into
-    // `this.draft && this.keepDraft && (this.loadedFor === id || this.draft.id === id)`:
-    // svelte 5.56's module compiler strips the parentheses around an `||` group inside
-    // an `&&` chain, so that one-liner compiles to `… && this.loadedFor === id ||
-    // this.draft.id === id` and dereferences a null draft. (Same compiler quirk that
-    // bit this app family before.)
+    // Written as nested ifs since the one-liner
+    // `this.draft && this.keepDraft && (this.loadedFor === id || this.draft.id === id)`
+    // lost its parentheses in Svelte's compiler and dereferenced a null draft (esrap 2.2.10,
+    // fixed by 2.2.11: compilerParens.test.ts).
     if (this.draft && this.keepDraft) {
       const sameDraft = this.loadedFor === id || this.draft.id === id;
       if (sameDraft) {
@@ -361,8 +375,10 @@ class EditorStore {
     this.isNew = id === "new";
     this.resetGymWeights = true;
     const repo = getRepository();
+    const steps = readSteps();
     const exAll = await repo.listExercises();
     const t = id === "new" ? undefined : await repo.getTemplate(id);
+    await steps;
     if (seq !== this.loadSeq) return "loaded"; // a newer load() owns the editor now
     this.meta = Object.fromEntries(exAll.map((e) => [e.id, e]));
     this.loadedFor = id;
@@ -502,7 +518,7 @@ class EditorStore {
     const e = this.draft?.exercises[i];
     const ex = e ? this.meta[e.exerciseId] : undefined;
     if (!e || !ex) return false;
-    const next = withWarmupLadder($state.snapshot(e.plannedSets), ex);
+    const next = withWarmupLadder($state.snapshot(e.plannedSets), ex, settings.current.increments);
     if (!next) return false;
     e.plannedSets = next;
     return true;
@@ -707,7 +723,7 @@ class EditorStore {
             if (isWarmup(ps)) continue;
             if (ps.targetWeight === p.weight) delete ps.targetWeight;
           }
-          const rungs = warmupLadder(p.weight, ex);
+          const rungs = warmupLadder(p.weight, ex, settings.current.increments);
           te.plannedSets
             .filter((ps) => isWarmup(ps))
             .forEach((ps, k) => {

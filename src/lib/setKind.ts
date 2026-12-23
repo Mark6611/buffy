@@ -13,7 +13,8 @@
 //
 // `kind` is a union on purpose: a drop set or a set to failure would be further
 // members. Only the warm-up exists today — nothing else changes what is counted.
-import type { Exercise, LoggedSet, PlannedSet } from '$lib/types';
+import type { Exercise, LoggedSet, PlannedSet, ProgressionIncrements } from '$lib/types';
+import { weightStepFor } from '$lib/weightStep';
 
 export type SetKind = 'warmup';
 
@@ -147,27 +148,36 @@ export interface LadderRung {
 
 /**
  * Warm-up sets leading up to a working weight: about half for 8, 70% for 5 and 85%
- * for 3, each rounded to what the exercise can actually be loaded in. Rungs that
- * collapse onto each other, or reach the working weight, are dropped — a 30 kg bench
- * gets one or two warm-ups, not three sets on the empty bar. Nothing for a bodyweight
- * or timed exercise, or when the working weight is at or below the lightest load.
+ * for 3, each rounded to what the exercise can actually be loaded in: whole steps
+ * (weightStep.ts, so the user's own for a barbell, dumbbell or machine) up from the
+ * lightest load. Rungs that collapse onto each other, or reach the working weight, are
+ * dropped — a 30 kg bench gets one or two warm-ups, not three sets on the empty bar.
+ * Nothing for a bodyweight or timed exercise, or when the working weight is at or below
+ * the lightest load.
  */
 export function warmupLadder(
 	workWeight: number | undefined,
-	ex: Pick<Exercise, 'equipment' | 'trackingType' | 'loadType' | 'weightStep'>
+	ex: Pick<Exercise, 'equipment' | 'trackingType' | 'loadType' | 'weightStep'>,
+	increments?: ProgressionIncrements
 ): LadderRung[] {
 	if (ex.trackingType !== 'weight_reps' || ex.loadType === 'bodyweight') return [];
 	if (workWeight == null || !Number.isFinite(workWeight) || workWeight <= 0) return [];
-	const step = ex.weightStep && ex.weightStep > 0 ? ex.weightStep : ex.loadType === 'per_side' ? 1 : 2.5;
+	const step = weightStepFor(ex, increments);
 	const floor = ex.equipment === 'barbell' && ex.loadType === 'total' ? BAR_KG : step;
 	if (workWeight <= floor) return [];
 	const rungs: LadderRung[] = [];
 	for (const [fraction, reps] of [[0.5, 8], [0.7, 5], [0.85, 3]] as const) {
-		const rounded = Math.round((workWeight * fraction) / step) * step;
+		// Steps counted from the lightest load, not from zero: with a 3 kg step a bar goes
+		// 20, 23, 26 and never 21. (The same thing whenever the step divides the bar.)
+		const rounded = floor + Math.round((workWeight * fraction - floor) / step) * step;
 		const weight = Math.round(Math.max(floor, rounded) * 1000) / 1000;
-		// A light rung that the floor pushed UP to nearly the working weight is no warm-up:
-		// the empty bar is 89% of a 22.5 kg lift, and eight reps of it is a working set.
-		if (rounded < floor && weight > workWeight * 0.87) continue;
+		// A coarse step can round a rung up to the working weight, or past it.
+		if (weight >= workWeight) continue;
+		// A light rung pushed UP to nearly the working weight is no warm-up either: the
+		// empty bar is 89% of a 22.5 kg lift, and eight reps of it is a working set. Only
+		// the last rung, three reps, may round up that close.
+		const pushedUp = rounded < floor || fraction < 0.85;
+		if (pushedUp && weight > workWeight * 0.87) continue;
 		const previous = rungs[rungs.length - 1];
 		if (previous && weight <= previous.weight) continue;
 		rungs.push({ weight, reps });
@@ -183,11 +193,12 @@ export function warmupLadder(
  */
 export function withWarmupLadder(
 	plannedSets: readonly PlannedSet[],
-	ex: Pick<Exercise, 'equipment' | 'trackingType' | 'loadType' | 'weightStep' | 'defaultRestSec'>
+	ex: Pick<Exercise, 'equipment' | 'trackingType' | 'loadType' | 'weightStep' | 'defaultRestSec'>,
+	increments?: ProgressionIncrements
 ): PlannedSet[] | null {
 	const work = plannedSets.filter((ps) => !isWarmup(ps));
 	const first = work.find((ps) => ps.targetWeight != null);
-	const rungs = warmupLadder(first?.targetWeight, ex);
+	const rungs = warmupLadder(first?.targetWeight, ex, increments);
 	if (!rungs.length) return null;
 	// a warm-up needs less rest than a working set; never more than the exercise's own
 	const rest = Math.min(60, first?.targetRestSec ?? ex.defaultRestSec ?? 60);

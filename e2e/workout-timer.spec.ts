@@ -420,7 +420,7 @@ test('a field that goes while it is being typed in brings the timer back', async
 	await page.evaluate(() => window.addEventListener('focusout', (e) => e.stopImmediatePropagation(), true));
 	await page.getByRole('textbox', { name: 'Rest time' }).click();
 	await expect(timer(page)).toHaveCount(0);
-	await page.locator('.rest-banner').getByRole('button', { name: 'skip' }).evaluate((b: HTMLElement) => b.click()); // no tap: the field keeps focus
+	await page.locator('.rest-banner [aria-label="skip"]').evaluate((b: HTMLElement) => b.click()); // no tap: the field keeps focus
 	await expect(page.locator('.rest-banner')).toHaveCount(0);
 	await expect(timer(page)).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.hasAttribute('data-typing'))).toBe(false);
@@ -612,21 +612,32 @@ test('with the same exercise twice in a workout, Done keeps the set number', asy
 	await onTheDuo(page);
 	await quickLog(page, [/Dumbbell Bicep Curl/, /Dumbbell Shoulder Press/, /Dumbbell Bicep Curl/]);
 	const sub = timer(page).getByRole('button', { name: /^Done, / }).locator('.wt-btn-sub');
-	await page.locator('.ex-block').nth(1).getByRole('checkbox').first().click();
-	await expect(sub).toHaveText('Bicep Curl'); // on to the press: the name says which
-	await page.locator('.ex-block').nth(2).getByRole('checkbox').first().click();
-	await expect(sub).toHaveText('set 1'); // on to the second curls: the name would say this one
+	const tickAll = async (block: number) => {
+		const circles = page.locator('.ex-block').nth(block).getByRole('checkbox');
+		for (let n = await circles.count(), i = 0; i < n; i++) await circles.nth(i).click();
+	};
+	await tickAll(1);
+	await expect(sub).toHaveText('Bicep Curl'); // back to the curls passed over: the name says which
+	await tickAll(2);
+	await expect(sub).toHaveText('set 1'); // the name would now say the curls just done
 });
 
-// The machine was busy, so the user went on: what comes next is still the first set left
-// open, and "Done · set 1" read as the exercise being trained.
-test('after skipping ahead, Done names the exercise it logs', async ({ page }) => {
+// The machine was busy, so the user went on: Done stays with the exercise being trained
+// (their choice, 2026-12-23; until then it went back to the skipped one after every set).
+test('after skipping ahead, Done stays with that exercise, then names the one it goes back to', async ({ page }) => {
 	await onTheDuo(page);
 	await quickLog(page, [/Dumbbell Bicep Curl/, /Dumbbell Shoulder Press/]);
 	const done = timer(page).getByRole('button', { name: /^Done, / });
 	const sub = done.locator('.wt-btn-sub');
 	await expect(sub).toHaveText('set 1');
 	await page.getByRole('checkbox', { name: 'Set 1 of Dumbbell Shoulder Press complete' }).click();
+	await expect(done).toHaveAccessibleName(/^Done, Dumbbell Shoulder Press set 2/);
+	await expect(sub).toHaveText('set 2');
+	await done.click();
+	await expect(page.getByRole('checkbox', { name: 'Set 2 of Dumbbell Shoulder Press complete' })).toBeChecked();
+	await page.waitForTimeout(1050); // past the double-tap guard
+	await done.click();
+	// that exercise is finished: now the one passed over, by name
 	await expect(sub).toHaveText('Bicep Curl');
 	await expect(done).toHaveAccessibleName(/^Done, Dumbbell Bicep Curl set 1/);
 	const cut = async () =>
@@ -644,9 +655,71 @@ test('after skipping ahead, Done names the exercise it logs', async ({ page }) =
 	const side = await cut();
 	expect(side.below).toBeGreaterThanOrEqual(4);
 	expect(side.height).toBe(44);
+});
+
+test('the rest shows once: beside the timer the banner is one row, with what the timer lacks', async ({ page }) => {
+	await onTheDuo(page);
+	await quickLog(page, [/Dumbbell Bicep Curl/, /Plank/]);
+	await page.locator('.ex-block').first().getByRole('checkbox').first().click();
+	const banner = page.locator('.rest-banner');
+	const field = banner.getByRole('textbox', { name: 'Rest time' });
+	await expect(banner).toBeVisible();
+	await page.waitForTimeout(400); // its entrance
+	const height = () => banner.evaluate((b) => b.getBoundingClientRect().height);
+	expect(await height()).toBeLessThanOrEqual(62);
+	// one row: everything on it shares the banner's middle, and nothing sticks out
+	const row = await banner.evaluate((b) => {
+		const box = b.getBoundingClientRect();
+		const parts = [...b.querySelectorAll<HTMLElement>('.rest-label, .rest-seed-box, .rest-preset, .rest-ctrl')].filter((el) => el.offsetParent !== null);
+		return {
+			parts: parts.length,
+			off: Math.max(...parts.map((el) => Math.abs((el.getBoundingClientRect().top + el.getBoundingClientRect().bottom) / 2 - (box.top + box.bottom) / 2))),
+			out: Math.max(...parts.map((el) => Math.max(el.getBoundingClientRect().right - box.right, box.left - el.getBoundingClientRect().left)))
+		};
+	});
+	expect(row.parts).toBe(6);
+	expect(row.off).toBeLessThanOrEqual(2);
+	expect(row.out).toBeLessThan(0);
+	await expect(banner.locator('.rest-time')).toBeHidden();
+	await expect(banner.getByRole('button', { name: '+15' })).toHaveCount(0);
+	await expect(banner.getByRole('button', { name: 'skip' })).toHaveCount(0);
+	// what it keeps works
+	await banner.getByRole('button', { name: '1:00', exact: true }).click();
+	await expect(field).toHaveValue('01:00');
+	await banner.getByRole('button', { name: '−15' }).click();
+	await expect(field).toHaveValue('00:45');
+	await banner.getByRole('button', { name: 'Pause rest timer' }).click();
+	await expect(timer(page).getByRole('button', { name: 'Resume rest' })).toBeVisible();
+	await banner.getByRole('button', { name: 'Resume rest timer' }).click();
+	// the exact length: the keyboard hides the timer, the top bar counts, the banner stays put
+	const before = await height();
+	await field.click();
+	await expect(timer(page)).toBeHidden();
+	await expect(page.locator('.topbar-rest')).toBeVisible();
+	expect(await height()).toBe(before);
+	await field.fill('120');
+	await field.press('Enter');
+	await expect(timer(page)).toBeVisible();
+	await expect(field).toHaveValue('02:00');
+	// unfolded there is no timer: the whole banner again
+	await page.setViewportSize({ width: 951, height: 669 });
+	await expect(banner.locator('.rest-time')).toBeVisible();
+	await expect(banner.getByRole('button', { name: 'skip' })).toBeVisible();
 	await page.setViewportSize({ width: 466, height: 678 });
-	// caught up: back to the set's number
-	const curls = page.locator('.ex-block').first().getByRole('checkbox');
-	for (let n = await curls.count(), i = 0; i < n; i++) await curls.nth(i).click();
-	await expect(sub).toHaveText('set 2');
+	await expect(banner.locator('.rest-time')).toBeHidden();
+	// a hold takes the timer: then the banner is whole, with +15 and Skip
+	await page.locator('.ex-block').first().getByRole('checkbox').nth(1).click();
+	await page.locator('.ex-block').first().getByRole('checkbox').nth(2).click();
+	await timer(page).getByRole('button', { name: /^Start/ }).click();
+	await expect(banner).toHaveCount(0);
+	await page.locator('.ex-block').first().getByRole('checkbox').nth(2).click();
+	await page.locator('.ex-block').first().getByRole('checkbox').nth(2).click();
+	await expect(banner.getByRole('button', { name: '+15' })).toBeVisible();
+	await expect(banner.getByRole('button', { name: 'skip' })).toBeVisible();
+	await timer(page).getByRole('button', { name: /^Cancel/ }).click();
+	await expect(banner.locator('.rest-time')).toBeHidden();
+	// Skip is the timer's here, and so is its Undo: no message at the bottom as well
+	await timer(page).getByRole('button', { name: 'Skip rest' }).click();
+	await expect(timer(page).getByRole('button', { name: 'Undo skip' })).toBeVisible();
+	await expect(page.locator('.undo-toast-pill')).toHaveCount(0);
 });

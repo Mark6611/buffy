@@ -1,10 +1,10 @@
 import { test, expect } from '@playwright/test';
 import { freshHome } from './fresh';
 
-// Pins the picker's search against the PRODUCTION build. The build-time paren-drop
-// that silently disabled it exists only in the bundle (Rolldown's handling of
-// vite-plugin-svelte output — the verified write-up is in src/lib/exerciseSearch.ts);
-// the unit tests run the .ts module through esbuild and stayed green throughout.
+// Pins the picker's search against the PRODUCTION build. esrap 2.2.10, the printer inside
+// Svelte's compiler, dropped the parentheses of its filter and silently disabled it (fixed
+// by 2.2.11: src/lib/exerciseSearch.ts, src/lib/compilerParens.test.ts); the unit tests run
+// the .ts module through esbuild and stayed green throughout.
 // Under the default "All" chip a query must narrow the list, and a no-match must
 // say so.
 test.beforeEach(({ page }) => freshHome(page));

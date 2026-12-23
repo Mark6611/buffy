@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { answerConfirm, freshHome, settled } from './fresh';
+import { DUO_INSETS, answerConfirm, asDuo, freshHome, settled, withInsets } from './fresh';
 
 test.beforeEach(({ page }) => freshHome(page));
 
@@ -96,6 +96,35 @@ test('a template workout can be saved as a new, renamed template without touchin
 	await expect(page.getByRole('heading', { name: 'Shoulder Core', exact: true })).toBeVisible();
 	await expect(page.getByText(/17kg/)).toHaveCount(0);
 	await expect(page.getByText(new RegExp(`${original}kg`)).first()).toBeVisible();
+});
+
+test('naming the new template: Back and Save stay whole above the keyboard on the folded Duo', async ({ page }) => {
+	await page.setViewportSize({ width: 466, height: 678 });
+	await asDuo(page);
+	await withInsets(page, DUO_INSETS);
+	await page.goto('/');
+	await page.getByRole('button', { name: /Shoulder Core/ }).first().click();
+	await page.getByRole('button', { name: 'Start', exact: true }).click();
+	await page.locator('.ex-block').first().locator('tbody tr').first().locator('input[type="number"]').last().fill('17');
+	await page.getByRole('checkbox').first().click();
+	await page.getByRole('button', { name: 'Finish' }).click();
+	await answerConfirm(page, 'Finish with sets unticked?', 'Finish anyway');
+	await page.getByRole('button', { name: 'Save as a new template…' }).click();
+	const name = page.getByLabel('New template name');
+	await expect(name).toBeFocused();
+	// the keyboard with its bar, as measured on the Duo simulator (2026-12-24)
+	await page.evaluate(() => {
+		document.documentElement.style.setProperty('--kb-inset', '372px');
+		document.documentElement.setAttribute('data-kb', '');
+	});
+	await settled(page);
+	const sheet = page.locator('.sheet');
+	const save = page.getByRole('button', { name: 'Save new template' });
+	const bottom = async (l: typeof save) => { const b = (await l.boundingBox())!; return b.y + b.height; };
+	await expect.poll(() => bottom(sheet)).toBeLessThanOrEqual(678 - 372 + 1);
+	expect(await sheet.evaluate((el) => el.scrollTop)).toBe(0);
+	expect(await bottom(save)).toBeLessThanOrEqual(await bottom(sheet));
+	expect((await name.boundingBox())!.y).toBeGreaterThan((await sheet.boundingBox())!.y);
 });
 
 test('a quick-log workout can be saved as a new template', async ({ page }) => {

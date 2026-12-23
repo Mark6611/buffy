@@ -13,7 +13,7 @@
 </script>
 
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import type { Snapshot } from './$types';
 	import { ensureSeeded, getRepository, writeCount } from '$lib/db';
@@ -22,7 +22,10 @@
 	import { kpis } from '$lib/analytics';
 	import { syncWidget } from '$lib/widgetSync';
 	import { templateStats } from '$lib/templateStats';
+	import { isNative } from '$lib/native';
+	import { whoopCard, WIDEST_KPIS } from '$lib/whoopCard';
 	import { recovery } from '$lib/stores/recovery.svelte';
+	import { today } from '$lib/stores/today.svelte';
 	import { whoop } from '$lib/stores/whoop.svelte';
 	import { workout } from '$lib/stores/workout.svelte';
 	import Kpi from '$lib/components/Kpi.svelte';
@@ -51,7 +54,7 @@
 			await ensureSeeded();
 			const repo = getRepository();
 			const writes = writeCount();
-			const [t, ex, s] = await Promise.all([repo.listTemplates(), repo.listExercises(), repo.listSessions()]);
+			const [t, ex, s] = await Promise.all([repo.listTemplates(), repo.listExercises(), repo.listSessions(), whoopKnown()]);
 			cache = { templates: t, sessions: s, exercises: ex, writes };
 			templates = t;
 			sessions = s;
@@ -67,7 +70,25 @@
 		void load();
 	});
 
-	const k = $derived(kpis(sessions));
+	// The Whoop card sits above the templates, so whether there is one has to be known
+	// before they are painted, or it pushes Start down under the thumb a moment later. It is
+	// one native read, side by side with the ones above; if it is ever slow, the templates
+	// do not wait for it.
+	const WHOOP_WAIT_MS = 300;
+	function whoopKnown(): Promise<void> | undefined {
+		if (whoop.hydrated) return undefined; // always, on the web and on a return visit
+		return Promise.race([whoop.ready, new Promise<void>((resolve) => setTimeout(resolve, WHOOP_WAIT_MS))]);
+	}
+
+	// Today's readings, on arriving and again when the day turns with Home on screen:
+	// yesterday's are gone from the stores by then, and nothing else would ask. Costs
+	// nothing when they are recent (recovery.refresh keeps its own time).
+	$effect(() => {
+		void today.key;
+		untrack(() => void recovery.refresh());
+	});
+
+	const k = $derived(kpis(sessions, today.date));
 	// Last-performed / times-completed per template — derived from the sessions
 	// this page already loads, so the cards cost no extra read. Same helper the
 	// home-screen widget uses to pick its "next" template.
@@ -126,37 +147,68 @@
 		restore: (v) => (pickedId = v)
 	};
 
-	const dateLabel = new Date().toLocaleDateString('en-US', {
-		weekday: 'long',
-		day: 'numeric',
-		month: 'short'
-	});
+	// In the app the date line is as tall as the readiness chip whether or not it is there
+	// (.chip is a 30px button, taller only at the largest text sizes), so nothing below moves
+	// when it comes or goes. On the web there is never a chip, and no room to keep.
+	const dateLineHeight = isNative ? 'min-height:max(30px, calc(var(--dt-base) * 11 / 17 * 1.3 + 12px))' : '';
+	const dateLabel = $derived(
+		today.date.toLocaleDateString('en-US', {
+			weekday: 'long',
+			day: 'numeric',
+			month: 'short'
+		})
+	);
 
-	// NB: guard computed in script, not inline in {#if}: this Svelte version's
-	// dev transform drops the parentheses around `a && (b != null || c != null)`
-	// when rewriting != into $.equals, flattening precedence and dereferencing
-	// null — the compiled page crashed on first paint. (Compiler bug; avoid the
-	// pattern rather than fight it.)
-	const whoopToday = $derived.by(() => {
-		const t = whoop.today;
-		if (!t) return null;
-		// pure || chain of typeof checks — no &&/|| precedence for the transform to lose
-		const hasAny =
-			typeof t.recoveryScore === 'number' || typeof t.dayStrain === 'number' || typeof t.sleepHours === 'number';
-		return hasAny ? t : null;
-	});
+	// What the card says is decided in $lib/whoopCard, a plain module. Such logic was kept
+	// out of this file because esrap 2.2.10, the printer inside Svelte's compiler, dropped the
+	// parentheses of `a && (b || c)` and Home crashed on first paint (fixed by 2.2.11 on
+	// 2026-12-23, pinned by compilerParens.test.ts).
+	const card = $derived(
+		whoopCard({
+			connected: whoop.connected,
+			dropped: whoop.dropped,
+			today: whoop.today,
+			lastRead: whoop.lastRead,
+			reading: whoop.reading
+		})
+	);
 
-	function hhmmFromHours(h: number): string {
-		const totalMin = Math.round(h * 60);
-		return `${Math.floor(totalMin / 60)}:${String(totalMin % 60).padStart(2, '0')}`;
+	/** What the card says is drawn over an unseen copy of its widest numbers, in one grid
+	 *  cell, so the card has one height in every state and at any text size: what lands in
+	 *  it, or fails to, never moves Start. */
+	const oneCell = 'display:grid;grid-template-columns:minmax(0,1fr)';
+
+	/** what a tap on the card did, for VoiceOver: the card changes without a sound */
+	let whoopNote = $state('');
+	async function whoopTap() {
+		if (card?.kind !== 'failed') {
+			goto('/settings');
+			return;
+		}
+		whoopNote = '';
+		await recovery.refresh(true); // reads Whoop, and the readiness chip follows it
+		whoopNote = cardNews();
+	}
+	function cardNews(): string {
+		if (!card) return '';
+		return 'title' in card ? `${card.title}.` : 'Whoop is up to date.';
+	}
+
+	let titleEl = $state<HTMLElement>();
+	function dismissWhoop() {
+		titleEl?.focus({ preventScroll: true }); // the button is about to go, and the card with it
+		whoopNote = 'Dismissed. You can connect Whoop again in Settings.';
+		void whoop.dismissDropped();
 	}
 </script>
 
 <div class="screen screen-split">
 	<div class="screen-body">
 		<div style="display:flex;align-items:flex-end;justify-content:space-between;padding:8px 20px 14px">
-			<div>
-				<div class="txt-sm" style="margin-bottom:2px;display:flex;align-items:center;gap:8px">
+			<div style="min-width:0">
+				<!-- never a second line either: a long day with a long chip ("Wednesday, Dec 23",
+				     "Moderate · 58") runs on to the right, above the icons -->
+				<div class="txt-sm" style="margin-bottom:2px;display:flex;align-items:center;gap:8px;white-space:nowrap;{dateLineHeight}">
 					{dateLabel}
 					{#if recovery.current}
 						{@const band = recovery.current.band}
@@ -170,11 +222,11 @@
 						</button>
 					{/if}
 				</div>
-				<h1 class="h-app" style="font-size:calc(var(--dt-base)*28/17)">Workouts</h1>
+				<h1 class="h-app" style="font-size:calc(var(--dt-base)*28/17);outline:none" tabindex="-1" bind:this={titleEl}>Workouts</h1>
 			</div>
 			<!-- On the iPhone Duo these move into the status column ($lib/statusRail) -->
 			{#if !statusRail.on}
-				<div style="display:flex;gap:8px">
+				<div style="display:flex;gap:8px;flex:0 0 auto">
 					<button class="icon-btn" onclick={() => goto('/trends')} aria-label="Trends">
 						<Icon name={RAIL_ICON.trends} size={18} />
 					</button>
@@ -188,27 +240,59 @@
 			{/if}
 		</div>
 
-		{#if whoopToday}
-			{@const t = whoopToday}
+		{#snippet kpiRow(items: { v: string; l: string }[])}
+			{#each items as item, i (i)}
+				{#if i > 0}<span style="width:1px;background:var(--line)"></span>{/if}
+				<Kpi v={item.v} l={item.l} mono />
+			{/each}
+		{/snippet}
+		{#snippet whoopHeight()}
+			<div aria-hidden="true" style="grid-area:1/1;visibility:hidden;display:flex;justify-content:space-between">
+				{@render kpiRow(WIDEST_KPIS)}
+			</div>
+		{/snippet}
+		{#snippet whoopWords(title: string, sub: string)}
+			<div style="font-size:calc(var(--dt-base)*13/17);font-weight:600">{title}</div>
+			<div class="txt-sm" style="margin-top:2px">{sub}</div>
+		{/snippet}
+		{#if card}
 			<div class="pad" style="margin-bottom:18px">
-				<button
-					class="card card-pad"
-					style="display:flex;justify-content:space-between;width:100%"
-					onclick={() => goto('/settings')}
-					aria-label="Today's Whoop stats — tap for details"
-				>
-					<Kpi v={t.recoveryScore != null ? `${t.recoveryScore}%` : '—'} l="recovery" mono />
-					<span style="width:1px;background:var(--line)"></span>
-					<Kpi v={t.dayStrain != null ? t.dayStrain.toFixed(1) : '—'} l="day strain" mono />
-					<span style="width:1px;background:var(--line)"></span>
-					<Kpi
-						v={t.sleepHours != null ? hhmmFromHours(t.sleepHours) : '—'}
-						l={t.sleepPerformancePct != null ? `sleep · ${t.sleepPerformancePct}%` : 'sleep'}
-						mono
-					/>
-				</button>
+				{#if card.kind === 'dropped'}
+					<!-- a plain card: a button cannot hold the second one -->
+					<div class="card card-pad" data-whoop={card.kind}>
+						<div style={oneCell}>
+							{@render whoopHeight()}
+							<div style="grid-area:1/1;display:flex;align-items:center;gap:10px">
+								<button class="tap-row" style="flex:1;min-width:0;padding:0;background:none;border:0;text-align:left" onclick={whoopTap}>
+									{@render whoopWords(card.title, card.sub)}
+								</button>
+								<button class="icon-btn ghost" style="margin:-8px -8px -8px 0" onclick={dismissWhoop} aria-label="Dismiss">
+									<Icon name="plus" size={18} color="var(--ink-3)" style="transform:rotate(45deg)" />
+								</button>
+							</div>
+						</div>
+					</div>
+				{:else}
+					<button
+						class="card card-pad"
+						data-whoop={card.kind}
+						style="display:block;width:100%"
+						onclick={whoopTap}
+						aria-label={'kpis' in card ? "Today's Whoop stats — tap for details" : undefined}
+					>
+						<div style={oneCell}>
+							{@render whoopHeight()}
+							{#if 'kpis' in card}
+								<div style="grid-area:1/1;display:flex;justify-content:space-between">{@render kpiRow(card.kpis)}</div>
+							{:else}
+								<div style="grid-area:1/1;align-self:center;text-align:left">{@render whoopWords(card.title, card.sub)}</div>
+							{/if}
+						</div>
+					</button>
+				{/if}
 			</div>
 		{/if}
+		<span class="sr-only" role="status">{whoopNote}</span>
 
 		<!-- Leaving /workout now MINIMISES rather than discards, so home has to carry
 		     the session: without this bar a workout left running is invisible and
@@ -375,7 +459,7 @@
 							     and identical whether you have run it 50 times or never. -->
 							<div class="ex-meta" style="margin-top:3px">
 								{#if st?.lastPerformedAt}
-									Last trained {relativeDayInline(st.lastPerformedAt)} · <span class="num">{st.timesCompleted}</span
+									Last trained {relativeDayInline(st.lastPerformedAt, today.date)} · <span class="num">{st.timesCompleted}</span
 									>&nbsp;{st.timesCompleted === 1 ? 'time' : 'times'}
 								{:else}
 									Not trained yet
@@ -411,15 +495,18 @@
 <aside class="split-aside" aria-label="Selected template" bind:this={paneEl}>
 	<div class="split-aside-body">
 		{#if shown}
-			<TemplatePreview
-				template={shown}
-				{byId}
-				stat={stats.get(shown.id)}
-				canStart={!workout.active}
-				busy={startingId !== null}
-				onstart={() => startTemplate(shown.id)}
-				onopen={() => goto(`/template/${shown.id}`)}
-			/>
+			<!-- keyed on the day: the preview's own "Last trained …" is worked out as it is built -->
+			{#key today.key}
+				<TemplatePreview
+					template={shown}
+					{byId}
+					stat={stats.get(shown.id)}
+					canStart={!workout.active}
+					busy={startingId !== null}
+					onstart={() => startTemplate(shown.id)}
+					onopen={() => goto(`/template/${shown.id}`)}
+				/>
+			{/key}
 		{:else if loaded}
 			<div class="txt">No templates yet. Create one and it shows up here.</div>
 		{/if}

@@ -5,8 +5,8 @@
 // the live workout's groupBounds) define a superset as a maximal run of CONSECUTIVE
 // exercises sharing a groupId, so every structural edit has to leave the draft in a
 // state where "shares a groupId" and "is adjacent" still mean the same thing.
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { Exercise, Template, WorkoutSession } from '$lib/types';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { Exercise, Settings, Template, WorkoutSession } from '$lib/types';
 
 const h = vi.hoisted(() => {
 	const templates = new Map<string, Template>();
@@ -25,6 +25,10 @@ const h = vi.hoisted(() => {
 				templates.set(t.id, t);
 			},
 			lastSessionForExercise: async (_id: string, _opts?: { gym?: string }) => lastSession.value as WorkoutSession | undefined,
+			// unreadable unless a test says otherwise: the editor must work without the settings
+			getSettings: async (): Promise<Settings> => {
+				throw new Error('settings could not be read');
+			},
 			tagTemplateSessions: async (templateId: string, gym: string) => {
 				tagged.push([templateId, gym]);
 				return 0;
@@ -35,6 +39,8 @@ const h = vi.hoisted(() => {
 vi.mock('$lib/db', () => ({ getRepository: () => h.repo, ensureSeeded: async () => {} }));
 
 import { editor, duplicateTemplate, clearOldGymWeights, parseTemplateDraftCache } from '$lib/stores/editor.svelte';
+import { settings } from '$lib/stores/settings.svelte';
+import { DEFAULT_SETTINGS } from '$lib/db/seed';
 
 function ex(id: string, over: Partial<Exercise> = {}): Exercise {
 	return {
@@ -353,6 +359,64 @@ describe('warm-up sets in a template', () => {
 		const saved = h.templates.get('stored')!;
 		expect(saved.exercises[0].plannedSets.filter((ps) => ps.kind === 'warmup')).toHaveLength(3);
 		expect(saved.exercises[0].targetsEditedAt).toBe(saved.updatedAt); // the plan was edited by hand
+	});
+
+	describe('in the user\'s own steps', () => {
+		const forget = () => {
+			settings.loaded = false;
+			settings.current = { ...DEFAULT_SETTINGS };
+		};
+		beforeEach(forget);
+		afterEach(forget);
+		const saved = (barbell: number, machinePin = 5) =>
+			vi.spyOn(h.repo, 'getSettings').mockImplementation(async () => ({ ...DEFAULT_SETTINGS, increments: { barbell, dumbbellPerSide: 1, machinePin } }));
+		const weights = () => editor.draft!.exercises[0].plannedSets.map((ps) => ps.targetWeight);
+
+		it('opened cold on the editor, reads them before a ladder can be built', async () => {
+			const read = saved(1.25);
+			await editor.load('stored');
+			expect(settings.loaded).toBe(true);
+			expect(editor.addWarmupLadder(0)).toBe(true);
+			expect(weights()).toEqual([40, 56.25, 67.5, 80, 80, 80]); // 55 in steps of 2.5
+			await editor.load('stored'); // already read: not read again over a change made since
+			expect(read).toHaveBeenCalledTimes(1);
+			read.mockRestore();
+		});
+
+		it('opens, and builds a ladder in the default steps, when they cannot be read', async () => {
+			expect(await editor.load('stored')).toBe('loaded');
+			expect(settings.loaded).toBe(false);
+			expect(editor.addWarmupLadder(0)).toBe(true);
+			expect(weights()).toEqual([40, 55, 67.5, 80, 80, 80]);
+		});
+
+		it('rebuilds a ladder in them after a gym move, stored or added in this edit', async () => {
+			const read = saved(2.5, 7);
+			const stack = ex('stack', { equipment: 'machine', weightStep: 5 });
+			const fresh = ex('fresh', { equipment: 'machine', weightStep: 5 });
+			h.exercises.push(stack, fresh);
+			h.templates.set('stored', {
+				...stored(), gym: 'Home',
+				exercises: [{ exerciseId: 'stack', plannedSets: [{ targetWeight: 40, targetReps: 8, kind: 'warmup' }, { targetWeight: 80, targetReps: 8 }] }]
+			});
+			// 60 at Jetts, 80 at Home
+			const lookup = vi.spyOn(h.repo, 'lastSessionForExercise').mockImplementation(async (id, opts) => ({
+				id: 'l', gym: opts?.gym, startedAt: '2026-01-01T10:00:00.000Z', endedAt: '2026-01-01T11:00:00.000Z',
+				exercises: [{ exerciseId: id, sets: [{ index: 0, completed: true, weight: opts?.gym === 'Jetts' ? 60 : 80, reps: 8 }] }]
+			}));
+			await editor.load('stored');
+			editor.addExercise(fresh);
+			await flush();
+			expect(editor.addWarmupLadder(1)).toBe(true); // 42 / 56 / 70 up to Home's 80
+			editor.draft!.gym = 'Jetts';
+			await editor.save();
+			const warm = (i: number) => h.templates.get('stored')!.exercises[i].plannedSets.filter((ps) => ps.kind === 'warmup').map((ps) => ps.targetWeight);
+			expect(warm(0)).toEqual([28, 42, 49]); // 30 / 40 / 50 in the machine's own 5
+			// recognised as still the ladder built from 80 — which takes the same step — and rebuilt
+			expect(warm(1)).toEqual([28, 42, 49]);
+			lookup.mockRestore();
+			read.mockRestore();
+		});
 	});
 
 	it('refuses when there is no working weight to build from', async () => {

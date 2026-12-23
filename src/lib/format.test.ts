@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mmss, parseMmss, parsePadTime, shortClock, kg, volK, durationLabel, relativeDay, relativeDayInline, countOf, hhmm, equipLabel, hoursMinutes, elapsedClock } from '$lib/format';
+import { mmss, parseMmss, parsePadTime, shortClock, exactKg, kg, volK, durationLabel, relativeDay, relativeDayInline, countOf, hhmm, equipLabel, hoursMinutes, elapsedClock } from '$lib/format';
 
 describe('hoursMinutes', () => {
 	it('formats H:MM and carries rounded minutes into the hour', () => {
@@ -159,5 +159,15 @@ describe('shortClock', () => {
 		expect(shortClock(72)).toBe('1:12');
 		expect(shortClock(724)).toBe('12:04');
 		expect(shortClock(-20)).toBe('0:20');
+	});
+});
+
+describe('exactKg', () => {
+	it('keeps the second decimal a fine step needs, and drops arithmetic dust', () => {
+		expect(exactKg(41.25)).toBe('41.25');
+		expect(exactKg(40)).toBe('40');
+		expect(exactKg(5.7)).toBe('5.7');
+		expect(exactKg(0.1 + 0.2)).toBe('0.3');
+		expect(exactKg(undefined)).toBe('');
 	});
 });

@@ -1440,6 +1440,31 @@ button.gym-manage {
   border-color: var(--accent);
   color: #fff;
 }
+/* The circle answers the finger at once, and the tick lands with a little spring. All of
+   it INSIDE the circle: the page measures the circle to hold the row under the thumb
+   (toggleKeepingPlace), so the circle itself never changes size. The tick is always in the
+   live list's circle, so this plays when a set is ticked, not when the screen opens. */
+button.setcheck {
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+button.setcheck:active {
+  background: var(--accent-tint);
+  border-color: var(--accent-ink);
+}
+button.setcheck.done:active {
+  background: var(--accent-ink);
+  border-color: var(--accent-ink);
+}
+button.setcheck > svg {
+  opacity: 0;
+  transform: scale(0.4);
+  transition: opacity 100ms ease, transform 100ms ease;
+}
+button.setcheck.done > svg {
+  opacity: 1;
+  transform: none;
+  transition: opacity 60ms ease, transform 240ms cubic-bezier(0.3, 1.8, 0.5, 1);
+}
 .row-done td {
   color: var(--ink-2);
 }
@@ -1506,6 +1531,10 @@ input.inp[type="text"],
 input.inp.inp-kg {
   width: calc(5ch + 16px);
   padding: 0 6px;
+}
+/* …and a weight can take SIX, in the same width: "101.25", with a 1.25 kg step */
+input.inp.inp-kg {
+  padding: 0;
 }
 input.inp::-webkit-outer-spin-button,
 input.inp::-webkit-inner-spin-button {
@@ -1704,6 +1733,27 @@ button.setcheck {
   background: #fff;
   border-radius: 99px;
 }
+/* One row, while the folded Duo's timer beside it counts the same rest (RestBanner
+   `compact`): "Rest 01:30 · 1:00 1:30 · −15 pause". What the timer has — the countdown,
+   +15, Skip — goes, and what is left keeps its size to the finger. */
+.rest-banner.is-compact {
+  /* one row in the folded Duo's 342pt column, with room for text a size or two larger */
+  padding: 9px 12px;
+  gap: 10px 12px;
+}
+.rest-banner.is-compact .rest-main {
+  display: contents;
+}
+.rest-banner.is-compact :is(.rest-time, .rest-slash, .rest-progress, .is-in-timer) {
+  display: none;
+}
+.rest-banner.is-compact .rest-time-row,
+.rest-banner.is-compact .rest-presets {
+  margin: 0;
+}
+.rest-banner.is-compact .rest-ctrls {
+  margin-left: auto;
+}
 /* Controls sitting ON the tinted rest banner — the kit's glass-over-colour
    treatment: a translucent fill with a specular rim, not a flat white wash.
    (The banner itself stays opaque: it's inline content, not an overlay, and the
@@ -1823,6 +1873,53 @@ button.setcheck {
 }
 .rest-banner .rest-seed-inp:focus {
   outline: none; /* the ring is .rest-seed-box's, around the text */
+}
+
+/* "Rest skipped · Undo", over the bottom of the list. The wrapper is the last thing in the
+   screen's column and has no height: the message sits up from it, inside the screen's own
+   side insets, and the list never moves. */
+.undo-toast {
+  position: relative;
+  flex: 0 0 auto;
+  height: 0;
+  z-index: 25;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.undo-toast-pill {
+  position: absolute;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 18px;
+  border-radius: 99px;
+  /* solid, not glass: at the end of the list it sits on "Discard workout", which showed
+     through the words */
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.08), 0 12px 28px -12px rgb(0 0 0 / 0.3);
+  white-space: nowrap;
+  font-size: calc(var(--dt-base) * 15 / 17);
+  color: var(--ink);
+  animation: rest-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.undo-toast-btn {
+  min-height: 46px;
+  min-width: 64px;
+  padding: 0 18px 0 14px;
+  border: 0;
+  border-radius: 99px;
+  background: none;
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.undo-toast-btn:active {
+  background: var(--accent-tint);
 }
 
 /* ============================================================ LIST ROWS */
@@ -2631,8 +2728,17 @@ body {
     animation-name: sheet-dim;
     animation-duration: 160ms;
   }
-  .rest-banner {
+  .rest-banner,
+  .undo-toast-pill {
     animation-name: sheet-dim;
+  }
+  /* the tick fades in; its colour change stays */
+  button.setcheck > svg {
+    transform: none;
+  }
+  button.setcheck > svg,
+  button.setcheck.done > svg {
+    transition: opacity 120ms ease;
   }
   /* The set rows animate from an inline style attribute, which only an important
      author declaration can beat. */
