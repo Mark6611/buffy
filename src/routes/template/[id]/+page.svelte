@@ -182,7 +182,6 @@
 				{#if libraryError}
 					<div class="txt-sm" role="alert" id="template-error" style="color:var(--warn);margin-bottom:10px">{libraryError}</div>
 				{/if}
-				<div class="hero" style="margin-bottom:16px"></div>
 				<h1 class="h-app" style="margin-bottom:14px">{tpl.name}</h1>
 				{#if runningElsewhere}
 					<!-- the button below says "Resume" (all the room there is): say which workout -->

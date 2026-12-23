@@ -40,9 +40,9 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Buffy reads your heart rate, HRV, resting heart rate and sleep from Health (written there by your watch or Whoop) to show daily readiness and workout intensity.</string>
+	<string>Buffy reads your heart rate, HRV, resting heart rate, sleep and body weight from Health (written there by your watch, scale or Whoop) to show daily readiness, hold back weight increases on strained days, estimate each workout's intensity and calories, and fill in your body-weight log.</string>
 	<key>NSHealthUpdateUsageDescription</key>
-	<string>Buffy can save finished workouts to Health so they show up alongside your other activity.</string>
+	<string>Buffy can save finished workouts, with the calories it estimates for them, to Health so they show up alongside your other activity.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

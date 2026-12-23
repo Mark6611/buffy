@@ -32,6 +32,7 @@
 	import { whoop } from '$lib/stores/whoop.svelte';
 	import { runCloudSync } from '$lib/cloudSync';
 	import { cancelRestore, entryKey, restoreScroll, saveScroll } from '$lib/scrollMemory';
+	import { landsOnHomeCold } from '$lib/coldResume';
 	import ConfirmSheet from '$lib/components/ConfirmSheet.svelte';
 	import StatusRail from '$lib/components/StatusRail.svelte';
 	import { watchStatusRail } from '$lib/statusRail.svelte';
@@ -55,8 +56,8 @@
 
 	// The cold-launch resume (see onMount below), once the first navigation has finished.
 	// Reopening the app mid-workout left you on Home with a "Resume" card on iOS — in
-	// every build up to 26: the check below compared the path with "/" and the app's
-	// first URL has an empty one. Skipped straight after the error page's "Back to
+	// every build up to 26: the app's first URL has an empty path, not "/"
+	// ($lib/coldResume). Skipped straight after the error page's "Back to
 	// Workouts": if the workout screen is what threw, resuming into it would throw again
 	// (+error.svelte).
 	let resumeChecked = false;
@@ -74,11 +75,7 @@
 		if (skipResume) return;
 		workout.restore(); // no-op once onMount has run it
 		if (!workout.active) return;
-		// The iOS app starts at capacitor://localhost — an EMPTY path, not "/" (measured in
-		// the simulator, 2026-12-08). Comparing against "/" alone is why this never resumed
-		// on a phone.
-		const path = navigation.to?.url.pathname || '/';
-		if (path !== '/') return;
+		if (!landsOnHomeCold(navigation.type, navigation.to?.url.pathname)) return;
 		void goto('/workout');
 	});
 

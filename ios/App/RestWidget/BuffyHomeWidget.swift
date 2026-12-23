@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import WidgetKit
 
 private let brand = Color(red: 0.243, green: 0.435, blue: 0.831) // #3E6FD4
@@ -63,8 +64,8 @@ struct BuffyHomeWidgetView: View {
 				if family == .systemSmall {
 					Text(volumeLabel(shownVolume(s)))
 						.font(.system(.title2, design: .rounded)).fontWeight(.bold)
-					Text("\(shownSessions(s)) session\(shownSessions(s) == 1 ? "" : "s") this week")
-						.font(.caption2).foregroundStyle(.secondary)
+					Text("\(shownSessions(s)) \(sessionWord(s)) this week")
+						.font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
 				} else {
 					HStack(alignment: .firstTextBaseline) {
 						VStack(alignment: .leading, spacing: 2) {
@@ -74,22 +75,20 @@ struct BuffyHomeWidgetView: View {
 						Spacer()
 						VStack(alignment: .leading, spacing: 2) {
 							Text("\(shownSessions(s))").font(.system(.title2, design: .rounded)).fontWeight(.bold)
-							Text("sessions").font(.caption2).foregroundStyle(.secondary)
+							Text(sessionWord(s)).font(.caption2).foregroundStyle(.secondary)
 						}
 					}
 				}
 				if !s.nextOrLastTitle.isEmpty {
 					Text(s.isNext ? "Next up: \(s.nextOrLastTitle)" : "Last: \(s.nextOrLastTitle)")
-						.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+						.font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
 				}
 			}
-			.padding(14)
 		} else {
 			VStack(spacing: 6) {
 				Image(systemName: "dumbbell").font(.title2).foregroundStyle(brand)
 				Text("Open Buffy to get started").font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
 			}
-			.padding(14)
 		}
 	}
 
@@ -124,18 +123,33 @@ struct BuffyHomeWidgetView: View {
 	}
 	private func shownVolume(_ s: WidgetSnapshot) -> Double { weekFresh(s) ? s.volumeThisWeekKg : 0 }
 	private func shownSessions(_ s: WidgetSnapshot) -> Int { weekFresh(s) ? s.sessionsThisWeek : 0 }
+	private func sessionWord(_ s: WidgetSnapshot) -> String { shownSessions(s) == 1 ? "session" : "sessions" }
 }
 
-private let widgetBg = Color(red: 0.98, green: 0.973, blue: 0.957) // #faf8f4
+/// Cream by day, warm near-black in Dark Mode. The text above uses the system's own
+/// primary and secondary colours, which turn white in Dark Mode: over a cream that never
+/// changed, the numbers vanished. The background follows instead of the text being pinned
+/// dark, because in StandBy and on a tinted or clear Home Screen iOS takes the background
+/// away and draws the text on its own — dark ink would vanish there.
+private let widgetBg = Color(uiColor: UIColor { traits in
+	traits.userInterfaceStyle == .dark
+		? UIColor(red: 0.110, green: 0.102, blue: 0.090, alpha: 1) // #1c1a17
+		: UIColor(red: 0.980, green: 0.973, blue: 0.957, alpha: 1) // #faf8f4
+})
 
 struct BuffyHomeWidget: Widget {
 	let kind = "BuffyHomeWidget"
 	var body: some WidgetConfiguration {
 		StaticConfiguration(kind: kind, provider: BuffyWidgetProvider()) { entry in
+			// iOS 17 puts its own margins around a widget. A padding inside the view came on
+			// top of them, and the small widget had no room left: "Bu…", "1 session this w…".
 			if #available(iOS 17.0, *) {
 				BuffyHomeWidgetView(entry: entry).containerBackground(widgetBg, for: .widget)
 			} else {
-				BuffyHomeWidgetView(entry: entry).background(widgetBg)
+				BuffyHomeWidgetView(entry: entry)
+					.padding(14)
+					.frame(maxWidth: .infinity, maxHeight: .infinity)
+					.background(widgetBg)
 			}
 		}
 		.configurationDisplayName("Buffy")

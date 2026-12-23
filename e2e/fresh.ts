@@ -149,3 +149,14 @@ export async function answerConfirm(page: Page, title: RegExp | string, button: 
 	await sheet.getByRole('button', { name: button, exact: true }).click();
 	await expect(sheet).toHaveCount(0);
 }
+
+/**
+ * Stop the page's clock (one second on from now, so that nothing is in the past), for what
+ * depends on two taps being CLOSE together: how long a click takes to arrive says how busy
+ * this machine is, not how fast the finger was. The test needs `page.clock.install()`
+ * before the first page load; move time with `page.clock.runFor(ms)`, and let it run again
+ * with `page.clock.resume()`.
+ */
+export async function stopTheClock(page: Page): Promise<void> {
+	await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+}

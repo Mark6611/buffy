@@ -22,6 +22,7 @@
 		suggestForkName,
 		templateNameTaken,
 		templateDiff,
+		type SetRest,
 		type TemplateDiff
 	} from '$lib/templateSync';
 	import type { LoggedExercise, LoggedSet, Template, WorkoutSession } from '$lib/types';
@@ -40,12 +41,15 @@
 	import { clockAt, endQuestion, untickedInStarted, type EndQuestion } from '$lib/finishCheck';
 	import { backdropOut, dialogFocus, sheetDrag, sheetOut } from '$lib/sheet';
 	import { markNextNavBack } from '$lib/navMotion';
+	import { markJustSaved } from '$lib/justSaved';
 	import { loadKnownGyms } from '$lib/gymList';
 	import { normalizeGym, sameGym, type KnownGym } from '$lib/gyms';
 	import WorkoutNow from '$lib/components/WorkoutNow.svelte';
 	import { isShown, watchSplit } from '$lib/split';
 	import { watchHingeClosed } from '$lib/hinge';
 	import WorkoutTimer from '$lib/components/WorkoutTimer.svelte';
+	import SessionSummary from '$lib/components/SessionSummary.svelte';
+	import TopBar from '$lib/components/TopBar.svelte';
 	import { statusRail } from '$lib/statusRail.svelte';
 	import { holdPoseLost, pillHasTheRest, timerPillShown } from '$lib/workoutTimer';
 	import { nextTargetLabel, type HistoryScope } from '$lib/exerciseHistory';
@@ -203,6 +207,8 @@
 		session: WorkoutSession;
 		template: Template | null;
 		diff: TemplateDiff | null;
+		/** the rests its sets were planned: a template made from it keeps those */
+		rests: SetRest[][];
 	} | null>(null);
 	let newTemplateName = $state('');
 	// The workout was done at another gym than its template's: its machine and cable
@@ -226,6 +232,17 @@
 	let syncError = $state('');
 	let finishError = $state('');
 	let finishing = $state(false);
+	// The workout just written: what the screen shows from the moment it is saved until its
+	// own page takes over, under the "Update template?" sheet if there is one. The live
+	// session is gone by then, and with nothing here the sheet slid up over a blank screen.
+	let savedSession = $state.raw<WorkoutSession | null>(null);
+	/** To the finished workout's page, which says "Workout saved". The spent /workout entry
+	 *  is replaced: Back from the summary used to land on a blank workout screen easing in,
+	 *  which then bounced to Home. */
+	function openSaved(id: string) {
+		markJustSaved(id);
+		goto(`/history/${id}`, { replaceState: true });
+	}
 
 	const fullSyncCost = $derived.by(() => {
 		const d = syncPrompt?.diff;
@@ -355,8 +372,9 @@
 				}
 				return;
 			}
-			const id = res.id;
+			const { id, rests } = res;
 			savedId = id;
+			savedSession = res.session;
 			void autoBackup(); // native: snapshot all data to Documents after a logged workout
 			void refreshWidget();
 			if (!settings.loaded) await settings.load(); // e.g. quick-log never loads settings itself
@@ -381,14 +399,14 @@
 			}
 			if (!saved) {
 				triggerCloudSync();
-				goto(`/history/${id}`, { replaceState: true });
+				openSaved(id);
 				return;
 			}
 			if (wasTemplateSourced) {
 				const tpl = await repo.getTemplate(wasTemplateSourced);
 				if (!tpl) {
 					triggerCloudSync();
-					goto(`/history/${id}`, { replaceState: true }); // source template was deleted mid-workout — nothing to sync
+					openSaved(id); // source template was deleted mid-workout — nothing to sync
 					return;
 				}
 				const exById = new Map((await repo.listExercises()).map((e) => [e.id, e]));
@@ -397,19 +415,19 @@
 					// You did exactly what the template says — there is nothing to offer,
 					// and asking anyway is what turned this sheet into a nag.
 					triggerCloudSync();
-					goto(`/history/${id}`, { replaceState: true });
+					openSaved(id);
 					return;
 				}
-				syncPrompt = { savedId: id, session: saved, template: tpl, diff };
+				syncPrompt = { savedId: id, session: saved, template: tpl, diff, rests };
 			} else {
 				newTemplateName = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-				syncPrompt = { savedId: id, session: saved, template: null, diff: null };
+				syncPrompt = { savedId: id, session: saved, template: null, diff: null, rests };
 			}
 		} catch (e) {
 			if (savedId) {
 				// saved; something after it (a read for the template offer) failed
 				triggerCloudSync();
-				goto(`/history/${savedId}`, { replaceState: true });
+				openSaved(savedId);
 				return;
 			}
 			// The store builds the finished record on a snapshot and only clears the live
@@ -445,9 +463,7 @@
 		syncPrompt = null;
 		fork = null;
 		triggerCloudSync();
-		// replace the spent /workout entry: Back from the summary used to land on a blank
-		// workout screen easing in, which then bounced to Home
-		goto(`/history/${id}`, { replaceState: true });
+		openSaved(id);
 	}
 	async function chooseTemplateSync(mode: 'full' | 'weightsOnly' | 'none') {
 		if (syncPrompt?.template && mode !== 'none') {
@@ -460,7 +476,8 @@
 				const template = $state.snapshot(syncPrompt.template);
 				const session = $state.snapshot(syncPrompt.session);
 				const exById = new Map((await repo.listExercises()).map((e) => [e.id, e]));
-				const updated = mode === 'full' ? applyFullSync(template, session, exById) : applyWeightsOnlySync(template, session, exById);
+				const rests = $state.snapshot(syncPrompt.rests);
+				const updated = mode === 'full' ? applyFullSync(template, session, exById, rests) : applyWeightsOnlySync(template, session, exById);
 				await repo.upsertTemplate(updated);
 			} catch (e) {
 				syncError = e instanceof Error ? e.message : 'Could not update the template.';
@@ -500,12 +517,13 @@
 		// snapshots for the same reason as chooseTemplateSync: no proxies into IndexedDB
 		const sourceSnap = $state.snapshot(source);
 		const sessionSnap = $state.snapshot(syncPrompt.session);
+		const restsSnap = $state.snapshot(syncPrompt.rests);
 		syncBusy = true;
 		syncError = '';
 		try {
 			const repo = getRepository();
 			const exById = new Map((await repo.listExercises()).map((e) => [e.id, e]));
-			const forked = forkTemplateFromSession(sourceSnap, sessionSnap, exById, name);
+			const forked = forkTemplateFromSession(sourceSnap, sessionSnap, exById, name, restsSnap);
 			await repo.upsertTemplate(forked);
 			// The workout now belongs to the template it became. Left pointing at the
 			// source, today's numbers — another gym's — would sit in the SOURCE's
@@ -548,7 +566,7 @@
 				const repo = getRepository();
 				const exById = new Map((await repo.listExercises()).map((e) => [e.id, e]));
 				const session = $state.snapshot(syncPrompt.session);
-				const made = buildTemplateFromSession(session, exById, newTemplateName.trim() || 'New Template');
+				const made = buildTemplateFromSession(session, exById, newTemplateName.trim() || 'New Template', $state.snapshot(syncPrompt.rests));
 				await repo.upsertTemplate(made);
 				// The workout now belongs to the template it became (as the fork path does):
 				// otherwise the new template said "Not trained yet" and its history left out
@@ -1411,6 +1429,14 @@
 	{#if pillShown}
 		<WorkoutTimer blocked={sheetUp} onshow={showFromPill} ondone={(at) => void logFromPill(at)} onlogged={heldFromPill} />
 	{/if}
+{:else if savedSession}
+	<!-- saved, and on the way to its own page: the same block that page opens with -->
+	<div class="screen">
+		<TopBar title="Workout" back={false} />
+		<div class="screen-body">
+			<div class="pad" style="padding-bottom:28px"><SessionSummary session={savedSession} saved /></div>
+		</div>
+	</div>
 {/if}
 
 {#if historySheet && workout.session}

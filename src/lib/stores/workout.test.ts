@@ -334,6 +334,85 @@ describe('rest timer — wall-clock derived', () => {
 	});
 });
 
+describe('the planned rests a finished workout hands to its template', () => {
+	it('come back beside the kept sets, marked where they were typed in the list', async () => {
+		workout.startAdhoc();
+		workout.addExercise(press); // 3 sets at the exercise's 60 s
+		workout.setPlannedRest(0, 2, 150);
+		workout.toggleSet(0, 0);
+		jumpClock(30);
+		workout.toggleSet(0, 2); // set 2 is skipped
+		jumpClock(4);
+		const res = await workout.finish();
+		if (res.status !== 'saved') throw new Error(res.status);
+		expect(res.session).toEqual(h.upserted[0]);
+		expect(res.session.exercises[0].sets.map((x) => x.restTakenSec)).toEqual([30, 4]);
+		expect(res.rests).toEqual([[{ sec: 60, typed: false }, { sec: 150, typed: true }]]);
+	});
+	it('leave out an exercise nothing was logged for, so they stay beside their own', async () => {
+		workout.startAdhoc();
+		workout.addExercise(press);
+		workout.addExercise({ ...press, id: 'other', defaultRestSec: 200 });
+		workout.toggleSet(1, 0);
+		const res = await workout.finish();
+		if (res.status !== 'saved') throw new Error(res.status);
+		expect(res.session.exercises.map((e) => e.exerciseId)).toEqual(['other']);
+		expect(res.rests).toEqual([[{ sec: 200, typed: false }]]);
+	});
+	it('a typed rest is still a typed one after the app was closed, and moves with its set', async () => {
+		const snap = resumeSnapshot({ plannedRest: [[60, 45]], typedRest: [[false, true]] });
+		backing.set(RESUME_KEY, JSON.stringify(snap));
+		workout.restore();
+		workout.removeSetAt(0, 0); // the typed one is now its first set
+		workout.addExercise({ ...press, id: 'other' });
+		workout.moveExercise(1, -1); // …of the second exercise
+		workout.toggleSet(1, 0);
+		const res = await workout.finish();
+		if (res.status !== 'saved') throw new Error(res.status);
+		expect(res.rests).toEqual([[{ sec: 45, typed: true }]]);
+	});
+	it('remember the planned set each one was started from, through a deletion, a move and a relaunch', async () => {
+		const row = (sec: number) => ({ targetReps: 8, targetWeight: 40, targetRestSec: sec });
+		h.template.value = { id: 'tpl-1', name: 'T', groups: [], createdAt: '', updatedAt: '', exercises: [
+			{ exerciseId: 'gone', groupId: null, plannedSets: [row(10)] }, // not in the catalog: skipped, but it counts
+			{ exerciseId: 'press', groupId: null, plannedSets: [{ ...row(60), kind: 'warmup' }, row(75), row(90), row(150)] },
+			{ exerciseId: 'press', groupId: null, plannedSets: [row(30)] }
+		] };
+		await workout.startFromTemplate('tpl-1');
+		workout.removeSetAt(0, 1); // its first working set
+		workout.moveExercise(1, -1);
+		workout.addSet(1); // the workout's own: started from no row
+		const live = workout.session!;
+		const planRow = [
+			[{ ex: 2, warmup: false, nth: 0 }],
+			[{ ex: 1, warmup: true, nth: 0 }, { ex: 1, warmup: false, nth: 1 }, { ex: 1, warmup: false, nth: 2 }, null]
+		];
+		workout.toggleSet(0, 0);
+		workout.toggleSet(1, 0);
+		workout.toggleSet(1, 1);
+		workout.toggleSet(1, 2);
+		workout.toggleSet(1, 3);
+		// what the layout's effect writes (it never runs here: node has no window), restored
+		const snap = resumeSnapshot({ session: JSON.parse(JSON.stringify(live)), plannedRest: [[30], [60, 90, 150, 150]], planRow });
+		const res = await workout.finish();
+		if (res.status !== 'saved') throw new Error(res.status);
+		const from = (r: typeof res) => r.rests.map((sets) => sets.map((x) => x.from ?? null));
+		expect(from(res)).toEqual(planRow);
+		backing.set(RESUME_KEY, JSON.stringify(snap));
+		workout.restore();
+		const again = await workout.finish();
+		if (again.status !== 'saved') throw new Error(again.status);
+		expect(from(again)).toEqual(planRow);
+	});
+	it('a snapshot from an older build has none typed', async () => {
+		backing.set(RESUME_KEY, JSON.stringify(resumeSnapshot()));
+		workout.restore();
+		const res = await workout.finish();
+		if (res.status !== 'saved') throw new Error(res.status);
+		expect(res.rests.flat().some((r) => r.typed)).toBe(false);
+	});
+});
+
 describe('the forgotten last set, ticked on the way out', () => {
 	it('remembers where a >2 h gap began', () => {
 		workout.startAdhoc();

@@ -28,6 +28,7 @@ import {
 import { heldSeconds, holdTargetSec, isHoldExercise, UNDO_WINDOW_MS } from '$lib/workoutTimer';
 import { newId } from '$lib/id';
 import { IDLE_AFTER_LAST_SET_MS } from '$lib/finishCheck';
+import type { PlanRow, SetRest } from '$lib/templateSync';
 
 // In-progress workouts are persisted here so a backgrounded or killed app (iOS
 // purges the WebView under memory pressure) resumes exactly where it left off,
@@ -52,6 +53,10 @@ async function recoveryInTime(): Promise<void> {
 interface ResumeSnapshot {
 	session: WorkoutSession;
 	plannedRest: number[][];
+	/** Which of those the user typed in the list. Absent in snapshots from older builds. */
+	typedRest?: boolean[][];
+	/** The planned set each one was started from (SetRest.from). Absent likewise. */
+	planRow?: (PlanRow | null)[][];
 	/** Exercise metadata parallel to session.exercises. Snapshotted (rather than
 	 *  re-read on resume) so the table renders with the RIGHT columns on the first
 	 *  paint, and so the Live Activity keeps the exercise name instead of falling
@@ -94,7 +99,18 @@ export type StartResult =
 
 /** Outcome of finish(). `nothing-logged` does NOT discard: cancel() wipes the
  *  resume snapshot and the session note, so the caller has to confirm first. */
-export type FinishResult = { status: 'saved'; id: string } | { status: 'nothing-logged' } | { status: 'empty' };
+export type FinishResult =
+	| {
+			status: 'saved';
+			id: string;
+			/** what was written: the page shows its totals before anything is read back */
+			session: WorkoutSession;
+			/** the rests its sets were planned, parallel to session.exercises and their sets:
+			 *  a template made from this workout keeps those, never the ones taken */
+			rests: SetRest[][];
+	  }
+	| { status: 'nothing-logged' }
+	| { status: 'empty' };
 
 /**
  * "Last time" and the suggestion for one exercise in a workout at `gym`. A machine or
@@ -183,6 +199,12 @@ class WorkoutStore {
 	 *  theirs — a gym move leaves it alone. Not persisted: after a relaunch every cell
 	 *  counts as typed, so a move re-reads the readouts and fills nothing. */
 	private autoWeight = new WeakMap<LoggedSet, number | undefined>();
+	/** Sets whose planned rest the user typed in the list (setPlannedRest). By object, so
+	 *  rows can move and go without keeping a third parallel array; persisted by position. */
+	private typedRest = new WeakSet<LoggedSet>();
+	/** The planned set each one was started from — kept the same way, for the same reason:
+	 *  after a skip, a move or a deletion it can no longer be found by counting. */
+	private planRow = new WeakMap<LoggedSet, PlanRow>();
 
 	activeEx = $state(0);
 	activeSet = $state(0);
@@ -248,6 +270,8 @@ class WorkoutStore {
 					const snap: ResumeSnapshot = {
 						session: $state.snapshot(this.session) as WorkoutSession,
 						plannedRest: $state.snapshot(this.plannedRest) as number[][],
+						typedRest: this.session.exercises.map((le) => le.sets.map((set) => this.typedRest.has(set))),
+						planRow: this.session.exercises.map((le) => le.sets.map((set) => this.planRow.get(set) ?? null)),
 						meta: $state.snapshot(this.meta) as Exercise[],
 						suggestions: $state.snapshot(this.suggestions),
 						activeEx: this.activeEx,
@@ -341,12 +365,13 @@ class WorkoutStore {
 		const exercises: LoggedExercise[] = [];
 		const plans: PlannedSet[][] = [];
 		const planEdits: (string | undefined)[] = [];
+		const planIndex: number[] = []; // the template's own position: an orphan below is skipped
 		// A template can outlive an exercise it references (an interrupted sync pushes
 		// templates and exercises independently). Skip the orphan rather than asserting
 		// on it — every other consumer optional-chains, and a throw here reached the
 		// user as a Start button that silently did nothing.
 		const skippedExerciseIds: string[] = [];
-		for (const tex of tpl.exercises) {
+		for (const [planEx, tex] of tpl.exercises.entries()) {
 			const ex = byId.get(tex.exerciseId);
 			if (!ex) {
 				skippedExerciseIds.push(tex.exerciseId);
@@ -355,6 +380,7 @@ class WorkoutStore {
 			meta.push(ex);
 			plans.push(tex.plannedSets);
 			planEdits.push(tex.targetsEditedAt);
+			planIndex.push(planEx);
 			plannedRest.push(
 				tex.plannedSets.map((ps) => ps.targetRestSec ?? ex.defaultRestSec ?? settings.current.defaultRestSec)
 			);
@@ -415,7 +441,13 @@ class WorkoutStore {
 		};
 		if (gym) this.session.gym = gym;
 		// read back through the $state proxies: those are the objects the rows are from now on
-		for (const le of this.session.exercises) for (const set of le.sets) this.autoWeight.set(set, set.weight);
+		this.session.exercises.forEach((le, e) =>
+			le.sets.forEach((set, i) => {
+				this.autoWeight.set(set, set.weight);
+				const nth = le.sets.slice(0, i).filter((x) => isWarmup(x) === isWarmup(set)).length;
+				this.planRow.set(set, { ex: planIndex[e], warmup: isWarmup(set), nth });
+			})
+		);
 		this.resetTimerState();
 		this.setActiveToFirstIncomplete();
 		this.nowMs = Date.now();
@@ -518,6 +550,14 @@ class WorkoutStore {
 			(snap.lastSetAtMs === undefined && !snap.restForSet && snap.session.exercises.some((le) => le.sets.some((x) => x.completed)));
 		this.restRunning = snap.restRunning ?? false;
 		this.session = snap.session;
+		// read back through the $state proxies: those are the objects the rows are from now on
+		this.session.exercises.forEach((le, e) =>
+			le.sets.forEach((set, i) => {
+				if (snap.typedRest?.[e]?.[i]) this.typedRest.add(set);
+				const from = snap.planRow?.[e]?.[i];
+				if (from) this.planRow.set(set, from);
+			})
+		);
 		this.nowMs = Date.now();
 
 		this.dropStaleRest();
@@ -1158,6 +1198,9 @@ class WorkoutStore {
 		const row = this.plannedRest[exIndex];
 		if (!row || setIndex >= row.length) return;
 		const v = Math.round(sec || 0);
+		// marked first: the write below is what the resume snapshot is taken on
+		const set = this.session?.exercises[exIndex]?.sets[setIndex];
+		if (set) this.typedRest.add(set);
 		row[setIndex] = v > 0 ? Math.max(5, v) : 0;
 	}
 	/** Free-text note for the whole session. */
@@ -1625,10 +1668,17 @@ class WorkoutStore {
 			if (prev && taken != null) prev.restTakenSec = taken;
 		}
 		out.endedAt = new Date(endMs).toISOString();
-		// keep only completed sets (drop prefilled-but-unchecked ones), then drop empty exercises
-		out.exercises = out.exercises
-			.map((e) => ({ ...e, sets: e.sets.filter((x) => x.completed) }))
-			.filter((e) => e.sets.length > 0);
+		// keep only completed sets (drop prefilled-but-unchecked ones), then drop empty
+		// exercises — and keep each surviving set's planned rest beside it, for the template
+		const kept = out.exercises
+			.map((e, ex) => ({
+				le: { ...e, sets: e.sets.filter((x) => x.completed) },
+				rests: s.exercises[ex].sets.flatMap((set, i): SetRest[] =>
+					set.completed ? [{ sec: this.plannedRest[ex]?.[i], typed: this.typedRest.has(set), from: this.planRow.get(set) }] : []
+				)
+			}))
+			.filter((k) => k.le.sets.length > 0);
+		out.exercises = kept.map((k) => k.le);
 		if (out.exercises.length === 0) {
 			// Nothing logged — don't save an empty session. But don't discard one either:
 			// cancel() also wipes the session note and the resume snapshot, and Finish
@@ -1642,9 +1692,8 @@ class WorkoutStore {
 			return { status: 'nothing-logged' };
 		}
 		await getRepository().upsertSession(out);
-		const id = out.id;
 		this.cancel();
-		return { status: 'saved', id };
+		return { status: 'saved', id: out.id, session: out, rests: kept.map((k) => k.rests) };
 	}
 
 	cancel() {

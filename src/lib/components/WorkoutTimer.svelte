@@ -36,6 +36,7 @@
 		holdTargetSec,
 		holdWhich,
 		isHoldExercise,
+		namesExercise,
 		pillButtons,
 		pillMode,
 		readoutLabel,
@@ -43,7 +44,6 @@
 		restFraction,
 		restPhase,
 		setTally,
-		skippedPast,
 		startHoldLabel,
 		stopHoldLabel,
 		tapIgnored,
@@ -84,8 +84,8 @@
 		if (!sets) return null;
 		return { ex: next.ex, set: next.set, name: workout.meta[next.ex]?.name ?? 'Exercise', which: holdWhich(sets, next.set), short: whichShort(sets, next.set) };
 	});
-	/** the user has gone past it: the button names the exercise, not only the set */
-	const nextIsBehind = $derived(next ? skippedPast(workout.session?.exercises ?? [], next) : false);
+	/** the user has gone past it: the button names the exercise, not the set */
+	const nextIsBehind = $derived(next ? namesExercise(workout.session?.exercises ?? [], next) : false);
 	const names = $derived(workout.meta.map((ex) => ex?.name ?? ''));
 	const canLog = $derived(ondone != null);
 	const nextIsHold = $derived(canLog ? nextHold != null : false);

@@ -4,16 +4,16 @@
 	import { onMount } from 'svelte';
 	import { getRepository } from '$lib/db';
 	import { captureSessionIntensity } from '$lib/sessionIntensity';
-	import { sessionVolume, sessionSetCount, sessionDurationSec, cardioSplit500Sec } from '$lib/compute';
+	import { cardioSplit500Sec } from '$lib/compute';
 	import { setNames } from '$lib/setKind';
-	import { hhmm, mmss, kg, volK, elapsedClock, durationLabel } from '$lib/format';
-	import { dayWithYear } from '$lib/historyFormat';
+	import { mmss, kg } from '$lib/format';
+	import { takeJustSaved } from '$lib/justSaved';
 	import { buildTemplateFromSession, forkTemplateFromSession, suggestForkName, templateNameTaken } from '$lib/templateSync';
 	import { sheetOut, backdropOut, sheetDrag, dialogFocus } from '$lib/sheet';
 	import type { WorkoutSession, Exercise, LoggedExercise, SupersetGroup, Template } from '$lib/types';
 	import TopBar from '$lib/components/TopBar.svelte';
 	import Thumb from '$lib/components/Thumb.svelte';
-	import Kpi from '$lib/components/Kpi.svelte';
+	import SessionSummary from '$lib/components/SessionSummary.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import Button from '$lib/components/Button.svelte';
 
@@ -29,7 +29,11 @@
 	let justUpdated = $state(false);
 	const showUpdated = $derived(justUpdated ? true : $page.url.searchParams.get('updated') === '1');
 
+	// "Workout saved", on arriving from Finish — once, by the same kind of flag.
+	let justSaved = $state(false);
+
 	onMount(async () => {
+		justSaved = takeJustSaved(id);
 		try {
 			if (sessionStorage.getItem('buffy:historyUpdated') === id) justUpdated = true;
 			sessionStorage.removeItem('buffy:historyUpdated');
@@ -234,17 +238,7 @@
 		{#if s}
 			<div class="pad" style="padding-bottom:28px">
 				{#if showUpdated}<p class="txt-sm" role="status" style="color:var(--accent-ink);margin-bottom:12px">Workout updated.</p>{/if}
-				<h1 class="h-app" style="font-size:calc(var(--dt-base)*26/17)">{s.title ?? 'Workout'}</h1>
-				<div class="txt-sm mono" style="margin-top:4px;margin-bottom:12px">
-					{dayWithYear(s.startedAt)} · {hhmm(s.startedAt)} · {durationLabel(sessionDurationSec(s) ?? 0)}{#if s.gym}{' '}· {s.gym}{/if}
-				</div>
-				<div class="card card-pad" style="display:flex;justify-content:space-between;margin-bottom:16px">
-					<Kpi v={String(sessionSetCount(s))} l="sets" />
-					<span style="width:1px;background:var(--line)"></span>
-					<Kpi v={volK(sessionVolume(s))} l="volume kg" mono />
-					<span style="width:1px;background:var(--line)"></span>
-					<Kpi v={elapsedClock(sessionDurationSec(s) ?? 0)} l="duration" mono />
-				</div>
+				<SessionSummary session={s} saved={justSaved} />
 
 				{#if s.intensity || s.whoop || s.calories}
 					{@const wi = s.intensity}

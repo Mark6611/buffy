@@ -1773,7 +1773,8 @@ button.setcheck {
   background: rgb(255 255 255 / 0.72);
 }
 /* "/ 01:30": the slash and the field (RestBanner). The field reads as 12pt text but is a
-   real 16pt one, scaled to 3/4 — under 16 iOS zooms the page when it is focused. Its box
+   real 16pt one, scaled to 3/4 — under 16 iOS zooms the page when it is focused, also on
+   its side with smaller text, where no other rule holds it to 16. Its box
    is 55 × 44pt to the finger; the negative margins give the row only the text's room. */
 .rest-seed {
   display: inline-flex;
@@ -1792,7 +1793,8 @@ button.setcheck {
   position: absolute;
   inset: -3px; /* clear of the slash, and of the countdown when the total wraps under it */
   border-radius: 6px;
-  background: rgb(255 255 255 / 0.2);
+  /* darker, as .rest-ctrl's: a white wash took the white digits down to 3.4:1 */
+  background: rgb(0 0 0 / 0.12);
   box-shadow: 0 0 0 1.5px #fff;
   opacity: 0;
 }
@@ -1803,10 +1805,11 @@ button.setcheck {
   -webkit-appearance: none;
   appearance: none;
   box-sizing: border-box;
+  --size: max(16px, calc(var(--dt-base) * 16 / 17));
   width: calc(5ch + 26px);
   height: 59px;
   padding: 0 12px;
-  margin: calc((var(--dt-base) * 16 / 17 - 59px) / 2) calc(-0.625ch - 13px);
+  margin: calc((var(--size) - 59px) / 2) calc(-0.625ch - 13px);
   transform: scale(0.75);
   border: 0;
   border-radius: 0;
@@ -1816,7 +1819,7 @@ button.setcheck {
   caret-color: #fff;
   text-align: center;
   font-family: var(--font-mono);
-  font-size: calc(var(--dt-base) * 16 / 17);
+  font-size: var(--size);
 }
 .rest-banner .rest-seed-inp:focus {
   outline: none; /* the ring is .rest-seed-box's, around the text */
@@ -1990,25 +1993,6 @@ button.setcheck {
   to {
     background-position: 0 0;
   }
-}
-
-.hero {
-  height: 200px;
-  border-radius: 18px;
-  overflow: hidden;
-  display: flex;
-  align-items: flex-end;
-  padding: 14px;
-  background: repeating-linear-gradient(
-      135deg,
-      transparent 0 14px,
-      rgba(0, 0, 0, 0.03) 14px 15px
-    ),
-    var(--surface-2);
-  border: 1px solid var(--line);
-  color: var(--ink-3);
-  font-family: var(--font-mono);
-  font-size: calc(var(--dt-base) * 11 / 17);
 }
 
 .tt-badge {

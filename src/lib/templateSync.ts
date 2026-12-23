@@ -5,14 +5,80 @@ import type { Exercise, LoggedExercise, PlannedSet, SupersetGroup, Template, Tem
 import { newId } from '$lib/id';
 import { normalizeGym, planWeightsApply } from '$lib/gyms';
 import { isWarmup, pairWithPlan } from '$lib/setKind';
-import { groupBounds, holdsRest, restSource, roundMates } from '$lib/workoutOrder';
 
-/** Map a finished session's logged (completed-only) sets into template shape.
- *  Rest target prefers what was actually taken; falls back to the exercise's
- *  default for sets that never triggered a rest (e.g. mid-superset-round). */
-function loggedExerciseToTemplateExercise(le: LoggedExercise, exById: Map<string, Exercise>): TemplateExercise {
+/**
+ * The rest one logged set was PLANNED to get in the workout, and whether the user typed
+ * it into the list there (workout.setPlannedRest). The logged set itself only knows the
+ * rest that was taken. Parallel to the finished session's exercises and sets
+ * (FinishResult.rests); a workout opened later from History has none.
+ */
+export interface SetRest {
+	sec: number | undefined;
+	typed: boolean;
+	/** The planned set it was started from. It stays with the set however the workout was
+	 *  rearranged. Absent for a set the workout added. */
+	from?: PlanRow;
+}
+/** A planned set, named so that it is still the same one after the template was edited
+ *  while the workout ran: "the 2nd working set", not "row 2", which is a warm-up once a
+ *  ladder was put in front. */
+export interface PlanRow {
+	/** position of the exercise in the template */
+	ex: number;
+	warmup: boolean;
+	/** counted from 0 among the exercise's sets of that kind */
+	nth: number;
+}
+
+/** The planned set behind each logged one, for its rest. `counted` (planRowOf) pairs by
+ *  position, and is used only where the sets do not know themselves. */
+function restRows(
+	plan: Template | undefined,
+	le: LoggedExercise,
+	rests: readonly SetRest[],
+	counted: readonly (PlannedSet | undefined)[]
+): readonly (PlannedSet | undefined)[] {
+	// a workout opened from History, an exercise swapped in, a snapshot of an older build
+	if (!plan || !rests.some((r) => r.from)) return counted;
+	return le.sets.map((_, i) => {
+		const from = rests[i]?.from;
+		if (!from) return undefined; // added during the workout: it keeps what it got there
+		const tex = plan.exercises[from.ex];
+		if (tex?.exerciseId !== le.exerciseId) return counted[i]; // rearranged meanwhile
+		return tex.plannedSets.filter((p) => isWarmup(p) === from.warmup)[from.nth];
+	});
+}
+
+/**
+ * The rest a set gets in a template made from a workout: always a PLANNED one, never the
+ * one taken. A rest taken says how the day went — a queue for the rack, a phone call, or
+ * the four seconds between the last tick and Finish, which used to become "rest 0:04" in
+ * the plan. In order: what the user typed in the list during the workout; what the
+ * template plans for that set; what the workout gave a set the template never had (it
+ * copies its neighbours'); the exercise's default.
+ *
+ * `row` is the set it was STARTED FROM where that is known (restRows), and only otherwise
+ * the one found by counting: with the same exercise in twice and one of them skipped or
+ * moved, or a set deleted, counting lands on another set's rest.
+ */
+function plannedRestFor(row: PlannedSet | undefined, rest: SetRest | undefined, ex: Exercise | undefined): number | undefined {
+	if (rest?.typed) return rest.sec;
+	if (row) return row.targetRestSec;
+	return rest?.sec ?? ex?.defaultRestSec;
+}
+
+/** Map a finished session's logged (completed-only) sets into template shape. `rows` are
+ *  the planned rows the sets were done for (planRowOf) in `plan`, where there is one. */
+function loggedExerciseToTemplateExercise(
+	le: LoggedExercise,
+	exById: Map<string, Exercise>,
+	rows: readonly (PlannedSet | undefined)[] = [],
+	rests: readonly SetRest[] = [],
+	plan?: Template
+): TemplateExercise {
 	const ex = exById.get(le.exerciseId);
-	const plannedSets: PlannedSet[] = le.sets.map((s) => ({
+	const planned = restRows(plan, le, rests, rows);
+	const plannedSets: PlannedSet[] = le.sets.map((s, i) => ({
 		targetReps: s.reps,
 		targetWeight: s.weight,
 		targetDurationSec: s.durationSec,
@@ -23,7 +89,7 @@ function loggedExerciseToTemplateExercise(le: LoggedExercise, exById: Map<string
 		// target like reps or weight, so it has to survive the round trip back into
 		// the template, not be silently dropped by "Update whole template".
 		targetDistanceMeters: s.distanceMeters,
-		targetRestSec: s.restTakenSec ?? ex?.defaultRestSec,
+		targetRestSec: plannedRestFor(planned[i], rests[i], ex),
 		// a warm-up stays a warm-up in the plan (absent key, not undefined, for the rest)
 		...(isWarmup(s) ? { kind: 'warmup' as const } : {})
 	}));
@@ -64,64 +130,26 @@ function byOccurrence<T extends { exerciseId: string }>(rows: readonly T[]): Map
 	return queues;
 }
 
-/** "Update whole template" — replace the exercise/set structure with exactly what was
- *  done this session. Superset groupings are preserved via the template's existing
+/** "Replace template with this workout" — the exercise/set structure becomes exactly what
+ *  was done this session. Superset groupings are preserved via the template's existing
  *  `groups` (workouts can only drop group members mid-session, never invent new ones).
+ *  Rests stay as planned, or as typed in the workout's list (plannedRestFor) — in a
+ *  superset that includes the members whose rest nothing times: ungrouping brings it back.
  *  A machine or cable exercise done at another gym keeps the template's own planned
  *  weights (see weightsAreForeign); a set the template never planned gets none. */
-export function applyFullSync(template: Template, session: WorkoutSession, exById: Map<string, Exercise>): Template {
+export function applyFullSync(template: Template, session: WorkoutSession, exById: Map<string, Exercise>, rests: readonly (readonly SetRest[])[] = []): Template {
 	const planned = byOccurrence(template.exercises);
-	// the planned row each logged set was done for, exercise by exercise
-	const rows = session.exercises.map((le) => planRowOf(planned.get(le.exerciseId)?.shift(), le));
 	const exercises = session.exercises.map((le, e) => {
-		const mapped = loggedExerciseToTemplateExercise(le, exById);
+		// the planned row each logged set was done for, exercise by exercise
+		const rows = planRowOf(planned.get(le.exerciseId)?.shift(), le);
+		const mapped = loggedExerciseToTemplateExercise(le, exById, rows, rests[e], template);
 		if (!weightsAreForeign(le.exerciseId, template, session, exById)) return mapped;
 		return {
 			...mapped,
-			plannedSets: mapped.plannedSets.map((ps, i) => ({ ...ps, targetWeight: rows[e][i]?.targetWeight }))
+			plannedSets: mapped.plannedSets.map((ps, i) => ({ ...ps, targetWeight: rows[i]?.targetWeight }))
 		};
 	});
-	restsByRound(session, exById, exercises, rows);
 	return { ...template, exercises, updatedAt: new Date().toISOString() };
-}
-
-/**
- * A superset's rests go by ROUND (workoutOrder.ts). The rest taken after a round is the
- * round's rest whichever member happened to end it, and it is written to the row the
- * round's rest is planned on. Every other member's row keeps what the template had:
- * nothing times it, and ungrouping brings it back. Going set by set instead overwrote
- * those rows with the exercise's default (a mid-round set times no rest), and a round
- * ended out of order (B before A) wrote its rest to A's row, which nothing reads.
- * Mutates `exercises`, which are fresh copies.
- */
-function restsByRound(
-	session: WorkoutSession,
-	exById: Map<string, Exercise>,
-	exercises: TemplateExercise[],
-	rows: (PlannedSet | undefined)[][]
-): void {
-	const logged = session.exercises;
-	const holds = (i: number) => holdsRest(exById.get(logged[i].exerciseId));
-	logged.forEach((le, e) => {
-		const { start, end } = groupBounds(logged, e);
-		if (start === end) return;
-		le.sets.forEach((set, s) => {
-			const ps = exercises[e]?.plannedSets[s];
-			if (!ps || isWarmup(set)) return;
-			const before = rows[e]?.[s]?.targetRestSec;
-			if (restSource(logged, e, s, holds).ex !== e) {
-				if (before != null) ps.targetRestSec = before;
-				return;
-			}
-			let taken = set.restTakenSec;
-			for (const m of roundMates(logged, e, s)) {
-				if (taken != null) break;
-				taken = logged[m.ex].sets[m.set]?.restTakenSec;
-			}
-			if (taken != null) ps.targetRestSec = taken;
-			else if (before != null) ps.targetRestSec = before;
-		});
-	});
 }
 
 /** What "Update whole template" would do to the template, counted against what was
@@ -221,12 +249,12 @@ export function applyWeightsOnlySync(template: Template, session: WorkoutSession
 }
 
 /** Build a brand-new template from a finished quick-log session. */
-export function buildTemplateFromSession(session: WorkoutSession, exById: Map<string, Exercise>, name: string): Template {
+export function buildTemplateFromSession(session: WorkoutSession, exById: Map<string, Exercise>, name: string, rests: readonly (readonly SetRest[])[] = []): Template {
 	const now = new Date().toISOString();
 	const built: Template = {
 		id: newId(),
 		name,
-		exercises: session.exercises.map((le) => loggedExerciseToTemplateExercise(le, exById)),
+		exercises: session.exercises.map((le, e) => loggedExerciseToTemplateExercise(le, exById, [], rests[e])),
 		groups: [], // quick-log never groups exercises today — no UI path creates a groupId
 		createdAt: now,
 		updatedAt: now
@@ -253,37 +281,18 @@ export function forkTemplateFromSession(
 	source: Template,
 	session: WorkoutSession,
 	exById: Map<string, Exercise>,
-	name: string
+	name: string,
+	rests: readonly (readonly SetRest[])[] = []
 ): Template {
 	const now = new Date().toISOString();
-	// Rest targets come from the SOURCE plan, not from what was taken today. The shared
-	// mapping prefers restTakenSec, and finish() stamps the still-running rest onto the
-	// last set logged — so finishing four seconds after the final tick made "rest 4s"
-	// the plan, and the fork's next run went red four seconds after that set. A fork is
-	// the same routine with different numbers: its rests are the routine's. Paired by
-	// occurrence order (the same exercise can appear twice), then by set index; a set
-	// or an exercise the source never planned keeps what the mapping gave it.
-	const planned = new Map<string, TemplateExercise[]>();
-	for (const te of source.exercises) {
-		const q = planned.get(te.exerciseId);
-		if (q) q.push(te);
-		else planned.set(te.exerciseId, [te]);
-	}
-	const mapped = session.exercises.map((le) => {
-		const m = loggedExerciseToTemplateExercise(le, exById);
-		const plan = planned.get(le.exerciseId)?.shift();
-		if (!plan) return m;
-		const rows = planRowOf(plan, le);
-		return {
-			...m,
-			plannedSets: m.plannedSets.map((ps, i) => {
-				// the row this set was done for, not the row at its position: after skipped
-				// warm-ups, position 0 is the first WORKING set and must not get a warm-up's rest
-				const rest = rows[i]?.targetRestSec;
-				return rest == null ? ps : { ...ps, targetRestSec: rest };
-			})
-		};
-	});
+	// A fork is the same routine with different numbers: its rests are the routine's
+	// (plannedRestFor), paired by occurrence (the same exercise can appear twice) and then
+	// by the row each set was done for — after skipped warm-ups, position 0 is the first
+	// WORKING set and must not get a warm-up's rest.
+	const planned = byOccurrence(source.exercises);
+	const mapped = session.exercises.map((le, e) =>
+		loggedExerciseToTemplateExercise(le, exById, planRowOf(planned.get(le.exerciseId)?.shift(), le), rests[e], source)
+	);
 
 	const members = new Map<string, number>();
 	for (const e of mapped) if (e.groupId) members.set(e.groupId, (members.get(e.groupId) ?? 0) + 1);
@@ -294,7 +303,7 @@ export function forkTemplateFromSession(
 		const id = newId();
 		freshId.set(oldId, id);
 		const original = source.groups.find((g) => g.id === oldId);
-		// a group the source no longer lists: fall back to the rest its first member took
+		// a group the source no longer lists: fall back to its first member's rest
 		const fallbackRest = mapped.find((e) => e.groupId === oldId)?.plannedSets[0]?.targetRestSec ?? 60;
 		groups.push({ id, restSec: original ? original.restSec : fallbackRest });
 	}

@@ -17,6 +17,7 @@ import {
 	buttonName,
 	setTally,
 	skippedPast,
+	namesExercise,
 	startHoldLabel,
 	stopHoldLabel,
 	holdPoseLost,
@@ -165,6 +166,23 @@ describe('skippedPast — Done names the exercise when the workout has gone past
 		expect(at([inGroup(S(), S()), inGroup(S(true), S())], 0, 0)).toBe(true); // B1 → A1
 		expect(at([inGroup(S(true), S()), inGroup(W(), S())], 1, 0)).toBe(true); // A1 → B's warm-up
 		expect(at([inGroup(S(true), S()), inGroup(S(true), S()), le([S(true)])], 0, 1)).toBe(true);
+	});
+	it('counts a partner\'s warm-ups: those come one exercise after the other', () => {
+		expect(at([inGroup(W(), S()), inGroup(W(true), W(), S())], 0, 0)).toBe(true); // B's warm-up → A's
+		expect(at([inGroup(W(true), W(), S()), inGroup(W(), S())], 0, 1)).toBe(false); // A's own
+	});
+});
+
+describe('namesExercise — the name only where it tells the exercises apart', () => {
+	const ex = (exerciseId: string, ...sets: LoggedSet[]) => ({ ...le(sets), exerciseId });
+	it('names the one that was passed', () => {
+		expect(namesExercise([ex('bench', S()), ex('row', S(true))], { ex: 0, set: 0 })).toBe(true);
+		expect(namesExercise([ex('bench', S()), ex('row', S())], { ex: 0, set: 0 })).toBe(false);
+	});
+	it('keeps "set 3" once the same exercise is under way again further down', () => {
+		const heavy = ex('bench', S(true), S(true), S());
+		expect(namesExercise([heavy, ex('row', S(true)), ex('bench', S(true), S())], { ex: 0, set: 2 })).toBe(false);
+		expect(namesExercise([heavy, ex('row', S(true)), ex('bench', S(), S())], { ex: 0, set: 2 })).toBe(true); // not yet
 	});
 });
 

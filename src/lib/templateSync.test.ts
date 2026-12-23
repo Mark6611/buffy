@@ -6,7 +6,8 @@ import {
 	forkTemplateFromSession,
 	suggestForkName,
 	templateDiff,
-	templateNameTaken
+	templateNameTaken,
+	type SetRest
 } from '$lib/templateSync';
 import type { Exercise, Template, WorkoutSession } from '$lib/types';
 
@@ -212,12 +213,120 @@ describe('applyFullSync', () => {
 		expect(result.exercises[0].plannedSets).toHaveLength(1); // set count now matches what was logged
 	});
 
-	it('falls back to the exercise default rest when nothing was taken (e.g. mid-superset round)', () => {
+	it('an exercise the template never had starts from its own default rest, not the rest taken', () => {
 		const s = session({
-			exercises: [{ exerciseId: 'curl', groupId: 'g1', sets: [{ index: 0, completed: true, reps: 12, weight: 8 }] }]
+			exercises: [{ exerciseId: 'curl', groupId: 'g1', sets: [{ index: 0, completed: true, reps: 12, weight: 8, restTakenSec: 4 }] }]
 		});
 		const result = applyFullSync(template, s, exById);
 		expect(result.exercises[0].plannedSets[0].targetRestSec).toBe(45); // curl's defaultRestSec
+	});
+
+	it('keeps the planned rests: finishing 4 seconds after the last set does not plan a 4-second rest', () => {
+		const s = session({ exercises: [{ exerciseId: 'press', groupId: null, sets: [
+			{ index: 0, completed: true, reps: 12, weight: 14, restTakenSec: 0 },
+			{ index: 1, completed: true, reps: 11, weight: 14, restTakenSec: 4 }
+		] }] });
+		const result = applyFullSync(template, s, exById);
+		expect(result.exercises[0].plannedSets.map((p) => p.targetRestSec)).toEqual([90, 90]);
+		expect(result.exercises[0].plannedSets.map((p) => p.targetWeight)).toEqual([14, 14]);
+	});
+
+	it('a rest typed in the list during the workout is a new plan; one only suggested by the workout is not', () => {
+		const s = session();
+		// 120 was typed; the second row still shows what the workout started with, and the
+		// template has been edited to 75 since: the template's own edit stands
+		const edited: Template = { ...template, exercises: [{ ...template.exercises[0], plannedSets: [
+			{ targetReps: 10, targetWeight: 12, targetRestSec: 90 },
+			{ targetReps: 10, targetWeight: 12, targetRestSec: 75 }
+		] }] };
+		const rests = [[{ sec: 120, typed: true }, { sec: 90, typed: false }]];
+		const result = applyFullSync(edited, s, exById, rests);
+		expect(result.exercises[0].plannedSets.map((p) => p.targetRestSec)).toEqual([120, 75]);
+	});
+
+	// Without help a row is found again by counting (1st press ↔ 1st press, set 1 ↔ set 1).
+	// Each set knows the row it was started from, which is right where counting is not.
+	describe('when the count no longer matches the plan', () => {
+		const three = (kg: number, sec: number) => [0, 1, 2].map(() => ({ targetReps: 5, targetWeight: kg, targetRestSec: sec }));
+		const heavyThenLight: Template = { ...template, groups: [], exercises: [
+			{ exerciseId: 'press', groupId: null, plannedSets: three(100, 180) },
+			{ exerciseId: 'press', groupId: null, plannedSets: three(60, 60) }
+		] };
+		const block = (kg: number, sets = [0, 1, 2]) => ({ exerciseId: 'press', groupId: null, sets: sets.map((_, index) => ({ index, completed: true, reps: 5, weight: kg, restTakenSec: 5 })) });
+		/** three sets started from the template's exercise `ex`, showing `sec` */
+		const started = (ex: number, sec: number) => [0, 1, 2].map((i) => ({ sec, typed: false, from: { ex, warmup: false, nth: i } }));
+		const plan = (t: Template) => t.exercises.map((e) => [e.plannedSets[0].targetWeight, ...e.plannedSets.map((p) => p.targetRestSec)]);
+		const both = (tpl: Template, s: WorkoutSession, rests: SetRest[][]) => {
+			const replaced = plan(applyFullSync(tpl, s, exById, rests));
+			expect(plan(forkTemplateFromSession(tpl, s, exById, 'B', rests))).toEqual(replaced);
+			return replaced;
+		};
+
+		it('the same exercise twice, the first skipped: the second keeps its own rests', () => {
+			expect(both(heavyThenLight, session({ exercises: [block(60)] }), [started(1, 60)])).toEqual([[60, 60, 60, 60]]);
+		});
+		it('the same exercise twice, swapped during the workout: each keeps its own rests', () => {
+			const s = session({ exercises: [block(60), block(100)] });
+			expect(both(heavyThenLight, s, [started(1, 60), started(0, 180)])).toEqual([[60, 60, 60, 60], [100, 180, 180, 180]]);
+		});
+		it('a set deleted during the workout does not shift the rests of the ones after it', () => {
+			const ramp: Template = { ...template, groups: [], exercises: [{ exerciseId: 'press', groupId: null, plannedSets: [60, 90, 150].map((sec) => ({ targetReps: 5, targetWeight: 80, targetRestSec: sec })) }] };
+			const s = session({ exercises: [block(80, [0, 1])] }); // renumbered 0, 1
+			expect(both(ramp, s, [started(0, 90).slice(1)])).toEqual([[80, 90, 150]]);
+		});
+		it('swapped away and back, a set has no row of its own: the plan is found by counting, not lost to the default', () => {
+			const s = session({ exercises: [block(100)] });
+			const fresh = [0, 1, 2].map(() => ({ sec: 90, typed: false }));
+			expect(both(heavyThenLight, s, [fresh])).toEqual([[100, 180, 180, 180]]);
+		});
+		it('a template edited during the workout, here or on another device, keeps its edit', () => {
+			const edited = { ...heavyThenLight, exercises: [{ ...heavyThenLight.exercises[0], plannedSets: three(100, 240) }, heavyThenLight.exercises[1]] };
+			expect(both(edited, session({ exercises: [block(100)] }), [started(0, 180)])).toEqual([[100, 240, 240, 240]]);
+			// …even one that put another exercise where the set was started from
+			const reordered = { ...edited, exercises: [{ exerciseId: 'raise', groupId: null, plannedSets: three(8, 45) }, edited.exercises[0]] };
+			expect(both(reordered, session({ exercises: [block(100)] }), [started(0, 180)])).toEqual([[100, 240, 240, 240]]);
+		});
+		it('a warm-up ladder added to the template during the workout does not hand its rests to the working sets', () => {
+			const rung = (kg: number) => ({ targetReps: 5, targetWeight: kg, targetRestSec: 60, kind: 'warmup' as const });
+			const laddered = { ...heavyThenLight, exercises: [{ ...heavyThenLight.exercises[0], plannedSets: [rung(20), rung(50), rung(75), ...three(100, 180)] }] };
+			expect(both(laddered, session({ exercises: [block(105)] }), [started(0, 180)])).toEqual([[105, 180, 180, 180]]);
+			// …and one that lost a rung: the last warm-up logged has no row left, and keeps its own rest
+			const warm = { exerciseId: 'press', groupId: null, sets: [20, 50, 100].map((weight, index) => ({ index, completed: true, reps: 5, weight, ...(weight < 100 ? { kind: 'warmup' as const } : {}) })) };
+			const shorter = { ...laddered, exercises: [{ ...laddered.exercises[0], plannedSets: [rung(20), ...three(100, 180)] }] };
+			const from = [{ sec: 60, typed: false, from: { ex: 0, warmup: true, nth: 0 } }, { sec: 45, typed: false, from: { ex: 0, warmup: true, nth: 1 } }, { sec: 180, typed: false, from: { ex: 0, warmup: false, nth: 0 } }];
+			expect(both(shorter, session({ exercises: [warm] }), [from])).toEqual([[20, 60, 45, 180]]);
+		});
+		it('a set added during the workout keeps the rest it showed, not that of the other block', () => {
+			const five: Template = { ...heavyThenLight, exercises: [{ ...heavyThenLight.exercises[0], plannedSets: [...three(100, 180), ...three(100, 180)] }, heavyThenLight.exercises[1]] };
+			const s = session({ exercises: [block(60, [0, 1, 2, 3])] }); // the heavy block was skipped
+			expect(both(five, s, [[...started(1, 60), { sec: 60, typed: false }]])).toEqual([[60, 60, 60, 60, 60]]);
+		});
+		it('a row that plans no rest still plans none: the workout only showed a default', () => {
+			const none: Template = { ...template, exercises: [{ exerciseId: 'press', groupId: null, plannedSets: [{ targetReps: 5, targetWeight: 80 }] }] };
+			expect(both(none, session({ exercises: [block(80, [0])] }), [started(0, 90).slice(0, 1)])).toEqual([[80, undefined]]);
+		});
+	});
+
+	it('typing "no rest" is kept as no rest', () => {
+		const result = applyFullSync(template, session(), exById, [[{ sec: 0, typed: true }, { sec: 90, typed: false }]]);
+		expect(result.exercises[0].plannedSets.map((p) => p.targetRestSec)).toEqual([0, 90]);
+	});
+
+	it('a set added during the workout takes the rest it was given there, not the exercise default', () => {
+		const three = session();
+		three.exercises[0].sets.push({ index: 2, completed: true, reps: 8, weight: 14, restTakenSec: 11 });
+		const rests = [[{ sec: 180, typed: false }, { sec: 180, typed: false }, { sec: 180, typed: false }]];
+		const long: Template = { ...template, exercises: [{ ...template.exercises[0], plannedSets: template.exercises[0].plannedSets.map((p) => ({ ...p, targetRestSec: 180 })) }] };
+		expect(applyFullSync(long, three, exById, rests).exercises[0].plannedSets.map((p) => p.targetRestSec)).toEqual([180, 180, 180]);
+	});
+
+	it('a set skipped in the middle does not shift the rests of the ones after it', () => {
+		const plan: Template = { ...template, exercises: [{ ...template.exercises[0], plannedSets: [60, 90, 150].map((targetRestSec) => ({ targetReps: 10, targetWeight: 12, targetRestSec })) }] };
+		const s = session({ exercises: [{ exerciseId: 'press', groupId: null, sets: [
+			{ index: 0, completed: true, reps: 10, weight: 12, restTakenSec: 5 },
+			{ index: 2, completed: true, reps: 10, weight: 12, restTakenSec: 5 }
+		] }] });
+		expect(applyFullSync(plan, s, exById).exercises[0].plannedSets.map((p) => p.targetRestSec)).toEqual([60, 150]);
 	});
 
 	it('carries a distance-mode cardio target back into the template', () => {
@@ -235,7 +344,7 @@ describe('applyFullSync', () => {
 		expect(result.exercises[0].plannedSets[0].targetTimeSec).toBe(480);
 	});
 
-	it('a superset\'s rests go by round: the round\'s rest to its last exercise, the others keep theirs', () => {
+	it('a superset keeps every member\'s planned rest, however its rounds went', () => {
 		// press + curl superset; press's planned 30s are unused (the round's rest is curl's)
 		const ss: Template = { ...template, groups: [{ id: 'g', restSec: 60 }], exercises: [
 			{ exerciseId: 'press', groupId: 'g', plannedSets: [{ targetReps: 10, targetWeight: 12, targetRestSec: 30 }, { targetReps: 10, targetWeight: 12, targetRestSec: 30 }] },
@@ -247,8 +356,8 @@ describe('applyFullSync', () => {
 			{ exerciseId: 'curl', groupId: 'g', sets: [{ index: 0, completed: true, reps: 12, weight: 8, restTakenSec: 44 }, { index: 1, completed: true, reps: 12, weight: 8 }] }
 		] });
 		const result = applyFullSync(ss, s, exById);
-		expect(result.exercises[0].plannedSets.map((p) => p.targetRestSec)).toEqual([30, 30]); // kept
-		expect(result.exercises[1].plannedSets.map((p) => p.targetRestSec)).toEqual([44, 47]); // the rounds' rests
+		expect(result.exercises[0].plannedSets.map((p) => p.targetRestSec)).toEqual([30, 30]);
+		expect(result.exercises[1].plannedSets.map((p) => p.targetRestSec)).toEqual([60, 60]);
 	});
 
 	it('preserves the template id and its existing superset groups', () => {
@@ -279,6 +388,14 @@ describe('buildTemplateFromSession', () => {
 		});
 		const result = buildTemplateFromSession(s, exById, 'Erg Day');
 		expect(result.exercises[0].plannedSets[0].targetDistanceMeters).toBe(5000);
+	});
+
+	it('plans the rests the workout showed, never the ones taken', () => {
+		const s = session({ sourceTemplateId: null }); // 100 s and 95 s taken
+		const rests = [[{ sec: 90, typed: false }, { sec: 150, typed: true }]];
+		expect(buildTemplateFromSession(s, exById, 'A', rests).exercises[0].plannedSets.map((p) => p.targetRestSec)).toEqual([90, 150]);
+		// from History there is no record of what was planned: the exercise's own default
+		expect(buildTemplateFromSession(s, exById, 'B').exercises[0].plannedSets.map((p) => p.targetRestSec)).toEqual([90, 90]);
 	});
 
 	it('two builds from the same session get different ids', () => {
@@ -335,14 +452,17 @@ describe('forkTemplateFromSession', () => {
 						{ index: 0, completed: true, reps: 10, weight: 20, restTakenSec: 240 },
 						// the last set logged: Finish was tapped four seconds later
 						{ index: 1, completed: true, reps: 9, weight: 20, restTakenSec: 4 },
-						// a set the source never planned keeps what was taken
+						// a set the source never planned: the exercise's own default rest
 						{ index: 2, completed: true, reps: 8, weight: 20, restTakenSec: 75 }
 					]
 				}
 			]
 		});
 		const fork = forkTemplateFromSession(planned, s, exById, 'Gym B');
-		expect(fork.exercises[0].plannedSets.map((p) => p.targetRestSec)).toEqual([90, 90, 75]);
+		expect(fork.exercises[0].plannedSets.map((p) => p.targetRestSec)).toEqual([90, 90, 90]);
+		// …unless the workout is at hand, which knows what that set was given, and what was typed
+		const rests = [[{ sec: 90, typed: false }, { sec: 45, typed: true }, { sec: 100, typed: false }]];
+		expect(forkTemplateFromSession(planned, s, exById, 'Gym B', rests).exercises[0].plannedSets.map((p) => p.targetRestSec)).toEqual([90, 45, 100]);
 		expect(fork.exercises[0].plannedSets.map((p) => p.targetWeight)).toEqual([20, 20, 20]);
 	});
 

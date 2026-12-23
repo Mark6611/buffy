@@ -132,17 +132,21 @@ export function whichShort(sets: readonly LoggedSet[], index: number): string {
 /**
  * Whether the workout has gone past the set `at`: one that comes after it in the logging
  * order is done. The machine was busy, say, so the user went on. What comes next is still
- * the first set left open, on the list and on the Lock Screen as well, so Done and Start
- * then name the exercise they act on: "set 1" reads as the one being trained.
+ * the first set left open, on the list and on the Lock Screen as well.
  *
- * In a superset the order is rounds (workoutOrder.ts): A1, B1, A2 is the usual way round;
- * A2 done before B1 (straight sets), or B1 before A1, has gone past.
+ * In a superset the order is every warm-up, one exercise after the other, then rounds
+ * (workoutOrder.ts): A1, B1, A2 is the usual way round; A2 done before B1 (straight
+ * sets), or B1 before A1, has gone past.
  */
 export function skippedPast(exercises: readonly LoggedExercise[], at: { ex: number; set: number }): boolean {
 	const { start, end } = groupBounds(exercises, at.ex);
 	if (exercises.slice(end + 1).some((le) => le.sets.some((set) => set.completed))) return true;
 	if (start === end) return false;
 	const round = workRows(exercises[at.ex].sets).indexOf(at.set); // −1: a warm-up, before every round
+	if (round < 0) {
+		const partners = exercises.slice(at.ex + 1, end + 1);
+		if (partners.some((le) => le.sets.some((set) => isWarmup(set) && set.completed))) return true;
+	}
 	for (let g = start; g <= end; g++) {
 		const { sets } = exercises[g];
 		const past = workRows(sets).some((row, k) => {
@@ -152,6 +156,18 @@ export function skippedPast(exercises: readonly LoggedExercise[], at: { ex: numb
 		if (past) return true;
 	}
 	return false;
+}
+
+/**
+ * Whether Done and Start name the exercise they act on: when the workout has gone past it,
+ * "set 1" reads as the one being trained. Not once the same exercise is under way again
+ * further down (heavy, then lighter): its name would say just that, and "set 3" tells more.
+ */
+export function namesExercise(exercises: readonly LoggedExercise[], at: { ex: number; set: number }): boolean {
+	if (!skippedPast(exercises, at)) return false;
+	const { exerciseId } = exercises[at.ex];
+	const again = exercises.slice(at.ex + 1).some((le) => le.exerciseId === exerciseId && le.sets.some((set) => set.completed));
+	return !again;
 }
 
 const EQUIPMENT = /^(?:barbell|dumbbell|kettlebell|cable|machine|smith machine|ez[- ]bar)\s+(?=\S+\s+\S)/i;

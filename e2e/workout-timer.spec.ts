@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { DUO_INSETS, asDuo, freshHome, settled, withInsets } from './fresh';
+import { DUO_INSETS, asDuo, freshHome, settled, stopTheClock, withInsets } from './fresh';
 
 // The timer in the folded iPhone Duo's status column, on the live workout
 // (WorkoutTimer.svelte, $lib/workoutTimer): the workout clock and a set tally, the rest
@@ -121,6 +121,7 @@ test('lifting: the workout clock and the tally; a tap brings the current set int
 });
 
 test('resting: +15 adds 15 s, Skip can be undone, and the top bar leaves the digits to the pill', async ({ page }) => {
+	await page.clock.install();
 	await onTheDuo(page);
 	await quickLog(page, [/Dumbbell Bicep Curl/]);
 	// the Rest cell takes the number pad, with Done
@@ -148,13 +149,21 @@ test('resting: +15 adds 15 s, Skip can be undone, and the top bar leaves the dig
 	await expect(readout(page)).toHaveAttribute('aria-label', /^Elapsed /);
 	const undo = timer(page).getByRole('button', { name: 'Undo skip' });
 	await expect(undo).toBeVisible();
+	await stopTheClock(page);
 	await undo.click();
 	await expect(readout(page)).toHaveAttribute('aria-label', /^Rest, /);
-	// a double tap on Undo lands on +15, in the same spot: ignored for half a second
-	await timer(page).getByRole('button', { name: 'Add 15 seconds of rest' }).click();
 	const back = await restLeft(page);
 	expect(back).toBeLessThanOrEqual(plus);
-	expect(back).toBeGreaterThanOrEqual(plus - 6);
+	// a double tap on Undo lands on +15, in the same spot: ignored for half a second
+	const add15 = timer(page).getByRole('button', { name: 'Add 15 seconds of rest' });
+	await add15.click();
+	await page.clock.runFor(450);
+	await add15.click();
+	expect(await restLeft(page)).toBeLessThanOrEqual(back);
+	await page.clock.runFor(100); // past it, the same tap counts
+	await add15.click();
+	expect(await restLeft(page)).toBeGreaterThanOrEqual(back + 13);
+	await page.clock.resume();
 	await expect(page.locator('.rest-banner')).toBeVisible();
 	// Undo lasts five seconds, then goes
 	await timer(page).getByRole('button', { name: 'Skip rest' }).click();
@@ -209,6 +218,7 @@ test('inert and under the scrim while the confirm sheet is up', async ({ page })
 });
 
 test('a timed hold: Start, the target, Stop logs the time held and starts the rest; Cancel logs nothing', async ({ page }) => {
+	await page.clock.install();
 	await onTheDuo(page);
 	await quickLog(page, [/Plank/]);
 	// a short target in set 1's Hold cell (number pad entry: "3" is 0:03)
@@ -224,9 +234,11 @@ test('a timed hold: Start, the target, Stop logs the time held and starts the re
 	// …which raises the "Apply … to more sets" chip, with the typed 0:03
 	const chip = page.getByRole('button', { name: /^Apply 00:03 to the 2 unlogged sets/ });
 	await expect(chip).toBeVisible();
+	await stopTheClock(page);
 	await start.click();
 	// a double tap on Start lands on Stop, in the same spot: ignored, no 0:00 hold logged
 	await timer(page).getByRole('button', { name: /^Stop hold/ }).click();
+	await page.clock.resume();
 	await expect(readout(page)).toHaveAttribute('aria-label', /^Holding 0:0\d of 0:03\. Show current set$/);
 	await expect(page.getByRole('checkbox', { name: 'Set 1 of Plank complete' })).toHaveAttribute('aria-checked', 'false');
 	await expect(hold1).toHaveValue('00:03');
@@ -234,27 +246,25 @@ test('a timed hold: Start, the target, Stop logs the time held and starts the re
 	// the target reached: the digits turn, the count goes on
 	await expect(timer(page).locator('.workout-timer-pill.is-reached')).toBeVisible({ timeout: 5000 });
 	const stop = timer(page).getByRole('button', { name: /^Stop hold and log 0:0\d$/ });
+	await stopTheClock(page);
 	const said = (await stop.getAttribute('aria-label'))!.replace('Stop hold and log 0:', '');
 	await stop.click();
 	// a double tap on Stop lands on the next set's Start, in the same spot: ignored, the
 	// rest it just started stays — a slow one (0.7 s) too
 	const start2nd = timer(page).getByRole('button', { name: /^Start hold, Plank set 2/ });
 	await start2nd.click();
-	await page.waitForTimeout(600);
+	await page.clock.runFor(700);
 	await start2nd.click();
 	// logged through the normal tick: the set is done, its Hold cell holds the time, a rest runs
 	await expect(page.getByRole('checkbox', { name: 'Set 1 of Plank complete' })).toHaveAttribute('aria-checked', 'true');
 	const logged = await hold1.inputValue();
-	expect(logged).toMatch(/^00:0[3-9]$/);
-	// what Stop's label said, or a second or two on while the tap landed (real time)
-	const diff = Number(logged.slice(3)) - Number(said);
-	expect(diff).toBeGreaterThanOrEqual(0);
-	expect(diff).toBeLessThanOrEqual(2);
+	expect(logged).toBe(`00:${said}`); // what Stop's label said
 	await expect(readout(page)).toHaveAttribute('aria-label', /^Rest, /);
 	// the announcement is the value written, to the second
 	await expect(timer(page).getByRole('status')).toHaveText(`Hold logged, 0:${logged.slice(3)}`);
 	// the chip would have applied what was held, not the 0:03 it says: gone
 	await expect(chip).toHaveCount(0);
+	await page.clock.resume();
 
 	// the next set: no target typed, so no length; Cancel writes nothing
 	await timer(page).getByRole('button', { name: 'Skip rest' }).click();
@@ -302,11 +312,14 @@ test('a warm-up skipped for the working sets is never the highlighted row', asyn
 });
 
 test('Done logs the current set and starts its rest, again and again from one spot — never two on a double tap', async ({ page }) => {
+	await page.clock.install();
 	await onTheDuo(page);
 	await quickLog(page, [/Dumbbell Bicep Curl/]);
 	const done = timer(page).getByRole('button', { name: /^Done, / });
 	await expect(done).toHaveAccessibleName('Done, Dumbbell Bicep Curl set 1 of 3');
 	const spot = (await done.boundingBox())!;
+	await stopTheClock(page);
+	await page.clock.runFor(700); // the app's one-second tick then falls between the two taps
 	await done.click();
 	// ticked as the row's own circle would, and the rest runs
 	const ticked = (n: number) => page.getByRole('checkbox', { name: `Set ${n} of Dumbbell Bicep Curl complete` });
@@ -316,14 +329,15 @@ test('Done logs the current set and starts its rest, again and again from one sp
 	// it stays put, now for set 2 — a second tap on it inside a second logs nothing
 	await expect(done).toHaveAccessibleName('Done, Dumbbell Bicep Curl set 2 of 3');
 	expect(await done.boundingBox()).toEqual(spot);
+	await page.clock.runFor(900);
 	await done.click();
 	await expect(ticked(2)).toHaveAttribute('aria-checked', 'false');
 	// a second later it does, straight from the rest: no Skip needed
-	await page.waitForTimeout(1100);
+	await page.clock.runFor(200);
 	await done.click();
 	await expect(ticked(2)).toHaveAttribute('aria-checked', 'true');
 	await expect(readout(page)).toHaveAttribute('aria-label', /^Rest, /);
-	await page.waitForTimeout(1100);
+	await page.clock.runFor(1100);
 	await done.click();
 	await expect(ticked(3)).toHaveAttribute('aria-checked', 'true');
 	await expect(done).toHaveCount(0); // all logged
@@ -410,6 +424,23 @@ test('a field that goes while it is being typed in brings the timer back', async
 	await expect(page.locator('.rest-banner')).toHaveCount(0);
 	await expect(timer(page)).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.hasAttribute('data-typing'))).toBe(false);
+});
+
+// Under 16px iOS zooms the page when a field is focused. Portrait phones and the Duo have
+// a floor for every field; an iPhone on its side does not, and text set smaller than the
+// default (--dt-base 16px) took this one to 15px.
+test('the exact rest time never zooms the page, and stays legible while it is typed', async ({ page }) => {
+	await page.setViewportSize({ width: 852, height: 393 });
+	await freshHome(page);
+	await quickLog(page, [/Dumbbell Bicep Curl/]);
+	await page.getByRole('checkbox', { name: /^Set 1 of/ }).click();
+	const field = page.getByRole('textbox', { name: 'Rest time' });
+	await expect(field).toHaveValue('01:30');
+	await page.addStyleTag({ content: ':root { --dt-base: 16px !important; }' });
+	expect(await field.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
+	// a white wash lifts the banner toward the white digits (3.4:1); it has to darken it
+	const wash = await page.locator('.rest-seed-box').evaluate((el) => getComputedStyle(el, '::before').backgroundColor);
+	expect(wash).toMatch(/^rgba\(0, 0, 0, /);
 });
 
 test('a rest paused after it ran over stays red', async ({ page }) => {
@@ -576,6 +607,16 @@ for (const width of [393, 402]) {
 		await expect(banner).toHaveCount(0);
 	});
 }
+
+test('with the same exercise twice in a workout, Done keeps the set number', async ({ page }) => {
+	await onTheDuo(page);
+	await quickLog(page, [/Dumbbell Bicep Curl/, /Dumbbell Shoulder Press/, /Dumbbell Bicep Curl/]);
+	const sub = timer(page).getByRole('button', { name: /^Done, / }).locator('.wt-btn-sub');
+	await page.locator('.ex-block').nth(1).getByRole('checkbox').first().click();
+	await expect(sub).toHaveText('Bicep Curl'); // on to the press: the name says which
+	await page.locator('.ex-block').nth(2).getByRole('checkbox').first().click();
+	await expect(sub).toHaveText('set 1'); // on to the second curls: the name would say this one
+});
 
 // The machine was busy, so the user went on: what comes next is still the first set left
 // open, and "Done · set 1" read as the exercise being trained.

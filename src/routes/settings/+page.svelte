@@ -362,9 +362,10 @@
 						<button class="toggle {s.hapticAtRestEnd ? 'on' : ''}" role="switch" aria-checked={s.hapticAtRestEnd} aria-label="Haptic at rest end" onclick={() => settings.save({ hapticAtRestEnd: !s.hapticAtRestEnd })}><i></i></button>
 					</div>
 				</div>
-				<!-- web only: in the app the buzz works, and "PWA" means nothing to its users -->
+				<!-- web only: in the app the buzz works, and "PWA" means nothing to its users.
+				     data-web-only: scripts/gen-shots.mjs leaves it out of the App Store pictures -->
 				{#if !isNative}
-					<div class="card card-pad" style="margin-top:8px;display:flex;gap:10px;background:var(--warn-tint);border-color:transparent">
+					<div class="card card-pad" data-web-only style="margin-top:8px;display:flex;gap:10px;background:var(--warn-tint);border-color:transparent">
 						<Icon name="bolt" size={18} color="var(--warn)" />
 						<div class="txt-sm" style="color:var(--ink-2)">
 							<b style="color:var(--ink)">In the browser:</b> Safari can’t vibrate, so the buzz is in the iPhone app only. Here, watch for the on-screen “Next set” cue — the in-app countdown is the source of truth.
