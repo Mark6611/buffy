@@ -1,7 +1,7 @@
-// App Store screenshot generator for Buffy 1.1.
+// App Store screenshot generator for Buffy.
 // Serves the static build/ (adapter-static, BUILD_TARGET=capacitor), seeds IndexedDB
 // (+ a resumed workout in localStorage) with realistic sample data, and captures
-// exact device-pixel PNGs for the two sizes the 1.1 listing uses:
+// exact device-pixel PNGs for the two sizes the listing uses:
 //   iPhone 6.5" -> 1242x2688 (viewport 414x896  @ dsf 3)  [APP_IPHONE_65]
 //   iPad  12.9" -> 2048x2732 (viewport 1024x1366 @ dsf 2)  [APP_IPAD_PRO_3GEN_129]
 // Run from repo root after `npm run build:ios`:  node scripts/gen-shots.mjs
@@ -69,19 +69,25 @@ const exercises = [
 	{ id: EX_ROW, name: 'Rowing Machine', equipment: 'cardio', primaryMuscles: ['Full Body'], secondaryMuscles: [], trackingType: 'cardio', loadType: 'total', cardioMetric: 'distance', defaultRestSec: 120, updatedAt: ex30 }
 ];
 
+// Two gyms: Push and Legs at one, Pull at the other — machines and cables keep separate
+// weights at each. A bench ramp-up shows warm-up sets.
+const GYM_A = 'Home gym';
+const GYM_B = 'City Fitness';
+const gymOf = { [TPL_PUSH]: GYM_A, [TPL_PULL]: GYM_B, [TPL_LEGS]: GYM_A };
+const warm = (reps, weight) => ({ kind: 'warmup', targetReps: reps, targetWeight: weight, targetRestSec: 60 });
 const ps = (reps, weight) => ({ targetReps: reps, ...(weight != null ? { targetWeight: weight } : {}), targetRestSec: 120 });
 const templates = [
-	{ id: TPL_PUSH, name: 'Push Day', notes: 'Chest · shoulders · triceps', exercises: [
-		{ exerciseId: EX_BENCH, plannedSets: [ps(8, 80), ps(8, 80), ps(8, 80)] },
+	{ id: TPL_PUSH, gym: gymOf[TPL_PUSH], name: 'Push Day', notes: 'Chest · shoulders · triceps', exercises: [
+		{ exerciseId: EX_BENCH, plannedSets: [warm(10, 40), warm(5, 60), ps(8, 80), ps(8, 80), ps(8, 80)] },
 		{ exerciseId: EX_OHP, plannedSets: [ps(8, 45), ps(8, 45), ps(8, 45)] },
 		{ exerciseId: EX_CURL, plannedSets: [ps(12, 14), ps(12, 14), ps(12, 14)] }
 	], groups: [], createdAt: ex30, updatedAt: iso(5 * day) },
-	{ id: TPL_PULL, name: 'Pull Day', notes: 'Back · biceps · conditioning', exercises: [
+	{ id: TPL_PULL, gym: gymOf[TPL_PULL], name: 'Pull Day', notes: 'Back · biceps · conditioning', exercises: [
 		{ exerciseId: EX_PULL, plannedSets: [ps(8), ps(8), ps(8)] },
 		{ exerciseId: EX_LATP, plannedSets: [ps(10, 50), ps(10, 50), ps(10, 50)] },
 		{ exerciseId: EX_ROW, plannedSets: [{ targetTimeSec: 600, targetDistanceMeters: 2500, targetRestSec: 120 }] }
 	], groups: [], createdAt: ex30, updatedAt: iso(3 * day) },
-	{ id: TPL_LEGS, name: 'Leg Day', notes: 'Quads · glutes · hamstrings', exercises: [
+	{ id: TPL_LEGS, gym: gymOf[TPL_LEGS], name: 'Leg Day', notes: 'Quads · glutes · hamstrings', exercises: [
 		{ exerciseId: EX_SQUAT, plannedSets: [ps(5, 100), ps(5, 100), ps(5, 100), ps(5, 100)] }
 	], groups: [], createdAt: ex30, updatedAt: iso(6 * day) }
 ];
@@ -92,7 +98,7 @@ function sess(id, daysAgo, title, tpl, exList) {
 	const ended = started + (46 + (daysAgo % 4) * 6) * 60_000;
 	return {
 		id, startedAt: new Date(started).toISOString(), endedAt: new Date(ended).toISOString(),
-		sourceTemplateId: tpl, title,
+		sourceTemplateId: tpl, title, gym: gymOf[tpl],
 		exercises: exList.map((e) => ({ exerciseId: e.ex, sets: setsOf(e.sets) })),
 		updatedAt: new Date(ended).toISOString()
 	};
@@ -100,7 +106,7 @@ function sess(id, daysAgo, title, tpl, exList) {
 // weight/reps set: { weight, reps, rpe? }  ·  cardio-distance set: { timeSec, distanceMeters }
 const sessions = [
 	sess(SID_DETAIL === SID_DETAIL ? SID_DETAIL : '', 2, 'Push Day', TPL_PUSH, [
-		{ ex: EX_BENCH, sets: [{ weight: 82.5, reps: 8, rpe: 8 }, { weight: 82.5, reps: 8, rpe: 8 }, { weight: 82.5, reps: 7, rpe: 9 }] },
+		{ ex: EX_BENCH, sets: [{ kind: 'warmup', weight: 40, reps: 10 }, { kind: 'warmup', weight: 60, reps: 5 }, { weight: 82.5, reps: 8, rpe: 8 }, { weight: 82.5, reps: 8, rpe: 8 }, { weight: 82.5, reps: 7, rpe: 9 }] },
 		{ ex: EX_OHP, sets: [{ weight: 47.5, reps: 8, rpe: 8 }, { weight: 47.5, reps: 7, rpe: 9 }, { weight: 47.5, reps: 6, rpe: 9 }] },
 		{ ex: EX_ROW, sets: [{ timeSec: 480, distanceMeters: 2000 }, { timeSec: 240, distanceMeters: 1000 }] }
 	]),
@@ -159,17 +165,20 @@ const settings = {
 	sex: 'male', birthYear: 1996, bodyWeightKg: 81.4, cloudSyncEnabled: false
 };
 
-// Active resumed workout (for the /workout shot): mid Push Day, resting after bench set 1.
+// Active resumed workout (for the /workout shot): mid Push Day, warmed up, resting after the first
+// working set of the bench.
 const activeWorkout = {
 	session: {
 		id: 'e0000000-0000-4000-8000-000000000001',
 		startedAt: new Date(NOW - 18 * 60_000).toISOString(),
-		sourceTemplateId: TPL_PUSH, title: 'Push Day',
+		sourceTemplateId: TPL_PUSH, title: 'Push Day', gym: GYM_A,
 		exercises: [
 			{ exerciseId: EX_BENCH, sets: [
-				{ index: 0, completed: true, weight: 82.5, reps: 8, rpe: 8 },
-				{ index: 1, completed: false, weight: 82.5, reps: 8 },
-				{ index: 2, completed: false, weight: 82.5, reps: 8 }
+				{ index: 0, kind: 'warmup', completed: true, weight: 40, reps: 10 },
+				{ index: 1, kind: 'warmup', completed: true, weight: 60, reps: 5 },
+				{ index: 2, completed: true, weight: 82.5, reps: 8, rpe: 8 },
+				{ index: 3, completed: false, weight: 82.5, reps: 8 },
+				{ index: 4, completed: false, weight: 82.5, reps: 8 }
 			] },
 			{ exerciseId: EX_OHP, sets: [
 				{ index: 0, completed: false, weight: 47.5, reps: 8 },
@@ -178,10 +187,10 @@ const activeWorkout = {
 			] }
 		]
 	},
-	plannedRest: [[120, 120, 120], [120, 120, 120]],
-	activeEx: 0, activeSet: 1,
+	plannedRest: [[60, 60, 120, 120, 120], [120, 120, 120]],
+	activeEx: 0, activeSet: 3,
 	restRunning: true, restSeedSec: 120,
-	restForSet: { ex: 0, set: 0 },
+	restForSet: { ex: 0, set: 2 },
 	restStartedAtMs: NOW - 33_000, restAccumSec: 0
 };
 
@@ -214,7 +223,10 @@ async function seedDB(page, data) {
 	}, data);
 }
 
+// The pictures are taken in a browser but stand for the iPhone app: what only the web
+// version says is left out.
 const HIDE_CSS = `
+	[data-web-only] { display: none !important; }
 	[aria-label*="theme" i], [aria-label*="Theme" i] { display: none !important; }
 	* { transition: none !important; animation: none !important; caret-color: transparent !important; }
 `;

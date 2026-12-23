@@ -28,8 +28,8 @@ export default defineConfig({
 	},
 	projects: [
 		{ name: 'chromium', use: { browserName: 'chromium' } },
-		// The history editor is an iOS form: exercise its dates, focus handling,
-		// persistence and corrections in Safari's engine as well as Chromium.
-		{ name: 'webkit', testMatch: 'history-edit.spec.ts', use: { browserName: 'webkit', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } }
+		// Every spec again in Safari's engine at iPhone size: the app runs in WebKit and
+		// nowhere else, and focus, dates, touch and layout differ there.
+		{ name: 'webkit', use: { browserName: 'webkit', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } }
 	]
 });

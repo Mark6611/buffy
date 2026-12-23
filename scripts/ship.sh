@@ -8,9 +8,10 @@
 # the project.pbxproj (a dry run leaves NO source change and consumes no build number).
 #
 # On SUCCESS the pbxproj version bump is auto-committed and pushed — the pipeline is
-# end-to-end. On FAILURE the bump is restored so a rerun computes the same number.
-# Commit your FEATURE changes before running this; only the version-bump commit is made
-# here.
+# end-to-end. On FAILURE the project file is put back as it was found, so a rerun computes
+# the same number.
+# Commit everything BEFORE running this: it refuses to upload with uncommitted work, so
+# every build on TestFlight matches a commit. (A dry run only warns.)
 #
 # Why each unusual step exists (learned the hard way — see CLAUDE.md):
 #  * gates are never piped: `test | tail` reads tail's exit code and once shipped a
@@ -23,25 +24,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PBXPROJ=ios/App/App.xcodeproj/project.pbxproj
-# Restore the pbxproj bump on any early exit (failure or dry-run); cleared once the
-# build is safely uploaded, after which the bump is committed instead.
-RESTORE_PBXPROJ=1
-cleanup() { [ "$RESTORE_PBXPROJ" = "1" ] && git checkout -- "$PBXPROJ" 2>/dev/null || true; }
-trap cleanup EXIT
-
-# Advisory: shipping commits ONLY the version bump. Warn if other work is uncommitted
-# so it isn't accidentally left out of the push that follows.
-if [ -n "$(git status --porcelain -- . ':!'"$PBXPROJ" 2>/dev/null)" ]; then
-	echo "── note: uncommitted changes besides the version bump — commit feature work first if it should ship in this push."
-fi
-
-ASC_KEY_ID="DUPV266J6S"
-ASC_ISSUER="b0021702-5324-4cc1-9ddd-66a5a1535fe6"
-ASC_KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
-APP_ID="6785999682"
-GROUP_ID="6e20b93c-fccb-46bd-be23-aaed076ea271"
-ARCHIVE=/tmp/buffy-archive/Buffy.xcarchive
-EXPORT=/tmp/buffy-export
 
 DRY_RUN=0
 BUILD_NUM=""
@@ -52,13 +34,55 @@ for arg in "$@"; do
 	esac
 done
 
+# The build is made from the working tree but only commits reach GitHub, so uncommitted
+# work would ship a build nobody can look up. Two kinds count: any change to a tracked
+# file, and any new file that is not a note (*.md at the top level, which no build reads).
+# $@: paths to leave out.
+uncommitted() {
+	git status --porcelain --untracked-files=no -- . "$@"
+	git ls-files --others --exclude-standard -- . ':(exclude,glob)*.md' | sed 's/^/?? /'
+}
+DIRTY=$(uncommitted)
+if [ -n "$DIRTY" ]; then
+	echo "Uncommitted work in $(pwd):"
+	echo "$DIRTY"
+	if [ "$DRY_RUN" = "1" ]; then
+		echo "── dry run: going on anyway. A real run stops here."
+	else
+		echo "FATAL: commit it first (or stash it). Nothing was built."
+		exit 1
+	fi
+fi
+SHIP_HEAD=$(git rev-parse HEAD)
+
+# The bump below edits the project file. Any early exit (a failed check, a dry run) puts
+# back the copy taken HERE, not git's: `git checkout` also threw away a version number
+# changed by hand and not committed yet. Cleared once the build is uploaded, after which
+# the bump is committed instead.
+PBXPROJ_BEFORE=$(mktemp -t buffy-pbxproj)
+cp "$PBXPROJ" "$PBXPROJ_BEFORE"
+RESTORE_PBXPROJ=1
+cleanup() {
+	[ "$RESTORE_PBXPROJ" = "0" ] || cp "$PBXPROJ_BEFORE" "$PBXPROJ"
+	rm -f "$PBXPROJ_BEFORE"
+}
+trap cleanup EXIT
+
+ASC_KEY_ID="DUPV266J6S"
+ASC_ISSUER="b0021702-5324-4cc1-9ddd-66a5a1535fe6"
+ASC_KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+APP_ID="6785999682"
+GROUP_ID="6e20b93c-fccb-46bd-be23-aaed076ea271"
+ARCHIVE=/tmp/buffy-archive/Buffy.xcarchive
+EXPORT=/tmp/buffy-export
+
 [ -f "$ASC_KEY_PATH" ] || { echo "FATAL: ASC key missing at $ASC_KEY_PATH"; exit 1; }
 
 echo "══ Gate 1/3: unit tests"
 npm test
 echo "══ Gate 2/3: svelte-check"
 npm run check
-echo "══ Gate 3/3: E2E (against a fresh PRODUCTION build, never a stale dev server)"
+echo "══ Gate 3/3: E2E in Chromium and in Safari's engine (against a fresh PRODUCTION build, never a stale dev server)"
 # CI=1 makes Playwright build+preview a fresh server (reuseExistingServer:false) instead
 # of validating whatever dev server happened to be left listening on :4173.
 CI=1 npm run test:e2e
@@ -121,6 +145,22 @@ echo "══ iPhone Duo layout (both displays, the fold, measured safe-area inse
 # Same built bundle. Catches a column that floats on the unfolded Duo, buttons or
 # content inside the status-column inset, and a lost data-foldable. Exit 1 → stop.
 node scripts/verify-duo-layout.mjs > /tmp/ship-duo-layout.log 2>&1 || { tail -30 /tmp/ship-duo-layout.log; exit 1; }
+
+echo "══ Accessibility (same built bundle: tap sizes, text sizes, contrast, bottom-bar spacing, VoiceOver labels)"
+for gate in hit-targets dynamic-type contrast a11y-phase1 a11y-semantics; do
+	node "scripts/verify-$gate.mjs" > "/tmp/ship-$gate.log" 2>&1 || { echo "FATAL: verify-$gate failed"; tail -30 "/tmp/ship-$gate.log"; exit 1; }
+	echo "   $gate OK"
+done
+
+# The checks above take a while: make sure what is archived is still that commit.
+if [ "$DRY_RUN" = "0" ]; then
+	DIRTY=$(uncommitted ":(exclude)$PBXPROJ")
+	if [ -n "$DIRTY" ] || [ "$(git rev-parse HEAD)" != "$SHIP_HEAD" ]; then
+		echo "FATAL: the working tree changed while the checks ran — start again."
+		echo "$DIRTY"
+		exit 1
+	fi
+fi
 
 echo "══ Signed archive"
 rm -rf "$(dirname "$ARCHIVE")" "$EXPORT"

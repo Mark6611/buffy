@@ -16,7 +16,10 @@
 //   SUBMISSION blockers  → printed as WARNINGS, exit 0 — UNLESS --strict is passed
 //                          (use --strict before an App Store submission run):
 //                          review slot occupied (WAITING_FOR_REVIEW / IN_REVIEW /
-//                          etc.), mismatched pbxproj marketing versions.
+//                          etc.), mismatched pbxproj marketing versions, and the
+//                          listing of the version being submitted: no such version yet,
+//                          no build attached, empty release notes, missing screenshots,
+//                          age-rating questions Apple has added since.
 //
 // Run:  node scripts/asc-preflight.mjs [buildNumber] [--strict]
 //   buildNumber  the explicit build number you intend to pass to ship.sh, if any.
@@ -30,6 +33,7 @@ import { execSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { listingFindings, unansweredAgeRating } from './listing-checks.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const APP_ID = '6785999682';
@@ -219,10 +223,98 @@ if (ascUsable) {
 				);
 			}
 		}
+
+		// ── 6. The listing of the version these builds are for ──────────────
+		const target = marketing[0];
+		const mine = versions.find((v) => v.attributes.versionString === target);
+		/** Its localizations with their screenshots, or null when something could not be read. */
+		const listingOf = async (version) => {
+			const lres = await asc('GET', `/v1/appStoreVersions/${version.id}/appStoreVersionLocalizations?limit=50`);
+			if (!lres.ok) return null;
+			const out = [];
+			for (const l of lres.json?.data ?? []) {
+				const sres = await asc('GET', `/v1/appStoreVersionLocalizations/${l.id}/appScreenshotSets?limit=50`);
+				if (!sres.ok) return null;
+				const sets = [];
+				for (const set of sres.json?.data ?? []) {
+					const pics = await asc('GET', `/v1/appScreenshotSets/${set.id}/appScreenshots?limit=50`);
+					if (!pics.ok) return null;
+					sets.push({
+						type: set.attributes.screenshotDisplayType,
+						shots: (pics.json?.data ?? []).map((p) => ({
+							state: p.attributes.assetDeliveryState?.state,
+							checksum: p.attributes.sourceFileChecksum
+						}))
+					});
+				}
+				out.push({ locale: l.attributes.locale, whatsNew: l.attributes.whatsNew, sets });
+			}
+			return out;
+		};
+		// A dropped connection in here is a submission finding too: it must not stop a
+		// TestFlight upload (asc() throws when the network fails).
+		try {
+			if (!mine) {
+				submissionBlockers.push(
+					`v${target} does not exist on App Store Connect yet — create it, then add its release notes ` +
+						`(docs/release-notes/${target}.txt), screenshots and build`
+				);
+			} else if (live.some((v) => v.id === mine.id)) {
+				ok.push(`v${target} is already on sale — no listing left to check`);
+			} else {
+				const attached = await asc('GET', `/v1/appStoreVersions/${mine.id}/build?fields[builds]=version`);
+				if (!attached.ok) submissionBlockers.push(`could not read which build v${target} has: HTTP ${attached.status}`);
+				else if (!attached.json?.data) submissionBlockers.push(`v${target} has no build attached`);
+				else ok.push(`v${target} has build ${attached.json.data.attributes.version} attached`);
+				// the newest version on sale: its pictures are the ones a new version starts with
+				const onSale = [...live].sort((a, b) => cmpVersion(b.attributes.versionString, a.attributes.versionString))[0];
+				const listing = await listingOf(mine);
+				if (!listing) submissionBlockers.push(`could not read the listing of v${target}`);
+				else {
+					const found = listingFindings({ target, localizations: listing, live: (onSale && (await listingOf(onSale))) || [] });
+					submissionBlockers.push(...found.blockers);
+					warnings.push(...found.warnings);
+					ok.push(...found.ok);
+				}
+			}
+		} catch (e) {
+			submissionBlockers.push(`could not read the listing of v${target}: ${e.message}`);
+		}
+	}
+
+	// ── 7. Age-rating questions Apple added since the last release ──────────
+	// Asked on the app info being edited if there is one (it appears with the new version);
+	// otherwise on the live one, where a gap is what the next version will start with.
+	try {
+		const ires = await asc('GET', `/v1/apps/${APP_ID}/appInfos?fields[appInfos]=state`);
+		const infos = ires.ok ? (ires.json?.data ?? []) : [];
+		const editing = infos.find((i) => !['READY_FOR_DISTRIBUTION', 'REPLACED_WITH_NEW_INFO'].includes(i.attributes.state));
+		const info = editing ?? infos.find((i) => i.attributes.state === 'READY_FOR_DISTRIBUTION');
+		if (!info) submissionBlockers.push(`could not find an app info to check the age rating (HTTP ${ires.status})`);
+		else {
+			const which = editing ? 'version being prepared' : 'live listing';
+			// GET /v1/ageRatingDeclarations/<id> answers 403; this route reads it.
+			const ar = await asc('GET', `/v1/appInfos/${info.id}/ageRatingDeclaration`);
+			if (!ar.ok) submissionBlockers.push(`could not read the age rating on the ${which}: HTTP ${ar.status}`);
+			else {
+				const missing = unansweredAgeRating(ar.json?.data?.attributes);
+				if (!missing.length) ok.push(`age rating: every question answered (${which})`);
+				else
+					submissionBlockers.push(
+						`age rating: ${missing.join(', ')} not answered on the ${which} — Apple refuses the submission until they are. ` +
+							(editing
+								? `PATCH /v1/ageRatingDeclarations/${ar.json.data.id}.`
+								: 'Answer them on the new version once it exists.') +
+							' (Null by design? Add it to OPTIONAL_AGE_FIELDS in scripts/listing-checks.mjs.)'
+					);
+			}
+		}
+	} catch (e) {
+		submissionBlockers.push(`could not check the age rating: ${e.message}`);
 	}
 }
 
-// ── 6. Things the API cannot see — stated, not silently assumed ─────────────
+// ── 8. Things the API cannot see — stated, not silently assumed ─────────────
 warnings.push(
 	'NOT API-CHECKABLE: App Privacy answers and Pricing (web-UI only; surface as a 409 ' +
 		'at App Store submit if unset — they persist per-app, so a previously shipped app is fine).'
