@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type APIResponse, type Page } from '@playwright/test';
 
 /**
  * Start a spec from a clean, FULLY SEEDED home screen. Shared by every spec so the
@@ -128,8 +128,19 @@ export const DUO_INSETS = { top: 0, right: 84, bottom: 34, left: 0 };
  */
 export async function withInsets(page: Page, inset: { top: number; right: number; bottom: number; left: number }): Promise<void> {
 	await page.route('**/*.css', async (route) => {
-		const res = await route.fetch();
-		const css = (await res.text()).replace(
+		let res: APIResponse;
+		let text: string;
+		try {
+			res = await route.fetch();
+			text = await res.text();
+		} catch (e) {
+			// The test ended with a stylesheet still on its way: nothing is left to serve, and
+			// it failed a test that had passed. A page still open is missing its styles then.
+			if (!/disposed|closed|Test ended/.test(String(e))) throw e;
+			await route.abort().catch(() => {});
+			return;
+		}
+		const css = text.replace(
 			/env\(\s*safe-area-inset-(top|right|bottom|left)\s*(?:,[^)]*)?\)/g,
 			(_m, side: 'top' | 'right' | 'bottom' | 'left') => `${inset[side]}px`
 		);

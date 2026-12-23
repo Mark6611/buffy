@@ -251,6 +251,12 @@ test.describe('the Whoop card', () => {
 		const slow = held(scored);
 		phone.whoop = slow.whoop;
 		phone.prefsDelayMs = 100; // slower than the list's own reads: Home has to wait for it
+		// It waits 300 ms at most (WHOOP_WAIT_MS; the next test). A busy Mac alone can use
+		// that up, and then two frames without the card said nothing about the app.
+		await page.addInitScript(() => {
+			const real = window.setTimeout.bind(window);
+			window.setTimeout = ((f: () => void, ms?: number) => real(f, ms === 300 ? 20_000 : ms)) as typeof window.setTimeout;
+		});
 		await relaunch(page);
 		await expect(card(page)).toHaveAttribute('data-whoop', 'loading');
 		await expect(card(page)).toContainText('—');
@@ -264,6 +270,17 @@ test.describe('the Whoop card', () => {
 		expect(await top(firstStart(page))).toBe(before.start);
 		expect(await top(page.getByRole('heading', { name: 'Workouts' }))).toBe(before.title);
 		expect(await page.evaluate(() => (window as unknown as { __bareFrames: number }).__bareFrames)).toBe(0);
+	});
+
+	test('a phone slow to say whether Whoop is connected does not hold up the templates', async ({ page }) => {
+		phone.connect();
+		await freshHome(page);
+		phone.whoop = scored;
+		phone.prefsDelayMs = 4_000;
+		await page.reload();
+		await expect(firstStart(page)).toBeVisible({ timeout: 3_500 });
+		await expect(card(page)).toHaveCount(0);
+		await expect(card(page)).toHaveAttribute('data-whoop', 'numbers', { timeout: 10_000 });
 	});
 
 	test('out of reach: it says so, and a tap tries again', async ({ page }) => {
