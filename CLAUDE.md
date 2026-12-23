@@ -117,9 +117,8 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
     that predicate from its own exercise records. The others' planned rests are unused:
     the editor and the logger show "—" there (`restsMidRound`), the duration estimate
     counts none, and the template page says "rest X after each round".
-  - "Update whole template" (`applyFullSync` → `restsByRound`) writes the rest taken
-    after each round to the round's rest row, whichever member ended the round, and
-    leaves the other members' rows as the template had them.
+  - "Replace template with this workout" writes no rest TAKEN, in a superset or out of
+    one — see "A template keeps PLANNED rests" under Production polish rules.
   - An exercise the catalog no longer has is skipped by the workout, so the estimate
     and the template page leave it out of the rounds too.
   - `continuesRound` — no timer when a partner still owes this round AND no earlier
@@ -485,6 +484,22 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   has no `lastSetAtMs`: restore falls back to a running rest's start, and with no time at
   all Finish still warns before saving a workout open >6 h ("Save a N-hour workout?" —
   End now / Keep going). After saving, navigations REPLACE the spent /workout entry.
+- **Finish says "Workout saved"**: once saved, /workout shows `SessionSummary` (the block
+  that also opens the workout's own page, so nothing moves between the two) with the
+  template question over it. Every way on to /history/<id> goes through `openSaved`,
+  which leaves a one-shot flag (`$lib/justSaved`) so that page says it once more — a
+  plain `goto` there would lose the line. `e2e/finish.spec.ts` compares the positions.
+- **A template keeps PLANNED rests** (the user's choice, 2026-12-23), never the rest that
+  happened to be taken: finishing 4 s after the last set used to plan 4 s. For each set,
+  `plannedRestFor` (`$lib/templateSync`): a rest typed in the workout's list, else the
+  planned set it was STARTED FROM (`planRow` in the store, by set object, as "2nd working
+  set": a row number points at a warm-up once a ladder is added to the template meanwhile),
+  else what the workout gave a set it added. Counting (planRowOf) is only for sets that do
+  not know theirs (History, a swapped-in exercise, an older snapshot): it lands on another
+  set's row after a skip, a move or a deletion. Last, the exercise's default. "Typed" is
+  `typedRest` in the store — −15/+15 and the presets change one countdown, not the plan —
+  and both are in the resume snapshot, so they survive a relaunch. `finish()` hands the
+  rests over parallel to the sets it kept.
 - **Keyboard over sheets**: WKWebView never resizes the page for the keyboard. A tap on a
   field makes WebKit pan the whole page up to it, but a sheet that opens straight onto
   its field (focused by the app) is left wholly behind the keyboard. `+layout.svelte`
@@ -492,9 +507,10 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   panned) and `[data-kb]` on `<html>` while a keyboard is up; `.sheet` sits at
   `bottom: var(--kb-inset)` and drops its home-indicator padding under `[data-kb]`. A new
   fixed bottom surface with a text field needs the same.
-- **Cold-launch resume** compares `navigation.to.url.pathname || '/'`: the iOS app's first
-  URL is `capacitor://localhost` with an EMPTY path, which is why "reopen mid-workout →
-  straight back into it" never worked on a phone through build 26.
+- **Cold-launch resume** asks `landsOnHomeCold` (`$lib/coldResume`): the iOS app's first
+  URL is `capacitor://localhost` with an EMPTY path, not "/", which is why "reopen
+  mid-workout → straight back into it" never worked on a phone through build 26 while its
+  browser test passed. `e2e/finish.spec.ts` now also reopens with an empty path.
 - **Spaces at the edge of a block or inline element** are dropped by Svelte 5 (leading
   and trailing ASCII whitespace of `{#if}`/`{:else}`/`{#each}` content and of `<span>`
   etc.): `kg{#if x} · y{/if}` renders "kg· y" (it shipped in eight places). Write
@@ -575,6 +591,18 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   automatic signing cannot archive headlessly — no registered devices), verifies the
   entitlements inside the signed binary, uploads, waits for processing, and ASSIGNS THE
   BUILD TO THE TESTER GROUP — uploads are invisible on the phone without that step.
+- **Commit first.** The script refuses to start with a changed tracked file or a new file
+  that is not a top-level `*.md` note, and checks again before the archive: what is on
+  TestFlight is a commit. A dry run only warns. When a check fails, the project file is
+  put back as it was FOUND (a copy, not `git checkout`), so a version number changed by
+  hand survives.
+- Release notes live in `docs/release-notes/<version>.txt`. For an App Store submission,
+  once the version on App Store Connect has its build, notes, screenshots and age-rating
+  answers, `node scripts/asc-preflight.mjs --strict` must say "Clear to submit": it fails
+  on empty release notes, missing screenshots, no build attached, and age-rating questions
+  Apple has added since (rules and tests: `scripts/listing-checks.mjs`). Screenshots: `npm run build:ios &&
+  node scripts/gen-shots.mjs`, and LOOK at them; mark what only the web version shows
+  with `data-web-only` and they leave it out.
 - Gating commands are never piped (`test | tail` reads tail's exit code — this shipped
   a broken build once). `set -o pipefail` everywhere.
 - Run the adversarial pre-ship review for any substantive feature; it has caught
@@ -585,7 +613,16 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
 ## Testing
 - `npm test` (vitest), `npm run check` (svelte-check must be 0 errors / 0 warnings),
   `npm run test:e2e` (Playwright; gesture tests use real mouse simulation — synthetic
-  PointerEvent dispatch is unreliable).
+  PointerEvent dispatch is unreliable). Every spec runs twice: Chromium, and WebKit at
+  iPhone size, the engine the app really runs in (`--project=chromium` for a quick pass).
+  A test of "within a second" stops the page's clock first (`stopTheClock`,
+  e2e/fresh.ts): on a busy Mac the click itself has taken longer than that.
+- The accessibility gates (`verify-hit-targets`, `-dynamic-type`, `-contrast`,
+  `-a11y-phase1`, `-a11y-semantics`) read `build/`, so `npm run build:ios` first. ship.sh
+  runs all five before every archive.
+- The Health texts (the two permission strings in `Info.plist`, the privacy page) must
+  name every type `HealthPlugin.swift` asks for: `src/lib/healthText.test.ts`. A change to
+  the privacy page reaches people only when the WEBSITE is deployed too.
 - Layout at the iPhone Duo's viewports + the fold transition:
   `npm run build:ios && node scripts/verify-duo-layout.mjs` — the fast check (ship.sh
   runs it before every archive), using the sizes and insets measured on the simulator

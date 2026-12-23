@@ -67,6 +67,8 @@ workout,gym,strength,lifting,tracker,sets,reps,progression,superset,rest timer,w
 **Support URL:** `https://buffy-six.vercel.app`  *(marketing/support landing — see placeholder note)*
 **Marketing URL:** *(optional — leave blank or same as above)*
 
+**What's New** for later versions: `docs/release-notes/<version>.txt`.
+
 **What's New in This Version** (1.0):
 ```
 First public release of Buffy.
@@ -95,7 +97,9 @@ log sets, and finish to see it in History.
 Optional integrations (the app is fully functional without them):
 • Apple Health — when you enable "Read recovery from Health" or "Write workouts to Health" in
   Settings, iOS shows the standard permission sheet. Reading HRV/heart rate/sleep powers the
-  readiness badge and calorie estimate; writing saves finished workouts to Health.
+  readiness badge and calorie estimate; writing saves finished workouts to Health. Finishing
+  a workout or opening Trends may also ask for Body Weight: it is used for the calorie
+  estimate and to pre-fill the body-weight log.
 • WHOOP — an optional third-party connection via WHOOP's official OAuth. A WHOOP account and
   device are required to see live WHOOP data, so a reviewer without WHOOP will see the "Connect"
   state; this does not affect any core feature. We can provide a screen recording of the

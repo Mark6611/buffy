@@ -11,7 +11,39 @@ listing is named **"BuffUp"**; the app on your home screen is **"Buffy"**).
 
 ---
 
-## 1.6 (build 30) — the folded Duo's timer, redesigned; bodyweight asks for reps only
+## 1.6 (build 31) — finish, templates and the widget (2026-12-23)
+*Checked in Chromium and WebKit, and folded on the Duo simulator: reopening mid-workout,
+Workout saved, Replace keeping the planned rests, and both widget sizes. Not on a phone yet.*
+
+- The rest time you are typing is easier to read, and on an iPhone held sideways with
+  smaller text the page no longer zooms when you tap it.
+- Superset: go ahead with the second exercise's warm-ups and Done names the exercise whose
+  warm-up it will log, not only "warm-up".
+- The same exercise twice in a workout: Done keeps "set 3" once you are on the second one.
+- **Finish** shows **Workout saved** with the time, sets and volume, and the template
+  question slides up over that instead of over a blank screen.
+- **Replace template with this workout** keeps the rests you planned. A rest you type in the
+  list during the workout counts as planned; +15, −15 and the 1:00 / 1:30 buttons do not.
+  When a typed rest is all you changed, Finish asks nothing and the template stays as it was.
+- **Templates** open on their name and exercises: the empty striped box on top is gone.
+- **The home-screen widget** follows Dark Mode (dark card, light numbers). The small one shows its
+  whole text again ("1 session this week", not "1 session this w…").
+- **Apple Health's permission sheet** names body weight and calories too, and the privacy
+  page says that an iPhone's own iCloud Backup can include Buffy's files.
+
+*Check in one normal workout, before 1.6 goes to Apple:*
+
+- [ ] Folded, heart-rate app running: the timer is clear of the camera and that app's
+  bubble, upright and on its side
+- [ ] Phone locked: one superset round logged with Done
+- [ ] Force-quit and reopen: you land back in the workout
+- [ ] Tap a weight or rest near the bottom: the keyboard does not cover it
+- [ ] Finish: the workout appears in Apple Health
+- [ ] History > a workout > Edit: add a note and save; its time and heart rate are unchanged
+- [ ] Export: the file is in Files > On My iPhone > Buffy
+- [ ] The widget is readable with the phone in Dark Mode
+
+## 1.6 (build 30) — the folded Duo's timer, redesigned; bodyweight asks for reps only (on TestFlight 2026-12-22)
 *From the first look at build 29 on a real Duo (2026-12-22). Checked in Chromium, WebKit
 and on the Duo simulator, folded. Not on a real Duo yet.*
 

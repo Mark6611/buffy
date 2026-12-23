@@ -1,0 +1,12 @@
+• Gyms: say where you're training and machines and cables remember their weights separately at each gym.
+• Warm-up sets: plan a ramp-up before your working sets. They're shown and logged, but never counted in your volume, records or next targets.
+• Log from the Lock Screen (iOS 17 or later): tap Done, +30 s or Skip on the workout's Live Activity without unlocking.
+• Edit a finished workout: fix a weight, a set or the times afterwards.
+• Smarter targets: your next weight builds on what you actually lifted, set by set.
+• Rest: 1:00 and 1:30 buttons next to +15 s, and supersets now rest after each round.
+• Bodyweight exercises ask for reps only.
+• Finishing shows your workout saved, with its totals. Templates keep the rest times you planned, not how long you happened to rest.
+• iPhone Duo: folded, your timer and the app's sections sit beside the camera.
+• Backups: a copy you can keep in Files, and replacing your data saves a copy of it first unless you turn that off.
+• Play on Spotify: add a playlist link in Settings and open it from your workout.
+• Many fixes: reopening the app mid-workout returns you to it, the home screen widget is readable in Dark Mode, and sheets, keyboard and text sizes behave better throughout.

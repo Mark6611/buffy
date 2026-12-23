@@ -31,7 +31,7 @@ One codebase, two targets: a static SvelteKit build served as a PWA, and the sam
 
 ## Engineering practice
 
-- **168 Vitest unit tests** across 15 files (data layer, sync merge, health-privacy stripping, progression, readiness, intensity, plate math) and **9 Playwright E2E flows** (`e2e/workout.spec.ts`) covering full workout lifecycles: template → log → rest → finish → history, swipe actions, resume-after-reload.
+- **About 800 Vitest unit tests** (data layer, sync merge, health-privacy stripping, progression, readiness, intensity, plate math, the workout store) and **about 100 Playwright E2E tests, each run in Chromium and in WebKit at iPhone size** (`e2e/`), covering full workout lifecycles: template → log → rest → finish → history, swipe actions, resume after a relaunch.
 - **CI** (`.github/workflows/ci.yml`): type-check, unit tests, web build, and Playwright E2E on every push and PR.
 - **Five committed accessibility gates** in `scripts/`, run against the production build:
   - `verify-contrast.mjs` — WCAG AA ratios (4.5:1 text / 3:1 UI), resolving the oklch design tokens through a real browser engine rather than hand arithmetic.
@@ -40,7 +40,7 @@ One codebase, two targets: a static SvelteKit build served as a PWA, and the sam
   - `verify-dynamic-type.mjs` — simulates Dynamic Type scaling and hunts for overflow, clipped text, and collapsed controls.
   - `verify-a11y-phase1.mjs` — geometry checks from the original accessibility audit.
 - **Dynamic Type:** text scales live with the user's iOS setting via `font: -apple-system-body` (`src/app.css`).
-- **Gated ship pipeline** (`scripts/ship.sh`): unit tests → svelte-check → E2E against a fresh production build → App Store Connect preflight (catches upload blockers *before* an archive is spent) → signed archive → entitlements verified inside the signed binary → upload → tester-group assignment. Gates are never piped (a pipe reports the wrong exit code), and the version bump auto-restores on any failure.
+- **Gated ship pipeline** (`scripts/ship.sh`): refuses uncommitted work → unit tests → svelte-check → E2E in Chromium and WebKit against a fresh production build → App Store Connect preflight (catches upload blockers *before* an archive is spent) → CSS, layout and accessibility gates on the built app → signed archive → entitlements verified inside the signed binary → upload → tester-group assignment. Gates are never piped (a pipe reports the wrong exit code), and the version bump auto-restores on any failure.
 
 ## Where the main code lives
 

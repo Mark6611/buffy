@@ -135,7 +135,7 @@ Rules that are load-bearing:
 npm run dev          # browser, full app
 npm run check        # svelte-check — 467 files, must be 0 errors
 npm test             # vitest — 282 unit tests
-npm run test:e2e     # Playwright; CI=1 runs it against the PRODUCTION build
+npm run test:e2e     # Playwright, Chromium + WebKit; CI=1 runs it against the PRODUCTION build
 npm run build:ios    # BUILD_TARGET=capacitor vite build -> build/
 npm run ios:open     # Xcode
 ```
@@ -144,13 +144,13 @@ npm run ios:open     # Xcode
 
 | Script | What it does |
 |---|---|
-| `ship.sh` | **The** TestFlight pipeline: 3 gates, preflight, signed archive, entitlement check, upload, tester group, commit the bump. Run it **unpiped** (see section 5). |
-| `asc-preflight.mjs [build] [--strict]` | Answers "can I ship right now?" *before* the 15-minute archive. `--strict` for App Store runs. |
+| `ship.sh` | **The** TestFlight pipeline: refuses uncommitted work, then unit tests, type check, E2E in both engines, preflight, CSS, Duo and accessibility gates, signed archive, entitlement check, upload, tester group, commit the bump. Run it **unpiped** (see section 5). |
+| `asc-preflight.mjs [build] [--strict]` | Answers "can I ship right now?" *before* the 15-minute archive. `--strict` for App Store runs: also release notes, screenshots, attached build and age-rating answers (`listing-checks.mjs`). |
 | `asc-api.mjs` | Minimal ASC REST client (ES256 JWT). `GET/POST/PATCH <path> [json]`. |
 | `asc-screenshots.mjs <locId> [--replace]` | Uploads the two screenshot sets. `--replace` is required for a new version, because ASC carries the old images forward. |
 | `gen-shots.mjs` | Regenerates all 12 App Store screenshots from a seeded production build. |
 | `verify-bundle-css.mjs` | Gates the BUILT CSS: no media range syntax, paired `backdrop-filter`, guarded `color-mix()`. Runs before every archive and in CI. |
-| `verify-*.mjs` | Accessibility gates: contrast, hit targets, semantics, Dynamic Type. `verify-duo-layout.mjs` drives the iPhone Duo's viewports and the fold transition (needs `npm run build:ios` first). |
+| `verify-*.mjs` | Accessibility gates: contrast, hit targets, semantics, Dynamic Type, bottom-bar spacing. `ship.sh` runs all of them. `verify-duo-layout.mjs` drives the iPhone Duo's viewports and the fold transition (needs `npm run build:ios` first). |
 
 CI (`.github/workflows/ci.yml`) runs check + unit + build, and E2E in a second job.
 
@@ -235,15 +235,18 @@ CI (`.github/workflows/ci.yml`) runs check + unit + build, and E2E in a second j
 
 ## 6. Shipping
 
-**TestFlight:** commit everything, then run `scripts/ship.sh` unpiped. It computes the
-next build number, hard-fails on any gate, and commits the bump itself.
+**TestFlight:** commit everything (it refuses to start otherwise), then run
+`scripts/ship.sh` unpiped. It computes the next build number, hard-fails on any gate, and
+commits the bump itself.
 
-**App Store:** run `node scripts/asc-preflight.mjs --strict` first, then via `asc-api.mjs`:
-create the `appStoreVersion`, `PATCH .../relationships/build`, set `whatsNew` on the
-en-US localization, handle screenshots (carry forward only if no screenshotted screen
-changed, and verify checksums), create a `reviewSubmission`, add a
-`reviewSubmissionItem`, then PATCH `submitted: true`. If the first attempt errors it can
-leave an **empty stuck draft submission** — delete it before retrying.
+**App Store:** run `node scripts/asc-preflight.mjs` (plain) first: it says what is missing.
+Then via `asc-api.mjs`: create the `appStoreVersion`, `PATCH .../relationships/build`, set
+`whatsNew` on the en-US localization (the text is in `docs/release-notes/<version>.txt`),
+answer any new age-rating question, handle screenshots (carry forward only if no
+screenshotted screen changed, and verify checksums). Now `asc-preflight.mjs --strict` must
+say "Clear to submit"; before the version exists it cannot. Only then create a
+`reviewSubmission`, add a `reviewSubmissionItem` and PATCH `submitted: true`. If the first
+attempt errors it can leave an **empty stuck draft submission** — delete it before retrying.
 
 ---
 
@@ -261,8 +264,8 @@ The next build containing them must be **1.5**: 1.4 is
 approved, so Apple rejects any further 1.4 upload (trap 3). **Ship it from a clean
 checkout, not `~/Desktop/buffy`:** that checkout carries uncommitted work-in-progress
 from September (session-edit conflict handling, backup-replace safety, ~18 files), and
-`scripts/ship.sh` builds whatever is in the working tree — it would put that unreviewed
-work on TestFlight. Commit or stash it first, or ship from a fresh worktree of `main`.
+`scripts/ship.sh` built whatever was in the working tree (it refuses uncommitted work since
+2026-12-23). Commit or stash it first, or ship from a fresh worktree of `main`.
 
 **Open items:**
 
