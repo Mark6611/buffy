@@ -11,6 +11,41 @@ listing is named **"BuffUp"**; the app on your home screen is **"Buffy"**).
 
 ---
 
+## 1.7 (build 32) — the gym session (2026-12-24)
+*Checked in Chromium and WebKit with the production build, and on the folded Duo simulator
+on 24 December: tapping a weight and typing over it, the one-row banner beside the timer, a
+rest and a workout coming back after a restart, and both naming sheets with the real
+keyboard. Not on a phone yet: skipping ahead, the two buzzes and Whoop in the morning have
+only been tested in the browser.*
+
+- **Skip ahead:** Done, the highlight and the Lock Screen stay with the exercise (or superset)
+  you are on, then go back to the one you skipped.
+- **Folded Duo:** while the timer counts the rest, the orange banner is one row: the exact
+  length, 1:00, 1:30, −15 and pause.
+- **Untick a wrong tick** and the rest that was running comes back.
+- **+15 after the rest is over** is fifteen seconds from now. The banner says "Rest over",
+  and the end of a rest is a double buzz.
+- **Skip** in the banner has an Undo for 5 seconds, at the bottom of the screen.
+- **After the last set of a template** no countdown runs. Add a set or an exercise and it does.
+- **Tap a number** (weight, reps, time, speed) and what you type replaces it.
+- **Treadmill and rower** start with one row, and Add set copies the one before.
+- **Settings:** the barbell, dumbbell and machine steps now count. Zero or blank is refused.
+- **Suggestions screen:** never waits more than 1.5 s for Whoop, and shows the plan when
+  auto-progression is off.
+- **Home** shows today's date, week and Whoop numbers when reopened in the morning, and Start
+  no longer moves when the Whoop card lands. If Whoop can't be reached, or has disconnected,
+  the card says so.
+
+*Check on the phone:*
+
+- [ ] One workout where you skip ahead: Done names the right exercise each time, in the app and
+  on the Lock Screen, and goes back to the skipped one at the end
+- [ ] One workout with a superset
+- [ ] Tap a weight and type: the old number is replaced
+- [ ] The end of a rest: two buzzes, phone in hand
+- [ ] In the morning, without closing Buffy the night before: today's date and Whoop numbers
+- [ ] Settings > Auto-progression: the three steps are the ones you want
+
 ## 1.6 (build 31) — finish, templates and the widget (2026-12-23)
 *Checked in Chromium and WebKit, and folded on the Duo simulator: reopening mid-workout,
 Workout saved, Replace keeping the planned rests, and both widget sizes. Not on a phone yet.*
@@ -55,6 +90,7 @@ and on the Duo simulator, folded. Not on a real Duo yet.*
   second) is ignored. Tapped by mistake: untick the set in the list.
 - Skip ahead (log a set of a later exercise first): Done still goes to the first set left
   open, as the Lock Screen's does, and now shows that exercise's name instead of "set 1".
+  *(Changed in 1.7: it stays with the exercise you are on.)*
 - **Resting:** the countdown is a solid orange block you can read from the bench, red once
   the rest is over; under it Done, **+15**, **Skip** (then **Undo** for 5 s).
 - **Timed holds:** **Start** takes Done's place, also during a rest (it ends the rest);

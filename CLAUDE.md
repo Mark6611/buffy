@@ -36,6 +36,11 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   targets were edited by hand after that session: the template editor stamps
   `TemplateExercise.targetsEditedAt` on save, and a later stamp means "new plan, taken
   as written, nothing added". The post-workout template syncs do not stamp it.
+- **The step comes from `weightStepFor(ex, settings.current.increments)`** (`$lib/weightStep`)
+  and nowhere else: barbell, dumbbell and machine take the step in Settings, every other
+  kind its own `weightStep`. Every caller of `computeSuggestion`, `warmupLadder` and
+  `withWarmupLadder` passes the increments. A set's weight is shown with `exactKg`
+  (41.25), never `kg()`, which keeps one decimal and is for body weight and the like.
 - `workout.suggestions` is an ARRAY parallel to `session.exercises` (like `meta` and
   `plannedRest`), not a map by exercise id: a template can hold an exercise twice.
 - Finished sessions hold only completed sets, each keeping its `set.index` (finish()
@@ -71,7 +76,7 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
 - The ladder (`warmupLadder`) is offered in the TEMPLATE editor only. Mid-workout a set
   can be marked, but not inserted.
 - A warm-up is SKIPPED once a working set after it in the same exercise is done
-  (`isSkippedWarmup`, setKind.ts): `firstIncomplete` (both branches), `nextOpenSet` and
+  (`isSkippedWarmup`, setKind.ts): `nextUp` / `firstIncomplete`, `nextOpenSet` and
   `upcomingSets` step over it, so the row highlight, the Lock Screen's Done and the
   status-column timer agree (a Done after skipped warm-ups used to log the warm-up).
 
@@ -138,10 +143,26 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   target without passing through any method.
 - The web layer is SUSPENDED while the Lock Screen is up, so Done cannot ask the store
   what comes next. Each sync hands native the rest of the workout in logging order (the
-  queue: `upcomingSets` in `$lib/workoutOrder.ts`). `firstIncomplete` in that file is the
+  queue: `upcomingSets` in `$lib/workoutOrder.ts`). `nextUp` in that file is the
   one definition of logging order, used by the store's own pointer and by the queue —
   never work the order out anywhere else, or a tap logs a different set than the app
   would have.
+- **The order stays with the exercise you are on** (the user's choice, 2026-12-23): what
+  is left of the exercise, or superset, a set was last logged in comes first, then the
+  first set still open anywhere (`firstIncomplete`), which is how a machine skipped because
+  it was busy comes back. The store keeps that exercise by OBJECT (`onRow`; `onEx` in the
+  resume snapshot): it moves with the list, a swap keeps its place, removing it falls back
+  to its superset partner or the plain order. Until 1.6 the order went back to the skipped
+  exercise after every set.
+- **No rest after the last set of a template's workout** (`restAfterLast`): both
+  `completeSetAt` and the queue's last item. A set or exercise added after it gives that rest
+  back, counted from the last set (`restAfterAll`); taking the last open one away ends it
+  (`noRestIfOver`). A quick log rests all along. Whatever can open the banner from a tap
+  on the list (a tick, Add set) goes through `keepingPlace`, or the rows jump under it.
+- **Unticking the set ticked last takes the whole tick back** (`TickUndo`, in memory only):
+  the rest it ended runs on, the `restTakenSec` it stamped goes, and so do `lastSetAtMs`
+  and the exercise you are on. Another tick, or a skipped rest, ends that. Its rows are held
+  by object, so moves and deletions need nothing.
 - Taps are an append-only event log in the App Group (`ios/App/Shared/WorkoutLiveStore.swift`):
   one file per tap, written by the intents, read and deleted by the app
   (`RestActivity.consumeEvents`). The queue file is written only by the app. Which set
@@ -245,13 +266,12 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
     one box padded both sides would miss the column flipping sides at the same size.
     The `env()` stays in app.css, never inline — the gate rewrites served CSS.
   - Hidden in the live workout and on every form (`NO_RAIL`), and while a text field
-    has focus (`<html data-typing>`, set by the same watcher): on the Duo simulator the
-    keyboard came up with NO visualViewport event — iOS moved the web view — so
-    `[data-kb]` never arrived and the pill rode the page up over the clock. Focus is
-    the keyboard signal for the rail; `[data-kb]` also hides it where it does fire.
+    has focus (`<html data-typing>`, set by the same watcher): on the Duo simulator a
+    tapped field's keyboard never set `[data-kb]` (why: "Keyboard over sheets" below)
+    and the pill rode the page up over the clock. Focus is the keyboard signal for the
+    rail; `[data-kb]` also hides it where it does arrive.
     WebKit sends no focusout when the focused field is REMOVED (Return in the rest
     banner's exact time), so a MutationObserver re-reads focus while a field has it.
-    (Worth knowing for sheets too: `--kb-inset` relies on those same events.)
     Home drops its three header icons while it shows, and nothing else. Lives outside `.app-stage` (it
     does not slide), z 40: over the action bar, under every sheet. While it shows,
     `<html data-rail-on>` stops `.actionbar` at the column (no glass under the pill).
@@ -310,6 +330,13 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
     (`LOG_GRACE_MS`, 1 s, on the main button) on the same spot as the pill tap before it is ignored
     (`tapIgnored`); a change from anywhere else (a list tick, Undo running out) disarms
     it. +15 never arms it (+15 twice is meant).
+  - **The rest shows once.** While the pill counts it, the rest banner in the list is ONE row
+    (`RestBanner compact`: the exact length, 1:00 / 1:30, −15, pause; the rest of it hidden
+    by CSS so a field being typed in keeps focus). It stays one row while typing hides the
+    pill (the top bar then counts) and is whole again when the pill goes or shows a hold.
+  - Skip in the whole banner has the same Undo, in a message at the bottom of the screen
+    (`.undo-toast`, no height of its own so the list never moves); with the pill up, Undo is
+    the pill's alone (while it shows a hold, once the hold ends).
   - Skip's Undo is `workout.skipRestUndoable()` / `undoSkipRest(token)`: restores the
     exact pre-skip rest (and the `restTakenSec` Skip stamped, or its absence); every other
     change (tick, rest, replay, remove/move, Finish…) calls `dropSkipUndo`. A new
@@ -468,8 +495,8 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
 - **iOS 15.0 floor** is a test: `src/lib/iosFloor.test.ts` fails on `.at(`, `findLast`,
   `structuredClone`, `randomUUID(` (outside `$lib/id`) or `color-mix(` in app code. Use
   `a[a.length - 1]`, `$lib/clone`, `$lib/id`, `rgb(var(--x-rgb) / a)`.
-- **Inputs** that hold up to five characters (a weight like 142.5, a rest like 02:00) are
-  sized in `ch` (`input.inp[type=text]`, `.inp-kg`); weight fields carry
+- **Inputs** that hold up to five characters (a rest like 02:00; a weight field takes six,
+  101.25) are sized in `ch` (`input.inp[type=text]`, `.inp-kg`); weight fields carry
   `inputmode="decimal"`, reps `inputmode="numeric"` (type=number alone opens the small
   punctuation keyboard on iOS). The workout's Rest, Hold and cardio Time cells are
   `inputmode="numeric"` (no ":" key) with `enterkeyhint="done"`, and parse with
@@ -507,6 +534,16 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   panned) and `[data-kb]` on `<html>` while a keyboard is up; `.sheet` sits at
   `bottom: var(--kb-inset)` and drops its home-indicator padding under `[data-kb]`. A new
   fixed bottom surface with a text field needs the same.
+  Measured on the folded Duo simulator (iOS 27.2, 2026-12-24; ROADMAP Phase 5):
+  - Panned, `window.innerHeight` shrinks by `offsetTop` (678 → 327) while
+    `documentElement.clientHeight` stays 678. `keyboardInset` still counts from
+    `innerHeight`, so after a tap `[data-kb]` stays off and a half-panned inset comes out
+    short. The tapped sheets look right as they are; changing the base moves them, so look
+    at each one on the simulator when it is changed.
+  - The form bar (^ v ✓, 68px) floats over the page, and now and then iOS leaves it out of
+    the visual viewport's height (374 instead of 306): the page cannot tell, and the bar
+    then lies over a sheet's lowest 68px. So a sheet's field must save on Enter.
+  - A sheet that opens on its field has 306px for everything: no icon over that step.
 - **Cold-launch resume** asks `landsOnHomeCold` (`$lib/coldResume`): the iOS app's first
   URL is `capacitor://localhost` with an EMPTY path, not "/", which is why "reopen
   mid-workout → straight back into it" never worked on a phone through build 26 while its
@@ -522,6 +559,14 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   before, and Finish within 15 min of that tick offers to end at the last set before the
   break. A rest gone stale (>1 h past plan) or begun after the chosen end is never
   recorded as `restTakenSec` (`restTakenAt`).
+- **The tick animates inside its circle** (`button.setcheck > svg`, app.css), which never
+  changes size: `toggleKeepingPlace` measures it. In the live list the svg is always there,
+  so it moves on a change and not for every done set when the screen opens.
+- **A field whose number gets replaced takes `onfocus={selectAll}`** (`$lib/selectAll`): Safari
+  places the caret after the focus event, so a plain `select()` there is undone.
+- **The end of a rest is `haptic('double')`**, two heavy taps; one `heavy` is a hold's target
+  and one `medium` a logged set. +15 after the rest has run out counts from now
+  (`restSeedAfter`), as the Lock Screen's +30 does.
 - **Ticking keeps the row under the thumb** (`toggleKeepingPlace`): the scroller absorbs
   the shift, and when it can't (list at its top — scrollTop can't go negative) a spacer
   above the list (`keepPlaceTop`) holds it; the next touch hands it back invisibly
@@ -571,14 +616,14 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
 - `$state` objects are Proxies: `$state.snapshot()` before ANY IndexedDB write,
   structured clone, or native bridge call. That includes a value kept for an Undo —
   assigning a snapshot to a `$state` variable proxies it again; use `$state.raw`.
-- **Build-time paren drop:** mixed `||` / `&&` logic in a `.svelte` or `.svelte.ts`
-  file ships with its grouping parentheses stripped — `(a || b) && c` becomes
-  `a || (b && c)`. Verified (2026-09-05) to be Rolldown's handling of
-  vite-plugin-svelte output, NOT Svelte's compiler and NOT the minifier; plain `.ts`
-  keeps its parens. Four shipped bugs so far. Put such logic in a plain `.ts` module
-  or write it as statements. svelte-check and vitest cannot see it — only a
-  production-bundle E2E can (e2e/picker.spec.ts pins the last one). Full write-up:
-  `src/lib/exerciseSearch.ts`.
+- **Dropped parentheses (fixed 2026-12-23, keep the test):** `(a || b) && c` in a `.svelte`
+  or `.svelte.ts` file shipped as `a || (b && c)`, four times. The cause was esrap 2.2.10,
+  the printer inside Svelte's compiler, not Rolldown as this file used to say. The lock file
+  holds esrap at **2.2.11, the only version that works with svelte 5.56.1**: 2.2.12 and later
+  leave TypeScript's `?` in the JavaScript and the build fails (svelte 5.63 with esrap 2.4.2
+  gets both right). `src/lib/compilerParens.test.ts` compiles the real shapes and runs them:
+  if it fails after an `npm update`, do not ship that update. Rules worth testing
+  still belong in a plain `.ts` module.
 
 ## Editing hygiene
 - The `.svelte` files here are large. After a context compaction, Edit's read-state is
@@ -640,6 +685,12 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
   tester group 6e20b93c-fccb-46bd-be23-aaed076ea271. The API can manage capabilities,
   certs, profiles, builds, groups — but NOT app-group/CloudKit-container resources
   (Xcode only) and NOT `hasAccessToAllBuilds` (creation-time only).
+- **"Today" is the phone's local day** (`$lib/today`, the `today` store, which notices the
+  day turning while the app stays in memory). `whoop.today` and `recovery.current` answer
+  nothing on any later day, and what was read before 04:00 is dropped in the morning
+  (`nightIsOver`). Anything that waits for recovery on a tap uses `recovery.inTime()`.
+  Whoop reads are given up after 20 s; the token exchange is only no longer WAITED for,
+  because its answer holds the one live refresh token.
 - Whoop: OAuth secret lives ONLY in Vercel env (`WHOOP_CLIENT_ID/SECRET`); no PKCE;
   refresh tokens rotate with no grace (single-flight + persist-before-use; tokens in
   Capacitor Preferences, not localStorage). API has no CORS → CapacitorHttp.

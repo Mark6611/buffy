@@ -158,15 +158,11 @@ CI (`.github/workflows/ci.yml`) runs check + unit + build, and E2E in a second j
 
 ## 5. Traps that have already cost real time
 
-1. **Mixed OR/AND logic is unsafe in `.svelte` and `.svelte.ts` files.** The production
-   bundle strips the grouping parentheses, so `(a || b) && c` ships as `a || (b && c)`.
-   Verified 2026-09-05 to be **Rolldown's handling of vite-plugin-svelte output** — not
-   Svelte's compiler, not the minifier; identical shapes in plain `.ts` keep their
-   parens. Has shipped four bugs, most recently a picker search that silently did
-   nothing. **Put such logic in a plain `.ts` module or write it as statements.** Sweep
-   with a grep over `src` limited to `*.svelte` and `*.svelte.ts`, looking for a
-   parenthesised OR adjacent to an AND. Unit tests cannot see this — only a
-   production-bundle E2E can.
+1. **Mixed OR/AND logic lost its parentheses in `.svelte` and `.svelte.ts` files** until
+   2026-12-23: `(a || b) && c` shipped as `a || (b && c)`, in four bugs, one of them a
+   picker search that silently did nothing. The cause was esrap 2.2.10, the printer inside
+   Svelte's compiler (not Rolldown, as this file used to say); the lock file holds 2.2.11, which keeps them. An update of
+   svelte or esrap that brings it back fails `src/lib/compilerParens.test.ts`.
 2. **Never gate a ship on a piped command.** A pipeline reports the *last* command's exit
    code; that shipped a bricked build once. Redirect to a log and echo `$?` instead.
 3. **A LIVE marketing version blocks even TestFlight uploads** (Apple error 90062).
