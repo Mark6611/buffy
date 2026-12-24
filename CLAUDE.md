@@ -224,6 +224,29 @@ Local-first: the canonical database is on-device IndexedDB; CloudKit is an opt-i
 - AppIntents and ActivityKit must stay WEAK-linked in the App target (deployment 15.0):
   `otool -l` on the binary must show `LC_LOAD_WEAK_DYLIB` for both.
 
+## Backup and restore
+- **One rule for every copy: the newer `updatedAt` wins** (`restore.ts` `planRestore`, pure;
+  the same rule as iCloud sync). A restore keeps the FILE's dates. The exception is a
+  Replace on a phone that syncs or ever has (`buffy:lastCloudSync`): dated now, in the same
+  order, or iCloud's newer copies undo it. Merge used to skip any id already present, so
+  after a reinstall edits to the four starter templates (fixed ids) never came back.
+- `repository.restore()` reads, plans and writes in ONE Dexie transaction. Await nothing in
+  it but the database (Safari commits an idle transaction), and catch nothing inside it.
+- Old files: `e2e/fixtures/backup-build{4,14,23,32}.json` are one per format, made by hand with
+  made-up workouts and checked against that build's own `types.ts`. A new field or table goes
+  in a new fixture, never into an old one. A restore goes past Dexie's `upgrade()`s, so a repair made there has to be made in `planRestore` too
+  (`shouldBeRepsOnly`). A starter exercise added later is put back by a Replace.
+- **The automatic backup follows every repository write** (`onWrite` in `db/index.ts`, timing
+  in `autoBackup.ts`, which files in `backupFiles.ts`): do not call it by hand. The write
+  proxy goes by name, so a new READ method must start with list / get / last, or each backup
+  makes the next one due. "Due" is kept in localStorage: iOS may stop the one made on leaving.
+- The automatic backups are written to the cache and moved in (`writeDocument`): the plugin
+  writes in place, and one cut short is half a file under a good name. An export
+  (`saveTextFile`) is still written in place.
+- They are on the SAME phone and go with the app. Say "on this phone", never just "backed up".
+- `e2e/phone.ts` is the pretend iPhone (Preferences, Whoop's HTTP, Filesystem, Share). It is
+  the only place the native-only screens are seen by a test: no `verify-*.mjs` gate sees them.
+
 ## Layout (phones, iPad, and the iPhone Duo)
 - `.app` has two width bands, split at 700px (`src/app.css`): at or below it the
   column FILLS the viewport — every iPhone portrait, and the smallest iPhones in

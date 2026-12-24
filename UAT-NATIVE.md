@@ -11,6 +11,34 @@ listing is named **"BuffUp"**; the app on your home screen is **"Buffy"**).
 
 ---
 
+## 1.7 (build 33) — your data (2026-12-24)
+*Checked in Chromium and WebKit with the production build, on a pretend iPhone with made-up
+workouts, and on the folded Duo simulator on 24 December: the old single file taken over, a
+setting changed and Buffy left at once (it was in the file), then the log taken away: Home
+offered the backup, and after Replace every record was identical. Not on a phone yet.*
+
+- **Automatic backups run after any change,** not only after Finish: a template, an exercise,
+  a body weight, a setting. One file a day for a week, named with the day and the number of
+  workouts (`buffy-auto-2026-12-24-214-workouts.json`). The old single file joins them.
+- **An empty log never replaces a full one,** and today's fuller file stays when you delete a
+  workout or restore something older.
+- **Backup & restore** lists them, each with Restore (Merge or Replace). The rows on Trends
+  and Settings say "Backed up on this phone today", or that the backup failed.
+- **An empty log with a backup on the phone:** Home offers it.
+- **Merge** keeps the newer copy of everything, your edits to the four starter templates
+  included, and says what it added, updated, kept and left out. A workout or template you
+  deleted stays deleted: Replace brings it back.
+- **Replace** works completely or not at all. Closing the share sheet no longer stops it: the
+  copy of your current data is already in Files, and the next tap goes on. It is off while a
+  workout is running.
+
+*Check on the phone:*
+
+- [ ] Change a template, leave Buffy, open Files > On My iPhone > Buffy: today's file is there
+- [ ] The next day: one file per day
+- [ ] Settings > Backup & restore says "Backed up on this phone today"
+- [ ] Restore > Merge from yesterday's file: the message makes sense, and nothing went missing
+
 ## 1.7 (build 32) — the gym session (2026-12-24)
 *Checked in Chromium and WebKit with the production build, and on the folded Duo simulator
 on 24 December: tapping a weight and typing over it, the one-row banner beside the timer, a
@@ -528,8 +556,8 @@ middle). Nothing you can tap should sit on the fold.
 - **Backups.** Export → the file is also kept in Files (On My iPhone → Buffy), newest
   five only. *Check:* export six times and confirm five `buffy-backup-…json` files remain
   — the clean-up has not run on a device yet. Cancel the share sheet: the copy is still
-  in Files and "Last backup" does not move. Restore → **Replace** exports a safety
-  backup first and does nothing if you cancel that.
+  in Files and "Last exported" does not move. Restore → **Replace** exports a safety
+  backup first (changed in the build after 32: see the top).
 - **Next targets, set by set.** A template's targets are now per set (a 100 / 90 / 80
   pyramid stays a pyramid). Each set builds on what you lifted last time: lift more than
   the plan says and the next target goes up from there, without updating the template.
