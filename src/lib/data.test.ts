@@ -4,15 +4,15 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { BodyWeightEntry, Exercise, Settings, Template, WorkoutSession } from '$lib/types';
 import type { TextFileSaveResult } from '$lib/native';
+import { planRestore, restoredSettings, type RestoreFile, type RestoreMode } from '$lib/restore';
 
 const exportMocks = vi.hoisted(() => ({ saveTextFile: vi.fn<(...args: string[]) => Promise<TextFileSaveResult>>() }));
 // the in-memory settings store the screens read; a restore must reload it
 const storeMocks = vi.hoisted(() => ({ load: vi.fn(async () => {}) }));
 
-// In-memory stand-in for the repository. Mirrors the real semantics the importer
-// depends on: addBodyWeight is a put (id-keyed), deleteBodyWeight hard-deletes, and
-// clearAll wipes exercises/templates/sessions but NOT bodyweights — exactly like
-// DexieRepository, which is the whole reason replace-mode has to clear it by hand.
+// In-memory stand-in for the repository. `restore` follows DexieRepository's own steps
+// around the real planRestore; that they are one transaction on real storage is
+// e2e/restore.spec.ts's to prove.
 const tables = {
 	exercises: [] as Exercise[],
 	templates: [] as Template[],
@@ -25,23 +25,22 @@ const fakeRepo = {
 	listExercises: async () => [...tables.exercises],
 	listTemplates: async () => [...tables.templates],
 	listSessions: async () => [...tables.sessions],
-	listExercisesForSync: async () => [...tables.exercises],
-	listTemplatesForSync: async () => [...tables.templates],
-	listSessionsForSync: async () => [...tables.sessions],
 	getSettings: async () => tables.settings,
-	saveSettings: async (s: Settings) => void (tables.settings = s),
-	upsertExercise: async (e: Exercise) => void put(tables.exercises, e),
-	upsertTemplate: async (t: Template) => void put(tables.templates, t),
-	upsertSession: async (s: WorkoutSession) => void put(tables.sessions, s),
 	listBodyWeights: async () => [...tables.bodyweights].sort((a, b) => a.at.localeCompare(b.at)),
-	addBodyWeight: async (e: BodyWeightEntry) => void put(tables.bodyweights, e),
-	deleteBodyWeight: async (id: string) => {
-		tables.bodyweights = tables.bodyweights.filter((e) => e.id !== id);
-	},
-	clearAll: async () => {
-		tables.exercises = [];
-		tables.templates = [];
-		tables.sessions = [];
+	restore: async (file: RestoreFile, mode: RestoreMode) => {
+		const plan = planRestore(structuredClone(tables), file, { mode, restamp: tables.settings.cloudSyncEnabled, nowMs: Date.now() });
+		if (mode === 'replace') {
+			tables.exercises = [];
+			tables.templates = [];
+			tables.sessions = [];
+			if (file.bodyweights !== undefined) tables.bodyweights = [];
+		}
+		for (const e of plan.exercises) put(tables.exercises, e);
+		for (const t of plan.templates) put(tables.templates, t);
+		for (const x of plan.sessions) put(tables.sessions, x);
+		for (const w of plan.bodyweights) put(tables.bodyweights, w);
+		if (plan.settings) tables.settings = plan.settings;
+		return plan.result;
 	}
 };
 
@@ -61,14 +60,12 @@ vi.mock('$lib/stores/settings.svelte', () => ({ settings: { load: storeMocks.loa
 const {
 	buildBackup,
 	parseBackup,
-	importBackup,
+	restoreBackup,
 	exportJSON,
 	exportCSV,
 	replaceBackup,
 	fileStamp,
-	localDateTime,
-	restoredSettings,
-	ReplaceIncompleteError
+	localDateTime
 } = await import('$lib/data');
 
 const bw = (id: string, at: string, kg: number): BodyWeightEntry => ({ id, at, kg });
@@ -217,7 +214,7 @@ describe('replaceBackup safety gate', () => {
 		exportMocks.saveTextFile.mockResolvedValue({ status: 'download-started' });
 		await expect(replaceBackup(backup, true)).resolves.toEqual({ status: 'download-started' });
 		expect(tables).toEqual(original);
-		// The second action is only offered as "Backup saved — replace".
+		// The second action is only offered as "Replace now".
 		await expect(replaceBackup(backup, false)).resolves.toMatchObject({ status: 'replaced' });
 		expect(tables.sessions.map((s) => s.id)).toEqual(['replacement']);
 		expect(exportMocks.saveTextFile).toHaveBeenCalledOnce();
@@ -231,23 +228,18 @@ describe('replaceBackup safety gate', () => {
 	});
 });
 
-describe('a replace that fails after the old data was cleared', () => {
-	it('says the data is incomplete instead of "nothing was replaced", and names the safety backup', async () => {
+describe('a replace that fails', () => {
+	it('is reported as failed, with or without the safety export', async () => {
 		tables.sessions = [session('original')];
 		const backup = await buildBackup();
-		const broken = { ...backup, sessions: [session('replacement')] };
-		// the write fails — and it can only fail AFTER clearAll() has run
-		const write = vi.spyOn(fakeRepo, 'upsertSession').mockRejectedValue(new Error('QuotaExceededError'));
-		const failure = await replaceBackup(broken, true).catch((e) => e);
-		expect(failure).toBeInstanceOf(ReplaceIncompleteError);
-		expect(failure.message).toContain('incomplete');
-		expect(failure.message).toContain('safety backup');
-		expect(tables.sessions.map((s) => s?.id)).not.toContain('original'); // it really is gone
-		const noExport = await replaceBackup(broken, false).catch((e) => e);
-		expect(noExport).toBeInstanceOf(ReplaceIncompleteError);
-		expect(noExport.message).not.toContain('safety backup');
-		expect(noExport.cause).toBeInstanceOf(Error);
+		const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const write = vi.spyOn(fakeRepo, 'restore').mockRejectedValue(new Error('QuotaExceededError'));
+		for (const exportFirst of [true, false]) {
+			await expect(replaceBackup(backup, exportFirst)).resolves.toEqual({ status: 'failed' });
+		}
+		expect(tables.sessions.map((s) => s.id)).toEqual(['original']);
 		write.mockRestore();
+		log.mockRestore();
 	});
 });
 
@@ -282,7 +274,7 @@ describe('a replace restores settings, but not this device’s own switches', ()
 
 	it('keeps iCloud sync and the Health switches as they are on this device', async () => {
 		tables.settings = { ...device };
-		await importBackup(backupWith(fromFile), 'replace');
+		await restoreBackup(backupWith(fromFile), 'replace');
 		// a backup taken with sync on must not turn it on: the next sync would pull the
 		// wiped data straight back
 		expect(tables.settings.cloudSyncEnabled).toBe(false);
@@ -306,13 +298,13 @@ describe('a replace restores settings, but not this device’s own switches', ()
 
 	it('a merge leaves settings alone', async () => {
 		tables.settings = { ...device };
-		await importBackup(backupWith(fromFile), 'merge');
+		await restoreBackup(backupWith(fromFile), 'merge');
 		expect(tables.settings).toEqual(device);
 	});
 
 	it('a backup without a settings object leaves them alone', async () => {
 		tables.settings = { ...device };
-		await importBackup({ ...backupWith(fromFile), settings: undefined as unknown as Settings }, 'replace');
+		await restoreBackup({ ...backupWith(fromFile), settings: undefined as unknown as Settings }, 'replace');
 		expect(tables.settings).toEqual(device);
 	});
 
@@ -339,19 +331,36 @@ describe('parseBackup', () => {
 		expect(parsed.bodyweights).toBeUndefined();
 	});
 
+	it('refuses a file with a workout or a template missing its insides', () => {
+		const s = { id: 's', startedAt: '2026-01-01T00:00:00.000Z', exercises: [] };
+		const t = { id: 't', name: 'Legs', exercises: [], groups: [] };
+		const e = { id: 'e', name: 'Row' };
+		expect(parseBackup(JSON.stringify({ ...base, sessions: [s], templates: [t], exercises: [e] })).sessions).toHaveLength(1);
+		// up to build 17 the editor saved a template without a name: that is not damage
+		expect(parseBackup(JSON.stringify({ ...base, templates: [{ ...t, name: '' }] })).templates).toHaveLength(1);
+		const damaged = [
+			{ sessions: [{ ...s, exercises: undefined }] },
+			{ sessions: [{ ...s, startedAt: undefined }] },
+			{ templates: [{ ...t, exercises: undefined }] },
+			{ templates: [{ ...t, name: undefined }] },
+			{ exercises: [{ id: 'e' }] }
+		];
+		for (const part of damaged) expect(() => parseBackup(JSON.stringify({ ...base, ...part }))).toThrow('damaged');
+	});
+
 	it('rejects a bodyweights key that is not an array of records', () => {
 		expect(() => parseBackup(JSON.stringify({ ...base, bodyweights: { id: 'b1' } }))).toThrow();
 		expect(() => parseBackup(JSON.stringify({ ...base, bodyweights: [{ at: 'x', kg: 80 }] }))).toThrow();
 	});
 });
 
-describe('importBackup — body weight', () => {
+describe('restoreBackup: body weight', () => {
 	it('round-trips the series through export → import on an empty device', async () => {
 		tables.bodyweights = [bw('b1', '2026-01-01T00:00:00.000Z', 80), bw('b2', '2026-02-01T00:00:00.000Z', 79)];
 		const file = JSON.parse(JSON.stringify(await buildBackup()));
 		tables.bodyweights = []; // as if reinstalled
 
-		const res = await importBackup(parseBackup(JSON.stringify(file)), 'merge');
+		const res = await restoreBackup(parseBackup(JSON.stringify(file)), 'merge');
 
 		expect(res.bodyweights).toBe(2);
 		expect(await fakeRepo.listBodyWeights()).toEqual([
@@ -373,14 +382,14 @@ describe('importBackup — body weight', () => {
 			bodyweights: [bw('b1', '2026-01-01T00:00:00.000Z', 999), bw('b2', '2026-02-01T00:00:00.000Z', 79)]
 		};
 
-		const res = await importBackup(backup, 'merge');
+		const res = await restoreBackup(backup, 'merge');
 
 		expect(res.bodyweights).toBe(1);
 		// the local reading wins — merge never overwrites what's already here
 		expect((await fakeRepo.listBodyWeights()).map((e) => e.kg)).toEqual([80, 79]);
 	});
 
-	it('replace empties the series first, even though clearAll does not touch it', async () => {
+	it('replace empties the series first', async () => {
 		tables.bodyweights = [bw('old1', '2025-01-01T00:00:00.000Z', 95), bw('old2', '2025-02-01T00:00:00.000Z', 94)];
 		const backup = {
 			app: 'buffy' as const,
@@ -393,7 +402,7 @@ describe('importBackup — body weight', () => {
 			bodyweights: [bw('b1', '2026-01-01T00:00:00.000Z', 80)]
 		};
 
-		const res = await importBackup(backup, 'replace');
+		const res = await restoreBackup(backup, 'replace');
 
 		expect(res.bodyweights).toBe(1);
 		expect(await fakeRepo.listBodyWeights()).toEqual([bw('b1', '2026-01-01T00:00:00.000Z', 80)]);
@@ -411,7 +420,7 @@ describe('importBackup — body weight', () => {
 
 		for (const mode of ['merge', 'replace'] as const) {
 			tables.bodyweights = [bw('b1', '2026-01-01T00:00:00.000Z', 80)];
-			const res = await importBackup(parseBackup(oldFile), mode);
+			const res = await restoreBackup(parseBackup(oldFile), mode);
 			expect(res.bodyweights).toBe(0);
 			// an absent key must never be read as "you have no body weight"
 			expect(await fakeRepo.listBodyWeights()).toHaveLength(1);

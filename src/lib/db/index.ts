@@ -12,11 +12,18 @@ let repo: Repository | null = null;
 // whether anything was written since, and reads afresh if so. Without it Home painted
 // the old list after a template was edited, then reordered it a few frames later.
 let writes = 0;
+let landed: (() => void) | null = null;
 const READS = /^(list|get|last)/;
 
 /** How many repository writes have started or finished — compare two readings. */
 export function writeCount(): number {
 	return writes;
+}
+
+/** Called each time a write has landed: the automatic backup is made after any change
+ *  ($lib/autoBackup). A write that failed changed nothing. */
+export function onWrite(listener: () => void): void {
+	landed = listener;
 }
 
 function counting(target: DexieRepository): Repository {
@@ -30,7 +37,12 @@ function counting(target: DexieRepository): Repository {
 				const result = value.apply(t, args);
 				// …and again once it lands, so a read made mid-write does not pass for fresh
 				void Promise.resolve(result).then(
-					() => void writes++,
+					(answer) => {
+						writes++;
+						// null is patchSessionHealth's "nothing to add": opening a workout in History
+						// asks each time, and changed nothing
+						if (answer !== null) landed?.();
+					},
 					() => void writes++
 				);
 				return result;

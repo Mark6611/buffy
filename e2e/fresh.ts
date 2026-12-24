@@ -9,7 +9,8 @@ export async function freshHome(page: Page) {
 	// clear any in-progress workout so the layout doesn't auto-resume into /workout
 	await page.evaluate(() => localStorage.removeItem('buffy:activeWorkout'));
 	await page.reload();
-	await expect(page.getByRole('button', { name: /Quick log a workout/ })).toBeVisible();
+	// (the same 20s as below: with four workers on a busy Mac a complete Home has come after 5)
+	await expect(page.getByRole('button', { name: /Quick log a workout/ })).toBeVisible({ timeout: 20000 });
 	// …and wait for real DATA, not just the static shell. The catalog and default
 	// templates seed into IndexedDB on first load and the home list fills from an
 	// async onMount, so the Quick-log button paints well before any template exists.

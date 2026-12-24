@@ -8,7 +8,6 @@
 	import { cardioSplit500Sec } from '$lib/compute';
 	import Button from '$lib/components/Button.svelte';
 	import { platesPerSide, formatPerSide } from '$lib/plates';
-	import { autoBackup } from '$lib/data';
 	import { captureSessionIntensity } from '$lib/sessionIntensity';
 	import { syncWidget } from '$lib/widgetSync';
 	import { getRepository } from '$lib/db';
@@ -380,7 +379,6 @@
 			const { id, rests } = res;
 			savedId = id;
 			savedSession = res.session;
-			void autoBackup(); // native: snapshot all data to Documents after a logged workout
 			void refreshWidget();
 			if (!settings.loaded) await settings.load(); // e.g. quick-log never loads settings itself
 			const repo = getRepository();

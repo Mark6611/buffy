@@ -440,12 +440,6 @@ export async function consumeWorkoutLiveEvents(): Promise<WorkoutLiveEvent[]> {
 	}
 }
 
-// ───────────────────────────────────────────────── automatic backup
-/**
- * Write an automatic backup to the app's Documents (native only). Documents is
- * included in the device's iCloud backup and — with UIFileSharingEnabled — is
- * visible in the Files app, so data survives device loss/restore. No entitlement.
- */
 // ───────────────────────────────────────────────────────── home-screen widget
 interface WidgetDataBridge {
 	write(snapshot: {
@@ -559,20 +553,41 @@ export async function readWorkoutHeartRate(
 	}
 }
 
-export async function writeAutoBackup(content: string): Promise<boolean> {
-	if (!isNative) return false;
-	try {
-		const { Filesystem, Directory, Encoding } = await import('@capacitor/filesystem');
-		await Filesystem.writeFile({
-			path: 'buffy-auto-backup.json',
-			data: content,
-			directory: Directory.Documents,
-			encoding: Encoding.UTF8
-		});
-		return true;
-	} catch {
-		return false;
-	}
+// ───────────────────────────────────────────────── the app's own files (native only)
+// Documents is in the phone's own iCloud Backup and shows in the Files app, so what is here
+// survives a lost web-view database. It goes when the app is deleted. No entitlement.
+// These throw: whoever calls them says what a failure means.
+const files = () => import('@capacitor/filesystem');
+
+export async function listDocuments(): Promise<{ name: string; type?: string; mtime?: number }[]> {
+	const { Filesystem, Directory } = await files();
+	return (await Filesystem.readdir({ path: '', directory: Directory.Documents })).files;
+}
+
+export async function readDocument(name: string): Promise<string> {
+	const { Filesystem, Directory, Encoding } = await files();
+	const { data } = await Filesystem.readFile({ path: name, directory: Directory.Documents, encoding: Encoding.UTF8 });
+	return typeof data === 'string' ? data : data.text();
+}
+
+/** The plugin writes a file in place, so one cut short by iOS is half a file under a good
+ *  name. Written elsewhere first and moved in, an automatic backup is always whole. (An export
+ *  is written in place, by saveTextFile: Share needs the address that writing it gives.) */
+export async function writeDocument(name: string, content: string): Promise<void> {
+	const { Filesystem, Directory, Encoding } = await files();
+	const temporary = 'buffy-writing.tmp';
+	await Filesystem.writeFile({ path: temporary, data: content, directory: Directory.Cache, encoding: Encoding.UTF8 });
+	await Filesystem.rename({ from: temporary, to: name, directory: Directory.Cache, toDirectory: Directory.Documents });
+}
+
+export async function renameDocument(from: string, to: string): Promise<void> {
+	const { Filesystem, Directory } = await files();
+	await Filesystem.rename({ from, to, directory: Directory.Documents, toDirectory: Directory.Documents });
+}
+
+export async function deleteDocument(name: string): Promise<void> {
+	const { Filesystem, Directory } = await files();
+	await Filesystem.deleteFile({ path: name, directory: Directory.Documents });
 }
 
 // ───────────────────────────────────────────────────────────── iCloud sync

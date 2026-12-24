@@ -23,6 +23,8 @@
 	import { syncWidget } from '$lib/widgetSync';
 	import { templateStats } from '$lib/templateStats';
 	import { isNative } from '$lib/native';
+	import { autoFileInline, backupToOffer, type AutoFile } from '$lib/backupFiles';
+	import { backup as backups, listBackups } from '$lib/stores/backup.svelte';
 	import { whoopCard, WIDEST_KPIS } from '$lib/whoopCard';
 	import { recovery } from '$lib/stores/recovery.svelte';
 	import { today } from '$lib/stores/today.svelte';
@@ -44,6 +46,11 @@
 	let sessions = $state<WorkoutSession[]>(fresh?.sessions ?? []);
 	let byId = $state<Map<string, Exercise>>(new Map((fresh?.exercises ?? []).map((e) => [e.id, e])));
 	let loaded = $state(fresh !== null);
+	/** "Not now" is about that file: should a later log be lost, its backup is offered. */
+	const OFFER_KEY = 'buffy:backupOfferDismissed'; // above its first use, in the next line
+	/** The log is empty, and there is a backup of a full one on this phone. Worked out from
+	 *  the store on a return visit too: the files may have been listed since the last one. */
+	let offer = $state<AutoFile | null>(fresh ? backupToOffer(backups.files ?? [], fresh.sessions.length, dismissedOffer()) : null);
 	// storage could not be read and there is nothing earlier to show: say so, with a
 	// retry, instead of skeletons for ever
 	let loadFailed = $state(false);
@@ -54,8 +61,10 @@
 			await ensureSeeded();
 			const repo = getRepository();
 			const writes = writeCount();
-			const [t, ex, s] = await Promise.all([repo.listTemplates(), repo.listExercises(), repo.listSessions(), whoopKnown()]);
+			const [t, ex, s] = await Promise.all([repo.listTemplates(), repo.listExercises(), repo.listSessions(), whoopKnown(), backupsKnown()]);
 			cache = { templates: t, sessions: s, exercises: ex, writes };
+			// only before the first paint: on a return visit it would push Start down
+			if (!loaded) offer = backupToOffer(backups.files ?? [], s.length, dismissedOffer());
 			templates = t;
 			sessions = s;
 			byId = new Map(ex.map((e) => [e.id, e]));
@@ -78,6 +87,32 @@
 	function whoopKnown(): Promise<void> | undefined {
 		if (whoop.hydrated) return undefined; // always, on the web and on a return visit
 		return Promise.race([whoop.ready, new Promise<void>((resolve) => setTimeout(resolve, WHOOP_WAIT_MS))]);
+	}
+
+	// So does the offer of a backup, above them as well. Only the first visit looks: after
+	// that the store has the list. Too late is not now: it is there on the next visit.
+	function backupsKnown(): Promise<unknown> | undefined {
+		if (!isNative) return undefined;
+		if (backups.files !== null) return undefined;
+		return Promise.race([listBackups().catch(() => null), new Promise<void>((resolve) => setTimeout(resolve, WHOOP_WAIT_MS))]);
+	}
+	function dismissedOffer(): string | null {
+		try {
+			return localStorage.getItem(OFFER_KEY);
+		} catch {
+			return null;
+		}
+	}
+	function dismissOffer() {
+		if (!offer) return;
+		titleEl?.focus({ preventScroll: true }); // the button is about to go
+		homeNote = 'Dismissed. Your backups are in Settings, under Backup & restore.';
+		try {
+			localStorage.setItem(OFFER_KEY, offer.name);
+		} catch {
+			/* offered again next time */
+		}
+		offer = null;
 	}
 
 	// Today's readings, on arriving and again when the day turns with Home on screen:
@@ -179,15 +214,15 @@
 	const oneCell = 'display:grid;grid-template-columns:minmax(0,1fr)';
 
 	/** what a tap on the card did, for VoiceOver: the card changes without a sound */
-	let whoopNote = $state('');
+	let homeNote = $state('');
 	async function whoopTap() {
 		if (card?.kind !== 'failed') {
 			goto('/settings');
 			return;
 		}
-		whoopNote = '';
+		homeNote = '';
 		await recovery.refresh(true); // reads Whoop, and the readiness chip follows it
-		whoopNote = cardNews();
+		homeNote = cardNews();
 	}
 	function cardNews(): string {
 		if (!card) return '';
@@ -197,7 +232,7 @@
 	let titleEl = $state<HTMLElement>();
 	function dismissWhoop() {
 		titleEl?.focus({ preventScroll: true }); // the button is about to go, and the card with it
-		whoopNote = 'Dismissed. You can connect Whoop again in Settings.';
+		homeNote = 'Dismissed. You can connect Whoop again in Settings.';
 		void whoop.dismissDropped();
 	}
 </script>
@@ -292,7 +327,7 @@
 				{/if}
 			</div>
 		{/if}
-		<span class="sr-only" role="status">{whoopNote}</span>
+		<span class="sr-only" role="status">{homeNote}</span>
 
 		<!-- Leaving /workout now MINIMISES rather than discards, so home has to carry
 		     the session: without this bar a workout left running is invisible and
@@ -370,6 +405,17 @@
 					</div>
 					<span class="chip" style="font-size:calc(var(--dt-base)*11/17)">Trends<Icon name="chevR" size={13} /></span>
 				</button>
+			</div>
+		{:else if offer && !workout.active}
+			<div class="pad" style="margin-bottom:18px">
+				<div class="card card-pad" data-backup-offer>
+					<div style="font-size:calc(var(--dt-base)*15/17);font-weight:600">Your log is empty</div>
+					<div class="txt-sm" style="margin-top:3px">A backup with {autoFileInline(offer, today.date)} is on this phone.</div>
+					<div style="display:flex;flex-wrap:wrap;gap:9px;margin-top:12px">
+						<Button size="medium" style="flex:1 1 40%" onclick={() => goto('/trends/backup')}>See backups</Button>
+						<Button size="medium" variant="bordered" style="flex:1 1 40%" onclick={dismissOffer}>Not now</Button>
+					</div>
+				</div>
 			</div>
 		{/if}
 

@@ -5,6 +5,7 @@ const nativeMocks = vi.hoisted(() => ({
 	writeFile: vi.fn(),
 	readdir: vi.fn(),
 	deleteFile: vi.fn(),
+	rename: vi.fn(),
 	share: vi.fn()
 }));
 
@@ -13,7 +14,7 @@ vi.mock('@capacitor/core', () => ({
 	registerPlugin: () => ({})
 }));
 vi.mock('@capacitor/filesystem', () => ({
-	Filesystem: { writeFile: nativeMocks.writeFile, readdir: nativeMocks.readdir, deleteFile: nativeMocks.deleteFile },
+	Filesystem: { writeFile: nativeMocks.writeFile, readdir: nativeMocks.readdir, deleteFile: nativeMocks.deleteFile, rename: nativeMocks.rename },
 	Directory: { Documents: 'DOCUMENTS', Cache: 'CACHE' },
 	Encoding: { UTF8: 'utf8' }
 }));
@@ -26,6 +27,7 @@ beforeEach(() => {
 	nativeMocks.share.mockReset().mockResolvedValue({ activityType: '' });
 	nativeMocks.readdir.mockReset().mockResolvedValue({ files: [] });
 	nativeMocks.deleteFile.mockReset().mockResolvedValue(undefined);
+	nativeMocks.rename.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -174,3 +176,19 @@ describe('parseLiveEvents', () => {
 	});
 });
 
+describe('writeDocument', () => {
+	it('writes aside and moves the whole file into Documents', async () => {
+		const { writeDocument } = await import('$lib/native');
+		await writeDocument('buffy-auto-2026-12-24-3-workouts.json', '{}');
+		expect(nativeMocks.writeFile).toHaveBeenCalledWith({ path: 'buffy-writing.tmp', data: '{}', directory: 'CACHE', encoding: 'utf8' });
+		// toDirectory must be named: without it the file stays in the cache, which iOS empties
+		expect(nativeMocks.rename).toHaveBeenCalledWith({ from: 'buffy-writing.tmp', to: 'buffy-auto-2026-12-24-3-workouts.json', directory: 'CACHE', toDirectory: 'DOCUMENTS' });
+	});
+
+	it('leaves Documents alone when the writing fails, and says so', async () => {
+		nativeMocks.writeFile.mockRejectedValue(new Error('Disk full'));
+		const { writeDocument } = await import('$lib/native');
+		await expect(writeDocument('a.json', '{}')).rejects.toThrow('Disk full');
+		expect(nativeMocks.rename).not.toHaveBeenCalled();
+	});
+});

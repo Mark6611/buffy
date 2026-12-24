@@ -1,0 +1,470 @@
+{
+ "app": "buffy",
+ "version": 1,
+ "exportedAt": "2026-11-16T09:00:00.000Z",
+ "exercises": [
+  {
+   "id": "leg-press",
+   "name": "Leg press",
+   "equipment": "machine",
+   "primaryMuscles": [
+    "Quads"
+   ],
+   "secondaryMuscles": [],
+   "trackingType": "weight_reps",
+   "loadType": "total",
+   "defaultTargetReps": 10,
+   "weightStep": 5,
+   "defaultRestSec": 120,
+   "updatedAt": "2000-01-01T00:00:00.000Z"
+  },
+  {
+   "id": "plank",
+   "name": "Plank",
+   "equipment": "bodyweight",
+   "primaryMuscles": [
+    "Abs"
+   ],
+   "secondaryMuscles": [],
+   "trackingType": "time_hold",
+   "loadType": "bodyweight",
+   "defaultRestSec": 60,
+   "updatedAt": "2000-01-01T00:00:00.000Z"
+  },
+  {
+   "id": "pullups",
+   "name": "Pull-ups",
+   "equipment": "bodyweight",
+   "primaryMuscles": [
+    "Lats"
+   ],
+   "secondaryMuscles": [],
+   "trackingType": "weight_reps",
+   "loadType": "bodyweight",
+   "defaultTargetReps": 10,
+   "defaultRestSec": 90,
+   "updatedAt": "2000-01-01T00:00:00.000Z"
+  },
+  {
+   "id": "fly-high",
+   "name": "Cable Fly High",
+   "equipment": "cable",
+   "primaryMuscles": [
+    "Chest"
+   ],
+   "secondaryMuscles": [],
+   "trackingType": "weight_reps",
+   "loadType": "per_side",
+   "unilateral": true,
+   "defaultTargetReps": 12,
+   "weightStep": 1,
+   "defaultRestSec": 60,
+   "setupNote": "Fly High 16/18",
+   "updatedAt": "2000-01-01T00:00:00.000Z"
+  },
+  {
+   "id": "fly-low",
+   "name": "Cable Fly Low",
+   "equipment": "cable",
+   "primaryMuscles": [
+    "Chest"
+   ],
+   "secondaryMuscles": [],
+   "trackingType": "weight_reps",
+   "loadType": "per_side",
+   "unilateral": true,
+   "defaultTargetReps": 11,
+   "weightStep": 1,
+   "defaultRestSec": 60,
+   "setupNote": "Low Fly 4",
+   "updatedAt": "2000-01-01T00:00:00.000Z"
+  },
+  {
+   "id": "treadmill",
+   "name": "Treadmill",
+   "equipment": "cardio",
+   "primaryMuscles": [
+    "Cardio"
+   ],
+   "secondaryMuscles": [],
+   "trackingType": "cardio",
+   "loadType": "total",
+   "defaultRestSec": 0,
+   "updatedAt": "2000-01-01T00:00:00.000Z"
+  },
+  {
+   "id": "rower",
+   "name": "Rowing Machine",
+   "equipment": "cardio",
+   "primaryMuscles": [
+    "Lats"
+   ],
+   "secondaryMuscles": [],
+   "trackingType": "cardio",
+   "loadType": "total",
+   "cardioMetric": "distance",
+   "defaultRestSec": 60,
+   "updatedAt": "2000-01-01T00:00:00.000Z"
+  },
+  {
+   "id": "c-hip-thrust",
+   "name": "Hip Thrust Machine",
+   "equipment": "machine",
+   "primaryMuscles": [
+    "Glutes"
+   ],
+   "secondaryMuscles": [],
+   "trackingType": "weight_reps",
+   "loadType": "total",
+   "defaultTargetReps": 10,
+   "defaultRestSec": 90,
+   "setupNote": "Seat 3, pad low",
+   "updatedAt": "2026-10-02T10:00:00.000Z"
+  }
+ ],
+ "templates": [
+  {
+   "id": "t-pull",
+   "name": "Pull Day",
+   "exercises": [
+    {
+     "exerciseId": "pullups",
+     "groupId": null,
+     "plannedSets": [
+      {
+       "targetReps": 8,
+       "targetRestSec": 90
+      },
+      {
+       "targetReps": 8,
+       "targetRestSec": 90
+      },
+      {
+       "targetReps": 8,
+       "targetRestSec": 90
+      }
+     ]
+    },
+    {
+     "exerciseId": "rower",
+     "groupId": null,
+     "plannedSets": [
+      {
+       "targetTimeSec": 480,
+       "targetDistanceMeters": 2000,
+       "targetRestSec": 60
+      }
+     ]
+    }
+   ],
+   "groups": [],
+   "createdAt": "2026-09-01T09:00:00.000Z",
+   "updatedAt": "2026-11-10T09:00:00.000Z"
+  },
+  {
+   "id": "legs",
+   "name": "Legs",
+   "exercises": [
+    {
+     "exerciseId": "leg-press",
+     "groupId": null,
+     "plannedSets": [
+      {
+       "targetReps": 10,
+       "targetWeight": 185,
+       "targetRestSec": 150
+      },
+      {
+       "targetReps": 10,
+       "targetWeight": 185,
+       "targetRestSec": 150
+      },
+      {
+       "targetReps": 10,
+       "targetWeight": 185,
+       "targetRestSec": 150
+      }
+     ]
+    },
+    {
+     "exerciseId": "c-hip-thrust",
+     "groupId": null,
+     "setupNote": "Seat 4",
+     "plannedSets": [
+      {
+       "targetReps": 10,
+       "targetWeight": 90,
+       "targetRestSec": 90
+      },
+      {
+       "targetReps": 10,
+       "targetWeight": 90,
+       "targetRestSec": 90
+      },
+      {
+       "targetReps": 10,
+       "targetWeight": 90,
+       "targetRestSec": 90
+      }
+     ]
+    }
+   ],
+   "groups": [],
+   "createdAt": "2026-07-01T09:00:00.000Z",
+   "updatedAt": "2026-11-10T08:00:00.000Z",
+   "notes": "Slow on the way down"
+  },
+  {
+   "id": "t-flies",
+   "name": "Flies",
+   "exercises": [
+    {
+     "exerciseId": "fly-high",
+     "groupId": "g1",
+     "setupNote": "Fly High 16/18",
+     "plannedSets": [
+      {
+       "targetReps": 12,
+       "targetWeight": 13.75,
+       "targetRestSec": 60
+      },
+      {
+       "targetReps": 12,
+       "targetWeight": 13.75,
+       "targetRestSec": 60
+      }
+     ]
+    },
+    {
+     "exerciseId": "fly-low",
+     "groupId": "g1",
+     "plannedSets": [
+      {
+       "targetReps": 11,
+       "targetWeight": 6.25,
+       "targetRestSec": 60
+      },
+      {
+       "targetReps": 11,
+       "targetWeight": 6.25,
+       "targetRestSec": 60
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "id": "g1",
+     "restSec": 60
+    }
+   ],
+   "createdAt": "2026-08-01T09:00:00.000Z",
+   "updatedAt": "2026-11-01T09:00:00.000Z"
+  }
+ ],
+ "sessions": [
+  {
+   "id": "s-3",
+   "startedAt": "2026-11-12T17:30:00.000Z",
+   "endedAt": "2026-11-12T18:20:00.000Z",
+   "sourceTemplateId": "legs",
+   "title": "Legs",
+   "note": "Knee felt fine",
+   "exercises": [
+    {
+     "exerciseId": "leg-press",
+     "groupId": null,
+     "sets": [
+      {
+       "index": 0,
+       "completed": true,
+       "weight": 185,
+       "reps": 10,
+       "rpe": 8,
+       "restTakenSec": 148
+      },
+      {
+       "index": 1,
+       "completed": false,
+       "weight": 185,
+       "reps": 10
+      }
+     ]
+    },
+    {
+     "exerciseId": "plank",
+     "groupId": null,
+     "sets": [
+      {
+       "index": 0,
+       "completed": true,
+       "durationSec": 45
+      },
+      {
+       "index": 1,
+       "completed": true,
+       "durationSec": 40
+      }
+     ]
+    }
+   ],
+   "intensity": {
+    "score": 62,
+    "band": "moderate",
+    "avgHr": 128,
+    "peakHr": 161,
+    "zones": {
+     "z1": 0.2,
+     "z2": 0.3,
+     "z3": 0.3,
+     "z4": 0.15,
+     "z5": 0.05
+    }
+   },
+   "whoop": {
+    "strain": 9.4,
+    "avgHr": 128,
+    "maxHr": 161,
+    "kilojoule": 1450,
+    "durationSec": 3000
+   },
+   "calories": {
+    "kcal": 346,
+    "method": "whoop"
+   },
+   "updatedAt": "2026-11-12T18:21:07.000Z"
+  },
+  {
+   "id": "s-2",
+   "startedAt": "2026-11-10T09:00:00.000Z",
+   "endedAt": "2026-11-10T09:40:00.000Z",
+   "sourceTemplateId": null,
+   "title": "Quick log",
+   "exercises": [
+    {
+     "exerciseId": "treadmill",
+     "groupId": null,
+     "sets": [
+      {
+       "index": 0,
+       "completed": true,
+       "timeSec": 600,
+       "incline": 4,
+       "speed": 6.5
+      }
+     ]
+    },
+    {
+     "exerciseId": "rower",
+     "groupId": null,
+     "sets": [
+      {
+       "index": 0,
+       "completed": true,
+       "timeSec": 470,
+       "distanceMeters": 2000
+      }
+     ]
+    },
+    {
+     "exerciseId": "pullups",
+     "groupId": null,
+     "sets": [
+      {
+       "index": 0,
+       "completed": true,
+       "reps": 9
+      },
+      {
+       "index": 1,
+       "completed": true,
+       "reps": 8
+      }
+     ]
+    }
+   ],
+   "updatedAt": "2026-11-10T09:41:00.000Z"
+  },
+  {
+   "id": "s-1",
+   "startedAt": "2026-11-18T17:00:00.000Z",
+   "endedAt": "2026-11-18T17:45:00.000Z",
+   "sourceTemplateId": "t-flies",
+   "title": "Flies",
+   "exercises": [
+    {
+     "exerciseId": "fly-high",
+     "groupId": "g1",
+     "setupNote": "Fly High 16/18",
+     "sets": [
+      {
+       "index": 0,
+       "completed": true,
+       "weight": 13.75,
+       "reps": 12,
+       "perSide": true
+      },
+      {
+       "index": 1,
+       "completed": true,
+       "weight": 13.75,
+       "reps": 12,
+       "perSide": true
+      }
+     ]
+    },
+    {
+     "exerciseId": "fly-low",
+     "groupId": "g1",
+     "sets": [
+      {
+       "index": 0,
+       "completed": true,
+       "weight": 6.25,
+       "reps": 11,
+       "perSide": true
+      },
+      {
+       "index": 1,
+       "completed": true,
+       "weight": 6.25,
+       "reps": 10,
+       "perSide": true
+      }
+     ]
+    }
+   ],
+   "calories": {
+    "kcal": 210,
+    "method": "met"
+   },
+   "updatedAt": "2026-11-18T17:46:00.000Z"
+  }
+ ],
+ "settings": {
+  "defaultRestSec": 75,
+  "autoProgression": true,
+  "increments": {
+   "barbell": 1.25,
+   "dumbbellPerSide": 2,
+   "machinePin": 7
+  },
+  "hapticAtRestEnd": true,
+  "trackRpe": true,
+  "writeToHealth": false,
+  "readRecoveryFromHealth": false,
+  "cloudSyncEnabled": false
+ },
+ "bodyweights": [
+  {
+   "id": "w-1",
+   "at": "2026-11-01T06:30:00.000Z",
+   "kg": 74.2
+  },
+  {
+   "id": "w-2",
+   "at": "2026-11-10T06:30:00.000Z",
+   "kg": 73.6
+  }
+ ]
+}

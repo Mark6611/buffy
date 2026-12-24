@@ -10,12 +10,13 @@ import type {
   BodyWeightEntry,
 } from "$lib/types";
 import type { Repository, SaveSessionEditResult } from "./repository";
-import { DEFAULT_SETTINGS } from "./seed";
+import { DEFAULT_SETTINGS, starterExercises } from "./seed";
 import { stripSessionHealth, preserveLocalHealth } from "$lib/healthPrivacy";
 import { sessionEditFingerprint } from "$lib/sessionEdit";
 import { gymKey, normalizeGym } from "$lib/gyms";
 import { workSets } from "$lib/setKind";
 import { shouldBeRepsOnly } from "$lib/customExercise";
+import { planRestore, type RestoreFile, type RestoreMode, type RestoreResult } from "$lib/restore";
 
 type SettingsRow = Settings & { id: string };
 const SETTINGS_KEY = "singleton";
@@ -29,6 +30,16 @@ function loadedInProgress(): ID[] {
     return list.filter((le) => le.sets?.some((x) => (x.weight ?? 0) > 0)).map((le) => le.exerciseId);
   } catch {
     return [];
+  }
+}
+
+/** Has this phone ever synced with iCloud (cloudSync.ts LAST_CLOUD_SYNC_KEY)? Switching
+ *  sync off does not empty iCloud, and the Replace sheet tells you to switch it off. */
+function hasSynced(): boolean {
+  try {
+    return localStorage.getItem("buffy:lastCloudSync") !== null;
+  } catch {
+    return false;
   }
 }
 
@@ -366,12 +377,44 @@ export class DexieRepository implements Repository {
     await this.db.settings.put({ ...s, id: SETTINGS_KEY });
   }
 
-  async clearAll() {
-    await Promise.all([
-      this.db.exercises.clear(),
-      this.db.templates.clear(),
-      this.db.sessions.clear(),
-    ]);
+  // --- restore ---
+  // Read, decide and write in ONE transaction: closed or failing half-way, the tables are
+  // as they were. So nothing in here may wait for anything but the database (Safari commits
+  // a transaction that is left idle), and what to write is decided by a pure function.
+  async restore(file: RestoreFile, mode: RestoreMode): Promise<RestoreResult> {
+    const { exercises, templates, sessions, bodyweights, settings } = this.db;
+    return this.db.transaction("rw", [exercises, templates, sessions, bodyweights, settings], async () => {
+      const [ex, tp, se, bw, device] = await Promise.all([
+        exercises.toArray(),
+        templates.toArray(),
+        sessions.toArray(),
+        bodyweights.toArray(),
+        this.getSettings(),
+      ]);
+      const plan = planRestore(
+        { exercises: ex, templates: tp, sessions: se, bodyweights: bw, settings: device },
+        file,
+        {
+          mode,
+          restamp: device.cloudSyncEnabled ? true : hasSynced(),
+          nowMs: Date.now(),
+          loadedInProgress: loadedInProgress(),
+          starters: starterExercises(),
+        }
+      );
+      if (mode === "replace") {
+        await Promise.all([exercises.clear(), templates.clear(), sessions.clear()]);
+        // A file from before body weight was in it says nothing about it. That is not
+        // "you have none": the series stays.
+        if (file.bodyweights !== undefined) await bodyweights.clear();
+      }
+      await exercises.bulkPut(plan.exercises);
+      await templates.bulkPut(plan.templates);
+      await sessions.bulkPut(plan.sessions);
+      await bodyweights.bulkPut(plan.bodyweights);
+      if (plan.settings) await settings.put({ ...plan.settings, id: SETTINGS_KEY });
+      return plan.result;
+    });
   }
 
   // --- iCloud sync only — see the interface doc for why these skip the timestamp

@@ -14,6 +14,7 @@ import type {
   ID,
   BodyWeightEntry,
 } from "$lib/types";
+import type { RestoreFile, RestoreMode, RestoreResult } from "$lib/restore";
 
 export type SaveSessionEditResult =
   | { status: "saved"; session: WorkoutSession }
@@ -102,8 +103,13 @@ export interface Repository {
   getSettings(): Promise<Settings>;
   saveSettings(s: Settings): Promise<void>;
 
-  /** wipe all exercises, templates and sessions (used by restore → replace) */
-  clearAll(): Promise<void>;
+  /**
+   * Restore a backup file, completely or not at all. 'merge' keeps the newer copy of every
+   * record; 'replace' empties the phone first. Either way records keep the file's own
+   * dates, not "now" — except a replace on a phone that syncs, or has, which must win there
+   * ($lib/restore).
+   */
+  restore(file: RestoreFile, mode: RestoreMode): Promise<RestoreResult>;
 
   // --- iCloud sync only ---
   // Sync needs the raw truth including tombstones: a tombstoned record must still

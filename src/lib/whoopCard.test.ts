@@ -350,6 +350,25 @@ describe('a connection that ends', () => {
 		expect(cardOf(whoop)).toBeNull();
 	});
 
+	it.each([
+		['is busy (429)', async () => ({ ok: false, status: 429 })],
+		['has a fault (500)', async () => ({ ok: false, status: 500 })],
+		['is down (503)', async () => ({ ok: false, status: 503 })],
+		['has moved (404)', async () => ({ ok: false, status: 404 })],
+		['cannot be reached', async () => Promise.reject(new TypeError('Load failed'))],
+		['answers without tokens', async () => ({ ok: true, status: 200, json: async () => ({}) })],
+		['answers with a page', async () => ({ ok: true, status: 200, json: async () => JSON.parse('<html>') })]
+	])('never by Buffy itself: when the exchange %s, the connection is kept', async (_, answer) => {
+		const before = h.prefs.get(TOKENS);
+		h.http = () => ({ status: 401 });
+		vi.stubGlobal('fetch', answer);
+		const { whoop } = await launch();
+		await expect(whoop.refreshToday()).resolves.toBeNull();
+		expect(whoop.connected).toBe(true);
+		expect(h.prefs.get(TOKENS)).toBe(before);
+		expect(cardOf(whoop)?.kind).toBe('failed'); // "Tap to try again", not "disconnected"
+	});
+
 	it('in the middle of a read: what had been read is not shown', async () => {
 		vi.stubGlobal('fetch', async () => ({ ok: false, status: 400 }));
 		const { whoop } = await launch();

@@ -397,6 +397,11 @@ export function isDemoSessionId(id: ID): boolean {
 // updatedAt); on the empty DB the seed runs against, those always write.
 const SEED_EPOCH = "2000-01-01T00:00:00.000Z";
 
+/** The exercises Buffy comes with, dated as the seed dates them. */
+export function starterExercises(): Exercise[] {
+  return EXERCISES.map((e) => ({ ...e, updatedAt: SEED_EPOCH }));
+}
+
 /** Marks a seed that ran to COMPLETION. The old guard — "are there any exercises?"
  *  — was true as soon as the first of the write phases finished, so a reload or
  *  app kill mid-seed left the catalog populated but the templates permanently
@@ -420,8 +425,7 @@ export async function seedDatabase(repo: Repository): Promise<void> {
   // re-run fills in whatever is missing while never resurrecting a template the
   // user deleted (its tombstone is newer) and never clobbering an edit.
 
-  for (const e of EXERCISES)
-    await repo.applySyncedExercise({ ...e, updatedAt: SEED_EPOCH });
+  for (const e of starterExercises()) await repo.applySyncedExercise(e);
 
   const iso = new Date().toISOString();
   for (const t of buildTemplates(iso))

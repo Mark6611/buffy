@@ -31,6 +31,7 @@
 	import { recovery } from '$lib/stores/recovery.svelte';
 	import { whoop } from '$lib/stores/whoop.svelte';
 	import { runCloudSync } from '$lib/cloudSync';
+	import { watchBackups } from '$lib/stores/backup.svelte';
 	import { cancelRestore, entryKey, restoreScroll, saveScroll } from '$lib/scrollMemory';
 	import { landsOnHomeCold } from '$lib/coldResume';
 	import ConfirmSheet from '$lib/components/ConfirmSheet.svelte';
@@ -128,6 +129,7 @@
 		// progress" bar to get back.
 		workout.restore();
 
+		const stopBackups = watchBackups();
 		void maybeCloudSync();
 		void recovery.refresh();
 		// Whoop OAuth lands back here via the buffy:// scheme (relayed by the
@@ -173,6 +175,7 @@
 		keyboardInset();
 		return () => {
 			stopRail();
+			stopBackups();
 			document.removeEventListener('visibilitychange', onVisible);
 			document.removeEventListener('click', onTap);
 			vv?.removeEventListener('resize', keyboardInset);

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { backup } from '$lib/stores/backup.svelte';
 	import { settings } from '$lib/stores/settings.svelte';
 	import { mmss, parsePadTime } from '$lib/format';
 	import { selectAll } from '$lib/selectAll';
@@ -624,7 +625,7 @@
 					<!-- the only way in to RESTORE: a new or reinstalled install has no workouts,
 					     and Trends only showed its Backup card from three sessions on -->
 					<a class="row" href="/trends/backup" style="justify-content:space-between;width:100%;text-decoration:none;color:inherit">
-						<div><div style="font-weight:500">Backup &amp; restore</div><div class="txt-sm">export, or restore from a backup file</div></div>
+						<div><div style="font-weight:500">Backup &amp; restore</div><div class="txt-sm" style={backup.status?.warn ? 'color:var(--warn)' : ''}>{backup.status?.text ?? 'export, or restore from a backup file'}</div></div>
 						<Icon name="chevR" size={16} color="var(--ink-3)" />
 					</a>
 					{#if sampleCount > 0}

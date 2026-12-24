@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs';
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { freshHome, settled } from './fresh';
+import { patientHome, Phone, type WhoopAnswer } from './phone';
 
 // Home is right when you open it. iOS keeps the app in memory for days with its timers
 // frozen, so Home opened in the morning on yesterday's date, week and "Last trained today";
@@ -81,116 +81,7 @@ test.describe('the day turns while the app stays open', () => {
 	});
 });
 
-// ── The iPhone's side, played by the test ───────────────────────────────────────────────
-//
-// Whoop exists only in the app, so the page is made to believe it is in it. Capacitor takes
-// a page for iOS when `window.webkit.messageHandlers.bridge` is there before its code runs;
-// what the shell does next is done here in the same order (JSExport.swift): the Capacitor
-// global, the list of native plugins, then Capacitor's OWN native-bridge.js, from
-// node_modules. Calls arrive as messages and are answered through Capacitor.fromNative. A
-// plugin that is not in the list rejects as "not implemented", which lib/native.ts takes as
-// it takes any failure.
-
-const NATIVE_BRIDGE = readFileSync('node_modules/@capacitor/ios/Capacitor/Capacitor/assets/native-bridge.js', 'utf8');
-
-interface NativeCall {
-	type?: string;
-	callbackId: string;
-	pluginId: string;
-	methodName: string;
-	options: { key?: string; value?: string; url?: string };
-}
-interface WhoopAnswer {
-	status: number;
-	data?: unknown;
-}
-
-/** Runs in the page, before anything else. Self-contained: it is sent as text. */
-function becomeAnApp() {
-	const w = window as unknown as Record<string, any>;
-	Object.defineProperty(window, 'webkit', {
-		configurable: true,
-		value: {
-			messageHandlers: {
-				bridge: {
-					postMessage(call: { type?: string; callbackId: string; pluginId: string; methodName: string }) {
-						if (call.pluginId === 'Console') return; // the bridge copies every console line
-						const { callbackId, pluginId, methodName } = call;
-						void w.__native(call).then((data: unknown) => {
-							// null: a listener, on which nothing ever happens
-							if (data !== null) w.Capacitor.fromNative({ callbackId, pluginId, methodName, success: true, data });
-						});
-					}
-				}
-			}
-		}
-	});
-	// asked while it starts: should it take over cookies, and fetch? (capacitor.config: no)
-	w.prompt = () => 'false';
-	const promise = (...names: string[]) => names.map((name) => ({ name, rtype: 'promise' }));
-	const listener = [{ name: 'addListener' }, { name: 'removeListener' }];
-	w.Capacitor = {
-		DEBUG: false,
-		isLoggingEnabled: false,
-		Plugins: {},
-		PluginHeaders: [
-			{ name: 'Preferences', methods: promise('get', 'set', 'remove') },
-			{ name: 'CapacitorHttp', methods: promise('get', 'delete') },
-			{ name: 'App', methods: listener }
-		]
-	};
-	w.WEBVIEW_SERVER_URL = location.origin;
-	// Buffy's own server, which holds the Whoop secret: never the real one from a test
-	const realFetch = window.fetch.bind(window);
-	window.fetch = async (input, init) => {
-		const url = input instanceof Request ? input.url : String(input);
-		if (!url.startsWith('https://')) return realFetch(input, init);
-		return new Response('{}', { status: await w.__server(url) });
-	};
-	// Was Start ever on screen in a frame in which the card was not?
-	w.__bareFrames = 0;
-	const look = () => {
-		if (document.querySelector('.tpl-start') && !document.querySelector('[data-whoop]')) w.__bareFrames++;
-		requestAnimationFrame(look);
-	};
-	requestAnimationFrame(look);
-}
-
-/** The phone and Whoop's servers, as the test wants them. Kept across reloads. */
-class Phone {
-	prefs = new Map<string, string>();
-	/** how long a native read of the stored connection takes */
-	prefsDelayMs = 0;
-	/** Whoop's answer to a path; a promise keeps the app waiting for it */
-	whoop: (path: string) => WhoopAnswer | Promise<WhoopAnswer> = () => ({ status: 503 });
-
-	async plugIn(page: Page) {
-		await page.exposeFunction('__native', async ({ pluginId, methodName, options }: NativeCall) => {
-			switch (`${pluginId}.${methodName}`) {
-				case 'Preferences.get':
-					if (this.prefsDelayMs) await new Promise((r) => setTimeout(r, this.prefsDelayMs));
-					return { value: this.prefs.get(options.key!) ?? null };
-				case 'Preferences.set':
-					this.prefs.set(options.key!, options.value!);
-					return {};
-				case 'Preferences.remove':
-					this.prefs.delete(options.key!);
-					return {};
-				case 'CapacitorHttp.get':
-					return this.whoop(new URL(options.url!).pathname);
-			}
-			return null;
-		});
-		// the token exchange: Whoop has revoked everything it is asked about
-		await page.exposeFunction('__server', async () => 400);
-		await page.addInitScript({ content: `(${becomeAnApp.toString()})();\n${NATIVE_BRIDGE}` });
-	}
-
-	connect() {
-		this.prefs.set('buffy:whoopTokens', JSON.stringify({ accessToken: 'test', refreshToken: 'test', expiresAtMs: 9e15 }));
-	}
-}
-
+// ── Whoop, on the pretend phone (./phone) ───────────────────────────────────────────────
 /** Whoop with everything scored: 71%, strain 8.2, 7:12 of sleep. */
 function scored(path: string): WhoopAnswer {
 	if (path.endsWith('/v2/cycle')) {
@@ -251,12 +142,7 @@ test.describe('the Whoop card', () => {
 		const slow = held(scored);
 		phone.whoop = slow.whoop;
 		phone.prefsDelayMs = 100; // slower than the list's own reads: Home has to wait for it
-		// It waits 300 ms at most (WHOOP_WAIT_MS; the next test). A busy Mac alone can use
-		// that up, and then two frames without the card said nothing about the app.
-		await page.addInitScript(() => {
-			const real = window.setTimeout.bind(window);
-			window.setTimeout = ((f: () => void, ms?: number) => real(f, ms === 300 ? 20_000 : ms)) as typeof window.setTimeout;
-		});
+		await patientHome(page);
 		await relaunch(page);
 		await expect(card(page)).toHaveAttribute('data-whoop', 'loading');
 		await expect(card(page)).toContainText('—');

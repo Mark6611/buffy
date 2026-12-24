@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { backup } from '$lib/stores/backup.svelte';
 	import { goto } from '$app/navigation';
 	import { ensureSeeded, getRepository } from '$lib/db';
 	import {
@@ -240,7 +241,7 @@
 						<span class="stat-ic" style="width:40px;height:40px;background:var(--ink)"><Icon name="shield" size={20} color="#fff" /></span>
 						<div style="flex:1">
 							<div class="h-card" style="font-size:calc(var(--dt-base)*15/17)">Backup &amp; restore</div>
-							<div class="txt-sm" style="margin-top:1px">On-device only · keep your data safe</div>
+							<div class="txt-sm" style="margin-top:1px;{backup.status?.warn ? 'color:var(--warn)' : ''}">{backup.status?.text ?? 'On-device only · keep your data safe'}</div>
 						</div>
 						<Icon name="chevR" size={18} color="var(--ink-3)" />
 					</button>

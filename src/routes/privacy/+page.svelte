@@ -46,7 +46,7 @@
 		<li>
 			<strong>Your iPhone's own backup:</strong> if you back up your iPhone with iCloud Backup or
 			to a computer, iOS copies what the apps on it keep, Buffy included: your log, Buffy's
-			automatic backup file, and the health measurements saved with them (heart-rate summaries,
+			automatic backup files (one a day for about a week), the last few backups you exported, and the health measurements saved with them (heart-rate summaries,
 			calories, WHOOP strain and body weight) and, if you connected it, your WHOOP sign-in. That backup is made by iOS, not by Buffy, and the
 			developer cannot see it. You can leave Buffy out of it in your iPhone's iCloud Backup
 			settings.
@@ -80,7 +80,7 @@
 
 	<h2>Your control &amp; data deletion</h2>
 	<ul>
-		<li>Delete any workout inside the app; deletions propagate to your other devices if sync is on.</li>
+		<li>Delete any workout inside the app; deletions propagate to your other devices if sync is on. Copies stay in Buffy's automatic backup files until newer ones take their place, and in the last few backups you exported. You can delete all of them yourself in the Files app, in the Buffy folder.</li>
 		<li>Export a full backup of your data, health measurements included, at any time from Settings.</li>
 		<li>Disconnect WHOOP in Settings to revoke Buffy's access to your WHOOP data.</li>
 		<li>Deleting the app removes all on-device data. Turning off Apple Health permissions (iOS Settings → Privacy &amp; Security → Health) revokes Buffy's access immediately.</li>

@@ -7,7 +7,6 @@
 	import type { Exercise, WorkoutSession } from '$lib/types';
 	import { createSessionEditDraft, createSessionEditExercise, appendSessionEditSet, isSessionEditDraft, resetDraftTimesForZone, sessionEditTimeZone, validateSessionEdit, type SessionEditDraft, type DraftExercise, type DraftSet } from '$lib/sessionEdit';
 	import { filterCatalog } from '$lib/exerciseSearch';
-	import { autoBackup } from '$lib/data';
 	import { syncWidget } from '$lib/widgetSync';
 	import { runCloudSync } from '$lib/cloudSync';
 	import { settings } from '$lib/stores/settings.svelte';
@@ -229,7 +228,6 @@
 	async function updateRelatedData() {
 		const repo = getRepository();
 		await Promise.allSettled([
-			autoBackup(),
 			Promise.all([repo.listSessions(), repo.listTemplates()]).then(([sessions, templates]) => syncWidget(sessions, templates)),
 			settings.load().then(() => { if (settings.current.cloudSyncEnabled) return runCloudSync(); })
 		]);
